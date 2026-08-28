@@ -768,18 +768,25 @@ def listar_alvos_hibrido(
     if limite == 0:
         return pd.DataFrame()
 
+    cota_valor = min(fatia_valor, limite)
     valor = listar_alvos(db, uf=uf, principio_ativo=principio_ativo,
                          cliente=cliente, escopo=escopo,
                          meses_retroativos=meses_retroativos,
-                         limite=min(fatia_valor, limite), ordem="valor")
+                         limite=cota_valor, ordem="valor")
     if fatia_valor >= limite:
         return valor
+
+    # A1.1: o rodízio pode devolver alvos que já vieram na fatia de valor
+    # (nunca-varrido de alto valor é escolhido pelos dois). Pedimos MARGEM
+    # (3× a cota) e cortamos para o tamanho certo DEPOIS do dedup — senão o
+    # overlap encolhe a rodada para menos que `limite`.
+    # A1.2: `max(0, ...)` — com fatia_valor > limite o cálculo viraria
+    # negativo e `head(-N)` do pandas devolve "tudo menos os últimos N".
+    cota_rodizio = max(0, limite - cota_valor)
     rodizio = listar_alvos(db, uf=uf, principio_ativo=principio_ativo,
                            cliente=cliente, escopo=escopo,
                            meses_retroativos=meses_retroativos,
-                           limite=limite - fatia_valor, ordem="rodizio")
-    if valor.empty:
-        return rodizio
+                           limite=cota_rodizio * 3, ordem="rodizio")
     if rodizio.empty:
         return valor
     # Deduplicação entre as fatias — chave canônica em dígito puro (B9).
@@ -787,6 +794,7 @@ def listar_alvos_hibrido(
                     for c, p in zip(valor["cnpj_orgao"], valor["principio_ativo"])}
     rodizio = rodizio[[(_so_digitos(c), _norm(p)) not in chaves_valor
                        for c, p in zip(rodizio["cnpj_orgao"], rodizio["principio_ativo"])]]
+    rodizio = rodizio.head(cota_rodizio).reset_index(drop=True)
     return pd.concat([valor, rodizio], ignore_index=True)
 
 

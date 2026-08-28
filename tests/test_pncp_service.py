@@ -177,6 +177,37 @@ def test_hibrido_valor_diario_e_cauda_rotativa(db_vazio):
     assert len(cauda_vista) == 6, f"cauda repetiu: {cauda_vista}"
 
 
+def test_hibrido_overlap_nao_encolhe_orcamento(db_vazio):
+    """A1.1 (aceite): overlap forçado entre as fatias não encolhe o orçamento.
+
+    O top-valor nunca-varrido sai nas DUAS fatias (valor por vl_total; rodízio
+    por nunca-varrido primeiro). A dedup não pode deixar vaga vazia — o total
+    devolvido tem que ser EXATAMENTE `limite`, sem duplicado intra-rodada.
+    """
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+                                 for i in range(1, 9)])   # vl 1..8
+    limite, fatia = 5, 2
+    # Rodada 1: 8 e 7 (top valor) nunca-varridos → o rodízio também os
+    # escolheria primeiro (overlap forçado de 2).
+    df = svc.listar_alvos_hibrido(db_vazio, escopo="todos",
+                                  limite=limite, fatia_valor=fatia)
+    pares = [(_so_digitos(c), p) for c, p in
+             zip(df["cnpj_orgao"], df["principio_ativo"])]
+    assert len(df) == limite, \
+        f"overlap encolheu o orçamento: {len(df)} != {limite}"
+    assert len(pares) == len(set(pares)), "duplicado intra-rodada"
+
+
+def test_hibrido_fatia_valor_maior_que_limite(db_vazio):
+    """A1.2 (aceite): fatia_valor > limite nunca produz head(-N) do pandas
+    (que devolve 'tudo menos os últimos N') — o total é exatamente `limite`."""
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+                                 for i in range(1, 4)])
+    df = svc.listar_alvos_hibrido(db_vazio, escopo="todos",
+                                  limite=2, fatia_valor=10)
+    assert len(df) == 2
+
+
 def test_rodizio_cnpj_mascarado_como_producao(db_vazio):
     """B9 (aceite): o rodízio casa o cursor mesmo com contratos.cnpj MASCARADO.
 
