@@ -462,9 +462,16 @@ class PNCPClient:
         timeout: int = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         pool_size: int = 12,
+        itens_provider: Callable[[str, Any, Any, dict | None], list[dict]] | None = None,
     ) -> None:
         self.timeout = timeout
         self.session = self._build_session(max_retries, pool_size)
+        #: Gancho opcional para `listar_itens` (ex.: cache com banco). O
+        #: cliente continua SEM dependência de banco — só chama um callable.
+        #: Assinatura: (cnpj, ano, sequencial, contexto=None) -> list[dict].
+        #: `contexto` é o item da busca quando disponível (o provider com
+        #: cache usa para decidir a política de TTL).
+        self._itens_provider = itens_provider
 
     # ── Sessão HTTP ──────────────────────────────────────────────────────
 
@@ -801,11 +808,30 @@ class PNCPClient:
 
     # ── Itens (produtos) da contratação ──────────────────────────────────
 
-    def listar_itens(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+    def listar_itens(self, cnpj: str, ano: Any, sequencial: Any,
+                     contexto: dict | None = None) -> list[dict]:
         """Itens (produtos) de uma contratação. Devolve [] em qualquer falha.
 
         É este endpoint que revela o que de fato está sendo comprado: a busca
         do PNCP indexa estas descrições, mas não as devolve no resultado.
+
+        Com `itens_provider` injetado (cache persistente — T2.1), a decisão
+        passa para ele; o cliente continua sem banco, só chama um callable.
+        `contexto` é o item da busca quando disponível — o provider usa para
+        a política de TTL (encerramento de proposta).
+        """
+        if self._itens_provider is not None:
+            try:
+                return self._itens_provider(cnpj, ano, sequencial, contexto) or []
+            except Exception:
+                return []
+        return self._listar_itens_http(cnpj, ano, sequencial)
+
+    def _listar_itens_http(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+        """Caminho HTTP puro de `listar_itens` — o fallback do provider.
+
+        Existe separado para o provider com cache poder chamar a rede SEM
+        passar de novo pelo gancho (evita recursão).
         """
         cnpj_limpo = only_digits(cnpj)
         if len(cnpj_limpo) != 14 or ano in (None, "") or sequencial in (None, ""):
@@ -870,8 +896,9 @@ class PNCPClient:
 
         def _tarefa(item: dict) -> None:
             produtos = self.listar_itens(
-                item.get("orgao_cnpj", ""), item.get("ano"), item.get("numero_sequencial")
-            )
+                item.get("orgao_cnpj", ""), item.get("ano"), item.get("numero_sequencial"),
+                contexto=item)
+
             alvo = normalize(item.get("_keyword") or "").split()
             casados = [
                 p for p in produtos

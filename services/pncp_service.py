@@ -1049,6 +1049,193 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
 #: Chave em app_meta com o último estado do canário (JSON).
 META_CANARIO = "pncp_canario_estado"
 
+# ── Cache persistente de itens (T2.1) ────────────────────────────────────────
+
+#: TTL para edital com proposta em ABERTO. 6h de propósito: a lista de itens
+#: de um edital aberto muda pouco, mas muda (aditamento, inclusão de item).
+TTL_ITENS_ABERTO_HORAS = 6
+
+#: Lista de itens devolvida VAZIA NÃO é imutável: listar_itens devolvendo []
+#: é mais provavelmente falha transitória da API do que fato sobre o
+#: documento — e depois da T1.5 a lista vazia decide STATUS_SEM_ITENS.
+#: Cachear [] como imutável marcaria o edital como sem-itens para sempre.
+TTL_ITENS_VAZIO_MINUTOS = 60
+
+class _ContadorCacheItens:
+    """Contador de requisições do cache de itens (T2.1), POR EXECUÇÃO.
+
+    V2: nada de global de módulo — uma varredura automática concorrente
+    corromperia o contador da manual. É passado como objeto de contexto da
+    rodada (como o reporter já é). O incremento roda no ThreadPoolExecutor
+    de _detalhar_itens (6 workers), então é protegido por lock — sem ele,
+    incremento de dict perde atualização e o número que a T2.1 existe para
+    provar some (o projeto já aprendeu isso em confirmar_moleculas_nos_itens).
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.requisicoes = 0          # consultas ao provider (cache + rede)
+        self.economizadas = 0         # vieram do cache
+        # V3: separado por estado — o critério de aceite é ZERO chamada à
+        # REDE na 2ª rodada para IMUTÁVEIS (edital aberto pode revalidar e
+        # não pode mascarar). `rede_imutaveis` conta só o que baixou da rede.
+        self.rede_imutaveis = 0
+
+    def registrar(self, economizou: bool, imutavel: bool) -> None:
+        with self._lock:
+            self.requisicoes += 1
+            if economizou:
+                self.economizadas += 1
+            elif imutavel:
+                self.rede_imutaveis += 1
+
+
+def chave_cache_itens(cnpj, ano, seq) -> str:
+    """Chave canônica do cache de itens: '{cnpj dígito puro}-{ano}-{seq}'.
+
+    ÚNICA forma de chave (B2/B9): é a assinatura de `listar_itens`, presente
+    em TODOS os pontos de chamada. O nº de controle NÃO é usado como chave —
+    não está disponível em todos os caminhos (buscar_item_origem, por ex.).
+
+    `ano` e `seq` são normalizados como INTEIRO: '2026'/'000001' (extraídos
+    do nº de controle, string) e 2026/1 (da busca, int) TÊM que gerar a
+    mesma chave — a assimetria de formato entre caminhos é a família B2/B9.
+    """
+    try:
+        ano_n = int(ano)
+    except (TypeError, ValueError):
+        ano_n = str(ano or "")
+    try:
+        seq_n = int(seq)
+    except (TypeError, ValueError):
+        seq_n = str(seq or "")
+    return f"{_so_digitos(cnpj)}-{ano_n}-{seq_n}"
+
+
+def _ler_cache_itens(db, chave: str):
+    """Linha do cache de itens, ou None. Nunca levanta."""
+    try:
+        conn = db.get_connection()
+        try:
+            linha = conn.execute(
+                "SELECT itens, coletado_em, encerramento_proposta "
+                "FROM pncp_itens_cache WHERE chave=?", (chave,)).fetchone()
+            if not linha:
+                return None
+            return {"itens": linha[0], "coletado_em": linha[1],
+                    "encerramento_proposta": linha[2]}
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Cache de itens indisponível (%s) — segue sem cache.", e)
+        return None
+
+
+def _gravar_cache_itens(db, chave: str, itens: list, encerramento: str = "",
+                        numero_controle: str = "") -> None:
+    """Grava/atualiza a linha do cache. Falha não derruba a varredura."""
+    try:
+        conn = db.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO pncp_itens_cache (chave, itens, coletado_em, "
+                "encerramento_proposta, numero_controle_pncp) "
+                "VALUES (?,?,CURRENT_TIMESTAMP,?,?) "
+                "ON CONFLICT(chave) DO UPDATE SET "
+                "itens=excluded.itens, coletado_em=CURRENT_TIMESTAMP, "
+                "encerramento_proposta=excluded.encerramento_proposta, "
+                "numero_controle_pncp=excluded.numero_controle_pncp",
+                (chave, json.dumps(itens, ensure_ascii=False),
+                 str(encerramento or "")[:10], str(numero_controle or "")))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Cache de itens não gravado (%s): %s", chave, e)
+
+
+def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) -> Callable:
+    """Provider de `listar_itens` com cache persistente (T2.1).
+
+    O `PNCPClient` é injetado com este callable via `itens_provider` — um
+    ponto de mudança cobre os QUATRO caminhos que baixam itens
+    (enrich_with_itens, confirmar_moleculas_nos_itens, _detalhar_itens,
+    buscar_item_origem). O cliente continua sem banco; ele só chama o
+    callable. `cliente` é o próprio PNCPClient (para o fallback HTTP).
+
+    `contador` (V2) é o objeto de contexto da rodada — passado pelo chamador
+    (varrer), nunca global de módulo. Sem contador, o provider segue
+    funcionando (só não mede).
+
+    TTL avaliado NA LEITURA (não confia no estado gravado): o documento diz
+    `encerramento_proposta` e a decisão imutável/aberto é derivada na hora
+    por `proposta_aberta()` — um edital aberto hoje encerra amanhã e vira
+    imutável sozinho. Lista vazia tem TTL curto (falha transitória).
+    """
+    def _prover(cnpj, ano, seq, contexto=None) -> list:
+        chave = chave_cache_itens(cnpj, ano, seq)
+        # Encerramento de proposta: do contexto da busca quando disponível,
+        # senão da linha do cache (avaliado na leitura).
+        encerramento = ""
+        if isinstance(contexto, dict):
+            encerramento = _data_iso(contexto.get("data_fim_vigencia"))
+        imutavel = not proposta_aberta(encerramento)
+
+        cache = _ler_cache_itens(db, chave)
+        if cache:
+            if imutavel and cache["itens"] != "[]":
+                # Imutável (ata/contrato/edital encerrado) NUNCA revalida —
+                # e lista vazia não é imutável (pode ser falha transitória).
+                if contador:
+                    contador.registrar(economizou=True, imutavel=True)
+                try:
+                    return json.loads(cache["itens"])
+                except (TypeError, ValueError):
+                    pass
+            if not imutavel:
+                # Edital aberto: revalida se o cache passou do TTL.
+                # `coletado_em` vem do SQLite em UTC (CURRENT_TIMESTAMP) —
+                # comparar com datetime.utcnow(), não com a hora local.
+                try:
+                    coletado = datetime.fromisoformat(str(cache["coletado_em"]))
+                    fresco = (datetime.utcnow() - coletado) < timedelta(
+                        hours=TTL_ITENS_ABERTO_HORAS)
+                except (ValueError, TypeError):
+                    fresco = False
+                if fresco and cache["itens"] != "[]":
+                    if contador:
+                        contador.registrar(economizou=True, imutavel=False)
+                    try:
+                        return json.loads(cache["itens"])
+                    except (TypeError, ValueError):
+                        pass
+                # Cache vazio ou velho: cai para a rede abaixo.
+            # Imutável com itens "[]" gravado: cai para a rede (não confia).
+
+        itens = cliente._listar_itens_http(cnpj, ano, seq)
+        if contador:
+            contador.registrar(economizou=False, imutavel=imutavel)
+        if itens:
+            _gravar_cache_itens(db, chave, itens,
+                                encerramento=encerramento,
+                                numero_controle=((contexto or {}).get(
+                                    "numero_controle_pncp") or ""))
+        return itens
+
+    return _prover
+
+
+def _cliente_com_cache(db, contador: _ContadorCacheItens | None = None):
+    """PNCPClient com o provider de cache de itens (T2.1).
+
+    `contador` é o objeto de contexto da rodada (V2) — varrer cria um e o
+    injeta; sem ele, o cliente funciona sem medir.
+    """
+    from pncp_api import PNCPClient        # type: ignore
+    cliente = PNCPClient()
+    cliente._itens_provider = _provedor_itens(db, cliente, contador)
+    return cliente
+
 #: Quanto tempo o estado fica em cache sem nova verificação (30 min). O canário
 #: é um alarme de CONTRATO, não um monitor de disponibilidade — a varredura
 #: diária já confere; a tela só precisa de algo recente, não contínuo.
@@ -1359,7 +1546,9 @@ def varrer(
     parar = cancelado if callable(cancelado) else (lambda: False)
     interrompido = False
 
-    with PNCPClient() as client:
+    # Contador do cache de itens POR EXECUÇÃO (V2) — injetado no provider.
+    contador_cache = _ContadorCacheItens()
+    with _cliente_com_cache(db, contador_cache) as client:
         for i, (_, alvo) in enumerate(alvos.iterrows(), start=1):
             if parar():
                 interrompido = True
@@ -1437,6 +1626,9 @@ def varrer(
 
     persistencia = _persistir(db, linhas, alvos_sem_registro)
     concorrentes = sum(1 for l in linhas if l["status"] == STATUS_CONCORRENTE)
+    logger.info(
+        "Varredura PNCP: %s requisições de itens, %s economizadas pelo cache (T2.1).",
+        contador_cache.requisicoes, contador_cache.economizadas)
 
     return {
         "ok": True,
@@ -1449,6 +1641,12 @@ def varrer(
         "sem_registro": len(alvos_sem_registro),
         "erros": erros[:20],
         "cancelado": interrompido,
+        # Métrica da T2.1: requisições de itens economizadas pelo cache.
+        # `rede_imutaveis` (V3) conta só o que baixou da REDE para documento
+        # imutável — o critério de aceite é zero na 2ª rodada.
+        "itens_requisicoes": contador_cache.requisicoes,
+        "itens_economizadas": contador_cache.economizadas,
+        "itens_rede_imutaveis": contador_cache.rede_imutaveis,
     }
 
 
@@ -2062,6 +2260,9 @@ TABELAS_CACHE = {
     "prospeccao": "pncp_prospeccao",
     "pca": "pncp_pca",
     "uasg": "pncp_uasg",
+    # Cache de itens (T2.1). pncp_cursor_varredura fica DE FORA de propósito:
+    # limpar o cache não pode zerar a cobertura do rodízio.
+    "itens_cache": "pncp_itens_cache",
 }
 TABELAS_CONFIG = {
     "vigilancia": "pncp_vigilancia",

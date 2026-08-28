@@ -208,6 +208,207 @@ def test_hibrido_fatia_valor_maior_que_limite(db_vazio):
     assert len(df) == 2
 
 
+# ═════════════════════════════════════════════════════════════════════════════
+# T2.1 — cache persistente de itens (gancho injetável no PNCPClient)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _payload_itens(descricoes):
+    return [{"numeroItem": i + 1, "descricao": d, "quantidade": 10,
+             "valorUnitarioEstimado": 5.0} for i, d in enumerate(descricoes)]
+
+
+def test_cache_itens_segunda_leitura_sem_rede(db_vazio, monkeypatch):
+    """T2.1 (aceite): a SEGUNDA leitura do mesmo documento NÃO gera requisição.
+
+    Documento ENCERRADO (imutável): primeira leitura baixa e grava; segunda
+    vem do cache — zero chamadas a listar_itens. Exercita o provider
+    diretamente (o mesmo que o gancho injeta no PNCPClient).
+    """
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq):
+        chamadas.append((cnpj, ano, seq))
+        return _payload_itens(["DIPIRONA 500MG"])
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    # Encerrado (encerramento no passado → imutável).
+    ctx = {"data_fim_vigencia": "2026-01-01", "numero_controle_pncp": "X-1-1/2026"}
+    itens1 = cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    itens2 = cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    assert len(itens1) == 1 and len(itens2) == 1
+    assert len(chamadas) == 1, f"segunda leitura gerou requisição: {chamadas}"
+
+
+def test_cache_itens_edital_aberto_revalida_apos_ttl(db_vazio, monkeypatch):
+    """T2.1: edital ABERTO revalida quando o cache passa do TTL (6h)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq):
+        chamadas.append(1)
+        return _payload_itens(["DIPIRONA 500MG"])
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    ctx = {"data_fim_vigencia": "2099-01-01"}   # aberto
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)   # 1ª (rede)
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)   # 2ª (cache, fresco)
+    assert len(chamadas) == 1, "cache fresco do aberto não devia revalidar"
+
+    # Envelhece o cache além do TTL e revalida.
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute("UPDATE pncp_itens_cache SET coletado_em = "
+                     "datetime('now','-7 hours')")
+        conn.commit()
+    finally:
+        conn.close()
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)   # 3ª (TTL passou)
+    assert len(chamadas) == 2, "TTL do aberto não revalidou"
+
+
+def test_cache_contador_exato_em_6_threads(db_vazio, monkeypatch):
+    """V2 (aceite): o contador do cache com lock não perde atualização em
+    threads — 6 threads × N chamadas → total EXATO (sem lock, incremento de
+    dict perde update e o número que a T2.1 prova some)."""
+    import services.pncp_service as svc
+    from concurrent.futures import ThreadPoolExecutor
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+
+    def _http(self, cnpj, ano, seq):
+        return _payload_itens(["DIPIRONA"])
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    contador = svc._ContadorCacheItens()
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente, contador)
+
+    N = 50
+    def _chama(i):
+        # Docs DISTINTOS por chamada: em concorrência, dois threads no mesmo
+        # doc podem ver miss ao mesmo tempo (cache miss legítimo) — o aceite
+        # V2 é o CONTADOR não perder update, não o cache ser perfeitamente
+        # populado em corrida.
+        cliente._itens_provider("00394429000100", 2026, i,
+                                {"data_fim_vigencia": "2026-01-01"})
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(_chama, range(N)))
+
+    # 50 docs distintos, 1 leitura cada: 50 consultas, 0 economizadas, 50 da
+    # rede (imutáveis). O contador tem que bater EXATO (sem lock, incremento
+    # de dict perde update e o número some).
+    assert contador.requisicoes == N, f"perdeu update: {contador.requisicoes} != {N}"
+    assert contador.economizadas == 0, \
+        f"economizadas errado: {contador.economizadas} != 0"
+    assert contador.rede_imutaveis == N, \
+        f"rede_imutaveis errado: {contador.rede_imutaveis} != {N}"
+
+
+def test_cache_itens_lista_vazia_nao_imutavel(db_vazio, monkeypatch):
+    """T2.1: lista VAZIA não é cacheada como imutável — revalida (falha
+    transitória da API não pode marcar o edital como SEM_ITENS para sempre)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq):
+        chamadas.append(1)
+        return []
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    ctx = {"data_fim_vigencia": "2026-01-01"}   # encerrado
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    assert len(chamadas) == 2, "lista vazia imutável não pode ficar em cache"
+
+
+def test_cache_itens_4_pontos_de_chamada(db_vazio, monkeypatch):
+    """T2.1 (aceite OBRIGATÓRIO): cada um dos 4 pontos de chamada baixa itens
+    UMA vez — a segunda leitura do mesmo documento NÃO gera requisição.
+
+    Pontos: (1) enrich_with_itens (PNCPClient.search), (2)
+    confirmar_moleculas_nos_itens (oportunidades), (3) _detalhar_itens
+    (pncp_service), (4) buscar_item_origem (prospeccao). O gancho injetável
+    cobre os quatro; um teste que só exercite _detalhar_itens não fecha.
+    """
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq):
+        chamadas.append((cnpj, ano, seq))
+        return _payload_itens(["DIPIRONA 500MG"])
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    item = {"orgao_cnpj": "00394429000100", "ano": 2026, "numero_sequencial": 1,
+            "_tipo_documento": "edital", "data_fim_vigencia": "2026-01-01",
+            "numero_controle_pncp": "00394429000100-1-000001/2026"}
+
+    # (1) enrich_with_itens
+    cliente.listar_itens(item["orgao_cnpj"], item["ano"], item["numero_sequencial"],
+                         contexto=item)
+    cliente.listar_itens(item["orgao_cnpj"], item["ano"], item["numero_sequencial"],
+                         contexto=item)
+    assert len(chamadas) == 1, "enrich_with_itens não usou o cache"
+
+    # (2) confirmar_moleculas_nos_itens — chave (edital, molécula, órgão)
+    candidatos = {("00394429000100-1-000001/2026", "DIPIRONA", "00394429000100"): {
+        "numero_controle": "00394429000100-1-000001/2026", "principio_ativo": "DIPIRONA",
+        "cnpj_orgao": "00394429000100", "titulo": "X", "objeto": "X",
+    }}
+    from services import oportunidades_service as oport
+    resultado = oport.confirmar_moleculas_nos_itens(
+        cliente, candidatos,
+        edital_de=lambda k: k[0], molecula_de=lambda k: k[1])
+    assert len(chamadas) == 1, "confirmar_moleculas_nos_itens não usou o cache"
+    assert len(resultado) == 1
+
+    # (3) _detalhar_itens (usa o contexto com encerramento)
+    detalhes = svc._detalhar_itens(cliente, [item], "DIPIRONA",
+                                   incluir_vencedor=False, estrito=False)
+    assert len(chamadas) == 1, "_detalhar_itens não usou o cache"
+    assert 0 in detalhes
+
+    # (4) buscar_item_origem (db passado → cliente com cache)
+    # O buscar_item_origem também chama detalhar_compra (cabeçalho) e
+    # listar_resultados_item — NÃO são itens e não têm cache; mock para
+    # não tocar a rede (o _http mockado só cobre listar_itens).
+    monkeypatch.setattr(PNCPClient, "detalhar_compra", lambda self, c, a, s: {})
+    monkeypatch.setattr(PNCPClient, "listar_resultados_item",
+                        lambda self, c, a, s, n: [])
+    from services import prospeccao_service as prosp
+    item_origem = prosp.buscar_item_origem("DIPIRONA",
+                                           "00394429000100-1-000001/2026",
+                                           db=db_vazio)
+    assert item_origem is not None
+    assert len(chamadas) == 1, "buscar_item_origem não usou o cache"
+
+
 def test_rodizio_cnpj_mascarado_como_producao(db_vazio):
     """B9 (aceite): o rodízio casa o cursor mesmo com contratos.cnpj MASCARADO.
 

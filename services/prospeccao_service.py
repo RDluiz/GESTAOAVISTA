@@ -104,9 +104,15 @@ def contar_moleculas(db, ufs: list[str] | None = None) -> dict:
             for f in (FONTE_CONTRATOS, FONTE_PRIORITARIOS, FONTE_REME)}
 
 
-def _cliente():
+def _cliente(db=None):
     if not PNCP_DISPONIVEL:
         raise RuntimeError("Cliente PNCP indisponível.")
+    if db is not None:
+        # Com banco, injeta o provider de cache de itens (T2.1) — a
+        # prospecção baixa itens no confirmar_moleculas_nos_itens e no
+        # buscar_item_origem.
+        from .pncp_service import _cliente_com_cache
+        return _cliente_com_cache(db)
     from pncp_api import PNCPClient          # type: ignore
     return PNCPClient()
 
@@ -120,9 +126,14 @@ def _cliente():
 _TIMEOUT_INTERATIVO = 8
 
 
-def _cliente_rapido():
+def _cliente_rapido(db=None):
     if not PNCP_DISPONIVEL:
         raise RuntimeError("Cliente PNCP indisponível.")
+    if db is not None:
+        # Com banco, injeta o provider de cache de itens (T2.1) — o
+        # buscar_item_origem baixa itens sob demanda.
+        from .pncp_service import _cliente_com_cache
+        return _cliente_com_cache(db)
     from pncp_api import PNCPClient          # type: ignore
     return PNCPClient(timeout=_TIMEOUT_INTERATIVO)
 
@@ -239,7 +250,8 @@ def _linha(item: dict, molecula: str, clientes: set, pares: set,
 _RE_CONTROLE = re.compile(r"^(\d{14})-\d+-(\d+)/(\d{4})")
 
 
-def buscar_item_origem(molecula: str, numero_controle: str) -> dict | None:
+def buscar_item_origem(molecula: str, numero_controle: str,
+                       db=None) -> dict | None:
     """Busca ao vivo, no PNCP, o item de uma compra que NÃO está entre os
     achados já varridos.
 
@@ -268,7 +280,7 @@ def buscar_item_origem(molecula: str, numero_controle: str) -> dict | None:
         return None
 
     try:
-        with _cliente_rapido() as client:
+        with _cliente_rapido(db) as client:
             produtos = client.listar_itens(cnpj, ano, sequencial)
             if not produtos:
                 return None
@@ -482,7 +494,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     # que o atalho é usado, e não fica escondida numa caixa opcional.
     confere_depois = bool(apenas_abertos)
 
-    with _cliente() as client:
+    with _cliente(db) as client:
         for i, mol in enumerate(alvos, start=1):
             if parar():
                 interrompido = True
