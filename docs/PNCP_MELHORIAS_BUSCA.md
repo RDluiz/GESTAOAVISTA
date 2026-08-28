@@ -111,11 +111,20 @@ agrupa por edital e baixa os itens uma vez só (documentado: 1.838 requisições
 para 12.326 pares). O problema é que essa economia só existe naquele caminho e
 só dentro de uma rodada.
 
-**Correção:** tabela `pncp_itens_cache` (chave `numero_controle`), com TTL por
-estado do documento — edital com proposta em aberto revalida em horas; ata,
-contrato e edital encerrado são imutáveis e nunca revalidam. Isso torna a
-inversão do 2.2 barata: o custo de item vira função de contratações **novas**,
-não de alvos.
+**Correção:** tabela `pncp_itens_cache` (chave canônica `{cnpj dígito puro}-{ano}-{seq}`
+— nunca o nº de controle, que não existe em todos os caminhos), com TTL por
+estado do documento — edital com proposta em aberto revalida em 6h; ata,
+contrato e edital encerrado são imutáveis e nunca revalidam (TTL avaliado NA
+LEITURA por `proposta_aberta(encerramento_proposta)`, sem campo de estado
+gravado). Lista vazia NÃO é imutável (falha transitória da API pode marcar
+SEM_ITENS para sempre). Implementado como **gancho injetável** `itens_provider`
+no `PNCPClient` (o cliente continua sem banco — só chama um callable): um ponto
+de mudança cobre os 4 caminhos que baixam itens (`enrich_with_itens`,
+`confirmar_moleculas_nos_itens`, `_detalhar_itens`, `buscar_item_origem`).
+**Verificado R11** (28/08/2026, cópia do banco real, limite=30): rodada 1
+`rede_imutaveis=20`; rodada 2 `rede_imutaveis=0`, `hits=28` → `RESUMO: OK`.
+Isso torna a inversão do 2.2 barata: o custo de item vira função de contratações
+**novas**, não de alvos.
 
 ### 2.4 Filtros que o servidor sabe fazer estão sendo feitos no cliente
 **Impacto: médio. Esforço: muito baixo.**
