@@ -1,0 +1,8 @@
+# Dependencias de DESENVOLVIMENTO (nao precisam estar na maquina de producao).
+# Instalar com:  pip install -r requirements-dev.txt
+# Rodar com:     pytest
+
+pytest>=8.0.0
+
+# As dependencias de runtime continuam em requirements.txt e
+# web/backend/requirements.txt.

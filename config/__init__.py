@@ -1,0 +1,46 @@
+"""
+Módulo de configuração do sistema GESTÃO A VISTA.
+"""
+from .settings import (
+    CONFIG,
+    carregar_config,
+    salvar_config,
+    CAMINHOS,
+    MAPA_CONSULTORES,
+    EMAIL_ALVO,
+    NOME_PASTA_OUTLOOK,
+    TEXTO_ANEXO,
+    NOME_ABA_ORIGEM,
+    EMAIL_COBRANCA,
+    INTRO_COBRANCA,
+    RODAPE_COBRANCA,
+    AUDITORIA_DIAS,
+    PASTAS_AUDITORIA,
+    ASSUNTOS_IGNORAR,
+    DOMINIOS_BLOQUEIO,
+    get_config_email,
+    get_config_auditoria,
+    get_config_notificante,
+)
+
+__all__ = [
+    "CONFIG",
+    "carregar_config",
+    "salvar_config",
+    "CAMINHOS",
+    "MAPA_CONSULTORES",
+    "EMAIL_ALVO",
+    "NOME_PASTA_OUTLOOK",
+    "TEXTO_ANEXO",
+    "NOME_ABA_ORIGEM",
+    "EMAIL_COBRANCA",
+    "INTRO_COBRANCA",
+    "RODAPE_COBRANCA",
+    "AUDITORIA_DIAS",
+    "PASTAS_AUDITORIA",
+    "ASSUNTOS_IGNORAR",
+    "DOMINIOS_BLOQUEIO",
+    "get_config_email",
+    "get_config_auditoria",
+    "get_config_notificante",
+]

@@ -1,0 +1,46 @@
+"""Configurações da aplicação web GESTÃO A VISTA."""
+import os
+import pathlib
+import sys
+
+# Garante que o raiz do projeto está no sys.path para importar services/config
+BASE_DIR = pathlib.Path(__file__).resolve().parents[3]  # .../RESERVA/
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+# ── Carrega .env do raiz do projeto (antes de qualquer os.environ.get) ──
+_env_path = BASE_DIR / ".env"
+if _env_path.exists():
+    try:
+        with open(_env_path, encoding="utf-8") as _f:
+            for _line in _f:
+                _line = _line.strip()
+                if not _line or _line.startswith("#") or "=" not in _line:
+                    continue
+                _key, _, _value = _line.partition("=")
+                _key = _key.strip()
+                _value = _value.strip().strip('"').strip("'")
+                if _key and _key not in os.environ:
+                    os.environ[_key] = _value
+    except Exception:
+        pass  # Se falhar ler .env, as variáveis de ambiente do sistema ainda valem
+
+SECRET_KEY: str = os.environ.get("SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError(
+        "SECRET_KEY não definida! Defina SECRET_KEY no arquivo .env.\n"
+        "Para gerar uma chave: python -c \"import secrets; print(secrets.token_hex(32))\""
+    )
+ALGORITHM: str = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))  # 1 hora (antes era 8h)
+
+# Banco de dados dos usuários web (separado do dados.db do desktop)
+WEB_DB_PATH: str = os.environ.get("WEB_DB_PATH", str(BASE_DIR / "web_users.db"))
+
+# CORS — origens permitidas (separar por vírgula no .env)
+CORS_ORIGINS: list[str] = os.environ.get(
+    "CORS_ORIGINS", "http://localhost:5174,http://localhost:5173,http://localhost:3000"
+).split(",")
+
+APP_TITLE = "GESTÃO A VISTA Web API"
+APP_VERSION = "1.0.0"

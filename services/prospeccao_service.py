@@ -1,0 +1,901 @@
+"""
+Prospecção — quem compra a molécula, nas UFs escolhidas.
+
+O buraco que isto preenche
+--------------------------
+As duas varreduras que já existiam partem de premissas que escondem mercado:
+
+    pncp_service      parte dos NOSSOS contratos. Só olha CNPJ onde já vendemos,
+                      e só aceita achado POSTERIOR ao nosso contrato. Um edital
+                      de rituximabe da EBSERH São Luís (CNPJ .../0003-05) não
+                      aparece para quem tem contrato na EBSERH MA (.../0004-96):
+                      filial diferente, e publicado antes.
+
+    oportunidades     parte da molécula e varre o país, mas filtra
+                      `status=recebendo_proposta`. Disputa encerrada some.
+
+Aqui não há nenhuma das duas restrições. Parte do princípio ativo, limita por
+UF, e traz tudo — edital, ata, contrato e empenho — de qualquer órgão, cliente
+nosso ou não. A pergunta é simplesmente "quem está comprando isto aqui".
+
+Por que tabela separada
+-----------------------
+`pncp_cruzamentos` carrega a regra de sucessão e alimenta o olho da aba
+Contratos. Um achado sem contrato correspondente e sem data de referência
+quebraria esse cálculo. As três tabelas convivem sem se tocar.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date, timedelta
+
+import pandas as pd
+
+from .pncp_service import (
+    PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, _formatar_cnpj,
+    classificar_fornecedor, tokens_nossos, raizes_nossas, link_por_controle,
+    pa_ignorado, grupos_de_termos, bate_algum_grupo, verificar_saude_busca,
+)
+
+logger = logging.getLogger("oncoprod.prospeccao")
+
+#: Categorias trazidas por padrão. Diferente das outras varreduras, aqui o
+#  empenho importa tanto quanto o edital: ele prova compra consumada.
+CATEGORIAS_PADRAO = ("Edital", "Ata", "Contrato", "Empenho")
+
+#: Teto de alvos por consulta — cada molécula é uma requisição por tipo.
+MAX_COMBINACOES = 60
+
+#: De onde tirar as moléculas quando o usuário não digita nenhuma.
+FONTE_DIGITADA = "digitada"
+FONTE_CONTRATOS = "contratos"     # o que já vendemos
+FONTE_PRIORITARIOS = "prioritarios"  # o catálogo LICITASYS
+FONTE_REME = "reme"               # o que o SUS lista
+FONTES = (FONTE_DIGITADA, FONTE_CONTRATOS, FONTE_PRIORITARIOS, FONTE_REME)
+
+
+def moleculas_de(db, fonte: str, ufs: list[str] | None = None,
+                 limite: int = MAX_COMBINACOES) -> list[str]:
+    """Lista de moléculas a varrer, conforme a origem escolhida.
+
+    Permite perguntar "o que está aberto agora de TUDO que eu trabalho" sem
+    digitar molécula por molécula. Quando há UF selecionada, a fonte
+    `contratos` se restringe ao que vendemos naquelas UFs — procurar em PB o
+    que só fornecemos no RS gasta requisição à toa.
+    """
+    conn = db.get_connection()
+    try:
+        if fonte == FONTE_PRIORITARIOS:
+            sql = ("SELECT DISTINCT molecula FROM produtos_prioritarios "
+                   "WHERE monitorar = 1 AND TRIM(COALESCE(molecula,'')) <> ''")
+            bruto = {r[0] for r in conn.execute(sql)}
+        elif fonte == FONTE_REME:
+            bruto = {r[0] for r in conn.execute(
+                "SELECT DISTINCT dcb_base FROM reme_itens "
+                "WHERE TRIM(COALESCE(dcb_base,'')) <> ''")}
+        elif fonte == FONTE_CONTRATOS:
+            sql = ("SELECT DISTINCT principio_ativo FROM contratos "
+                   "WHERE TRIM(COALESCE(principio_ativo,'')) <> ''")
+            params: list = []
+            if ufs:
+                sql += (" AND UPPER(TRIM(COALESCE(uf_cliente,''))) IN "
+                        f"({','.join('?' * len(ufs))})")
+                params = [_norm(u) for u in ufs]
+            bruto = {r[0] for r in conn.execute(sql, params)}
+        else:
+            return []
+    except Exception as e:
+        logger.warning("Fonte de moléculas '%s' indisponível: %s", fonte, e)
+        return []
+    finally:
+        conn.close()
+
+    # Mesmo descarte das outras varreduras: material médico e termos curtos
+    # demais não servem como palavra-chave.
+    limpo = {m for m in (_norm(x) for x in bruto)
+             if len(m) >= 5 and not pa_ignorado(m)}
+    return sorted(limpo)[:int(limite)]
+
+
+def contar_moleculas(db, ufs: list[str] | None = None) -> dict:
+    """Quantas moléculas cada fonte ofereceria — a tela mostra antes de varrer."""
+    return {f: len(moleculas_de(db, f, ufs, limite=100000))
+            for f in (FONTE_CONTRATOS, FONTE_PRIORITARIOS, FONTE_REME)}
+
+
+def _cliente():
+    if not PNCP_DISPONIVEL:
+        raise RuntimeError("Cliente PNCP indisponível.")
+    from pncp_api import PNCPClient          # type: ignore
+    return PNCPClient()
+
+
+#: Timeout curto para lookups feitos NA HORA, com o usuário esperando na tela
+#  (ex.: `buscar_item_origem`). O timeout padrão do PNCPClient (30s) é
+#  pensado para a varredura em segundo plano, que já roda em thread própria —
+#  usado aqui, uma chamada com até 3 requisições em sequência (itens,
+#  resultado, cabeçalho da compra) podia levar minutos e travar a tela sem
+#  nunca dar erro nem terminar.
+_TIMEOUT_INTERATIVO = 8
+
+
+def _cliente_rapido():
+    if not PNCP_DISPONIVEL:
+        raise RuntimeError("Cliente PNCP indisponível.")
+    from pncp_api import PNCPClient          # type: ignore
+    return PNCPClient(timeout=_TIMEOUT_INTERATIVO)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Contexto comercial
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _carteira(db) -> tuple[set, set]:
+    """(CNPJs onde já vendemos algo, pares CNPJ+molécula que já fornecemos).
+
+    É o que permite marcar cada achado como carteira ou mercado novo sem
+    esconder nada: o usuário pediu para ver todos e filtrar na tela.
+    """
+    conn = db.get_connection()
+    try:
+        df = pd.read_sql_query("""
+            SELECT DISTINCT REPLACE(REPLACE(REPLACE(cnpj,'.',''),'/',''),'-','') AS c,
+                   UPPER(TRIM(principio_ativo)) AS pa
+            FROM contratos WHERE TRIM(COALESCE(cnpj,'')) <> ''
+        """, conn)
+    except Exception as e:
+        logger.warning("Carteira indisponível: %s", e)
+        return set(), set()
+    finally:
+        conn.close()
+    if df.empty:
+        return set(), set()
+    return set(df["c"]), {(c, _norm(p)) for c, p in zip(df["c"], df["pa"])}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Varredura
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _linha(item: dict, molecula: str, clientes: set, pares: set,
+           tokens, raizes) -> dict:
+    """Um achado do PNCP virando linha de prospecção."""
+    from pncp_api import categoria_do_item     # type: ignore
+
+    controle = str(item.get("numero_controle_pncp") or "")
+    cnpj = _so_digitos(item.get("orgao_cnpj"))
+    tipo = categoria_do_item(item)
+
+    # `enrich_with_vencedor` grava em `_vencedor_nome` / `_vencedor_ni`, e não
+    # nos nomes que a busca devolve. Ler os campos errados fazia a coluna
+    # Fornecedor vir vazia até em empenho, que sempre tem fornecedor.
+    fornecedor = str(item.get("_vencedor_nome")
+                     or item.get("nome_razao_social_fornecedor")
+                     or item.get("fornecedor") or "").strip()
+    cnpj_forn = (item.get("_vencedor_ni") or item.get("ni_fornecedor")
+                 or item.get("cnpj_fornecedor") or "")
+
+    return {
+        "numero_controle": controle,
+        "principio_ativo": molecula,
+        "tipo": tipo,
+        "titulo": str(item.get("title") or "")[:300],
+        "objeto": str(item.get("description") or "")[:1000],
+        "descricao_item": str(item.get("_descricao_item") or "")[:500],
+        "cnpj_orgao": cnpj,
+        "orgao": str(item.get("orgao_nome") or ""),
+        "unidade": str(item.get("unidade_nome") or ""),
+        "uasg": _so_digitos(item.get("unidade_codigo")),
+        "uf": _norm(item.get("uf")),
+        "municipio": str(item.get("municipio_nome") or ""),
+        "modalidade": str(item.get("modalidade_licitacao_nome") or ""),
+        "situacao": str(item.get("situacao_nome") or ""),
+        "fornecedor": fornecedor,
+        "cnpj_fornecedor": _formatar_cnpj(cnpj_forn) if cnpj_forn else "",
+        # Só classifica quando há fornecedor: edital sem vencedor não tem dono.
+        "status": (classificar_fornecedor(fornecedor, tokens, cnpj_forn, raizes)
+                   if (fornecedor or cnpj_forn) else ""),
+        "quantidade": float(item.get("_qtd_homologada") or item.get("_quantidade") or 0),
+        "preco_unitario": float(item.get("_preco_homologado")
+                                or item.get("_preco_unitario") or 0),
+        # Homologado vale mais que estimado: é o preço que o concorrente
+        # praticou de verdade, que é a informação de mercado que interessa.
+        "valor_total": float(item.get("_valor_homologado")
+                             or item.get("valor_global") or 0),
+        "data_publicacao": _data_iso(item.get("data_publicacao_pncp")),
+        # Fim/início de vigência: SÓ o que vem do detalhe do Contrato/Empenho
+        # já baixado em `enrich_with_vencedor` (`_vigencia_fim`/`_vigencia_
+        # inicio`, lidos de `dataVigenciaInicio`/`dataVigenciaFim` do PNCP).
+        #
+        # CORRIGIDO: antes, para Edital/Ata, isto caía para o campo cru
+        # `data_fim_vigencia`/`data_inicio_vigencia` da busca — só que nesse
+        # campo, para um EDITAL, o PNCP guarda a janela de recebimento de
+        # PROPOSTA, não vigência nenhuma (é o mesmo campo que
+        # `encerramento_proposta` usa, corretamente, logo abaixo). Um edital
+        # não tem vigência própria — quem tem é a Ata ou o Contrato que ele
+        # gera. Mostrar aquele campo como "VIGENCIA" saía errado (ex.: um
+        # edital com proposta de um dia só aparecia com "vigência" de um dia).
+        # Editais/Atas ficam sem essas duas colunas até haver uma fonte
+        # confirmada de vigência de Ata.
+        "fim_vigencia": _data_iso(item.get("_vigencia_fim")),
+        "inicio_vigencia": _data_iso(item.get("_vigencia_inicio")),
+        "encerramento_proposta": (_data_iso(item.get("data_fim_vigencia"))
+                                  if tipo == "Edital" else ""),
+        "link": link_por_controle(controle, tipo),
+        "ja_cliente": 1 if cnpj in clientes else 0,
+        "ja_fornecemos": 1 if (cnpj, molecula) in pares else 0,
+        # numeroControlePncpCompra: liga um Empenho/Contrato ao edital/compra
+        # que o originou. Só vem preenchido quando `incluir_vencedor=True`
+        # baixou o detalhe do item (ver enrich_with_vencedor em pncp_api.py).
+        # É o que permite agrupar "CONTRATO + seus EMPENHOS" depois.
+        "contratacao_origem": str(item.get("_contratacao_origem") or ""),
+    }
+
+
+#: Extrai (cnpj, sequencial, ano) de um nº de controle PNCP — o dígito entre
+#  os dois traços indica o tipo de documento (1=compra, 2=ata/contrato/
+#  empenho...) e não importa aqui, por isso o \d+ solto.
+_RE_CONTROLE = re.compile(r"^(\d{14})-\d+-(\d+)/(\d{4})")
+
+
+def buscar_item_origem(molecula: str, numero_controle: str) -> dict | None:
+    """Busca ao vivo, no PNCP, o item de uma compra que NÃO está entre os
+    achados já varridos.
+
+    Isso acontece com frequência: o objeto do edital costuma ser genérico
+    ("Registro de Preço para aquisição de MEDICAMENTOS"), sem citar a
+    molécula, então a busca por palavra-chave nunca traz esse documento como
+    resultado próprio — mesmo quando ele é a origem de um Empenho que SIM foi
+    encontrado (o Empenho carrega o princípio ativo no seu próprio texto).
+    Sem isso, o relatório "por contrato" mostrava CONTRATO "não encontrado" e
+    quantidade empenhada zerada para o caso mais comum.
+
+    Usa os MESMOS dois endpoints que já alimentam o restante da varredura
+    (`listar_itens` e `listar_resultados_item`), só que aqui chamados sob
+    demanda, por CNPJ/ano/sequencial já conhecidos — extraídos do próprio nº
+    de controle — em vez de por resultado de busca.
+    """
+    if not PNCP_DISPONIVEL:
+        return None
+    m = _RE_CONTROLE.match(str(numero_controle or "").strip())
+    if not m:
+        return None
+    cnpj, sequencial, ano = m.group(1), m.group(2), m.group(3)
+
+    grupos = grupos_de_termos(molecula)
+    if not grupos:
+        return None
+
+    try:
+        with _cliente_rapido() as client:
+            produtos = client.listar_itens(cnpj, ano, sequencial)
+            if not produtos:
+                return None
+            item = next(
+                (p for p in produtos
+                 if bate_algum_grupo(str(p.get("descricao") or ""), grupos)),
+                None)
+            if not item:
+                return None
+
+            quantidade = float(item.get("quantidade") or 0)
+            preco_unitario = float(item.get("valorUnitarioEstimado") or 0)
+            valor_total = float(item.get("valorTotal") or (quantidade * preco_unitario))
+            fornecedor = ""
+
+            resultados = client.listar_resultados_item(
+                cnpj, ano, sequencial, item.get("numeroItem"))
+            if resultados:
+                venc = resultados[0]
+                quantidade = float(venc.get("quantidadeHomologada") or quantidade)
+                preco_unitario = float(venc.get("valorUnitarioHomologado") or preco_unitario)
+                valor_total = float(venc.get("valorTotalHomologado") or valor_total)
+                fornecedor = str(venc.get("nomeRazaoSocialFornecedor") or "")
+
+            # `listar_itens`/`listar_resultados_item` só falam do ITEM. Órgão,
+            # unidade, UF, modalidade e data de publicação vêm de um terceiro
+            # endpoint — o "Consultar Compra" — que devolve o cabeçalho do
+            # edital em si. Sem isso essas colunas ficavam em branco no
+            # relatório e precisavam ser preenchidas na mão.
+            orgao = unidade = uasg = uf = municipio = modalidade = situacao = ""
+            data_publicacao = encerramento_proposta = ""
+            compra = client.detalhar_compra(cnpj, ano, sequencial)
+            if compra:
+                orgao_entidade = compra.get("orgaoEntidade") or {}
+                unidade_orgao = compra.get("unidadeOrgao") or {}
+                orgao = str(orgao_entidade.get("razaoSocial") or "")
+                unidade = str(unidade_orgao.get("nomeUnidade") or "")
+                uasg = str(unidade_orgao.get("codigoUnidade") or "")
+                uf = _norm(unidade_orgao.get("ufSigla"))
+                municipio = str(unidade_orgao.get("municipioNome") or "")
+                modalidade = str(compra.get("modalidadeNome") or "")
+                situacao = str(compra.get("situacaoCompraNome") or "")
+                data_publicacao = _data_iso(compra.get("dataPublicacaoPncp"))
+                encerramento_proposta = _data_iso(compra.get("dataEncerramentoProposta"))
+    except Exception as e:
+        logger.warning("Busca ao vivo do item de origem falhou (%s): %s", numero_controle, e)
+        return None
+
+    estagio = estagio_da_linha("Edital", encerramento_proposta, "", fornecedor)
+
+    return {
+        "numero_controle": numero_controle,
+        "tipo": "Edital",
+        "principio_ativo": molecula,
+        "descricao_item": str(item.get("descricao") or "")[:500],
+        "objeto": str(item.get("descricao") or "")[:500],
+        "cnpj_orgao": cnpj,
+        "orgao": orgao, "unidade": unidade, "uasg": uasg, "uf": uf,
+        "municipio": municipio, "modalidade": modalidade, "situacao": situacao,
+        "fornecedor": fornecedor, "cnpj_fornecedor": "",
+        "quantidade": quantidade,
+        "preco_unitario": preco_unitario,
+        "valor_total": valor_total,
+        "data_publicacao": data_publicacao, "fim_vigencia": "",
+        "encerramento_proposta": encerramento_proposta,
+        "link": link_por_controle(numero_controle, "Edital"),
+        "ja_cliente": 0, "ja_fornecemos": 0,
+        "estagio": estagio,
+    }
+
+
+def buscar_em_aberto(client, molecula: str, ufs: list[str] | None,
+                     tam_pagina: int = 500, max_paginas: int = 4) -> tuple[list[dict], bool]:
+    """Só o que ainda recebe proposta, filtrado pelo próprio PNCP.
+
+    Atalho deliberado: varrer 400 moléculas com o filtro completo levaria
+    minutos e traria anos de histórico para depois descartar quase tudo. O
+    parâmetro `status` faz o portal devolver apenas a disputa viva, o que
+    torna viável perguntar "o que está aberto de TUDO que eu trabalho".
+
+    `tam_pagina=500` (validado ao vivo em 2026-08-28: HTTP 200 com 1000
+    itens na /api/search/): com as 4 páginas o teto vai de 200 para 2.000
+    resultados por molécula — antes 50×4 truncava em 200 em silêncio.
+
+    Devolve (achados, truncado): `truncado=True` quando o teto de páginas
+    foi atingido e ainda havia mais — a tela avisa em vez de fingir que
+    acabou.
+    """
+    achados: list[dict] = []
+    truncado = False
+    for pagina in range(1, max_paginas + 1):
+        params = {
+            "q": molecula, "tipos_documento": "edital",
+            "status": "recebendo_proposta", "ordenacao": "-data",
+            "pagina": pagina, "tam_pagina": tam_pagina,
+        }
+        if ufs:
+            params["ufs"] = ",".join(ufs)
+        try:
+            resp = client.session.get("https://pncp.gov.br/api/search/",
+                                      params=params, timeout=client.timeout)
+            if resp.status_code != 200:
+                break
+            payload = resp.json() or {}
+            itens = payload.get("items") or []
+        except Exception as e:
+            logger.warning("Busca de abertos falhou (%s): %s", molecula, e)
+            break
+        if not itens:
+            break
+        for it in itens:
+            it.setdefault("_tipo_documento", "edital")
+        achados.extend(itens)
+        total = int(payload.get("total") or 0)
+        if len(itens) < tam_pagina:
+            break
+        if pagina == max_paginas:
+            # Atingiu o teto com página cheia — provavelmente há mais.
+            truncado = bool(total > len(achados))
+            if truncado:
+                logger.warning(
+                    "Busca de abertos truncada (%s): %s de %s resultados baixados.",
+                    molecula, len(achados), total)
+    return achados, truncado
+
+
+def buscar(client, molecula: str, ufs: list[str] | None, categorias, dias: int,
+           incluir_vencedor: bool = True, estrito: bool = False):
+    """Achados do PNCP para uma molécula, nas UFs e no período pedidos.
+
+    Sem `identifiers`: é justamente o ponto desta aba — não limitar a CNPJ
+    nenhum. A UF entra como filtro da própria API, então marcar cinco estados
+    continua sendo uma requisição por tipo de documento.
+    """
+    from pncp_api import SearchConfig, MatchMode      # type: ignore
+
+    hoje = date.today()
+    cfg = SearchConfig.from_defaults()
+    cfg.keywords = [molecula]
+    cfg.identifiers = []
+    cfg.ufs = list(ufs or [])
+    cfg.date_start = (hoje - timedelta(days=int(dias))).strftime("%Y-%m-%d")
+    cfg.date_end = hoje.strftime("%Y-%m-%d")
+    cfg.categorias = tuple(categorias)
+    cfg.tipos_documento = SearchConfig.tipos_para_categorias(categorias)
+    # O vencedor é o que responde "quem está fornecendo lá". O próprio `search`
+    # cuida de carregar os itens antes, quando o documento é edital ou ata.
+    cfg.incluir_vencedor = bool(incluir_vencedor)
+    cfg.match_mode = MatchMode.ITENS if estrito else MatchMode.AMPLO
+    try:
+        return client.search(cfg) or []
+    except Exception as e:
+        logger.warning("Busca de prospecção falhou (%s / %s): %s", molecula, ufs, e)
+        return []
+
+
+def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
+           categorias=CATEGORIAS_PADRAO, dias: int = 730,
+           incluir_vencedor: bool = True, estrito: bool = False,
+           fonte: str = FONTE_DIGITADA, apenas_abertos: bool = False,
+           limite_moleculas: int = MAX_COMBINACOES, progresso=None,
+           cancelado=None) -> dict:
+    """Varre o PNCP por molécula dentro das UFs escolhidas e grava os achados.
+
+    `fonte` diz de onde vêm as moléculas quando o usuário não digita nenhuma:
+    da carteira de contratos, da lista de prioritários ou da REME. É o que
+    permite perguntar "o que está aberto de tudo que eu trabalho".
+
+    `apenas_abertos` troca a busca completa pelo filtro `recebendo_proposta` do
+    próprio portal — muito mais rápido, e o único caminho viável quando a lista
+    de moléculas tem centenas de itens.
+
+    `estrito` liga a conferência item a item: mais lento, mas descarta o edital
+    que a busca trouxe por relevância difusa sem citar a molécula em item algum.
+
+    `cancelado` é uma função sem argumentos consultada ENTRE moléculas. Parar
+    no meio é cooperativo de propósito: matar a thread deixaria requisição pela
+    metade e perderia o que já foi encontrado. Aqui o que já veio é gravado.
+    """
+    parar = cancelado if callable(cancelado) else (lambda: False)
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": "Cliente PNCP indisponível.", "achados": 0}
+
+    # Canário de contrato (T1.2): mudança silenciosa de estrutura na
+    # /api/search/ não pode devolver "0 achados" — falha ruidoso.
+    saude = verificar_saude_busca(db)
+    if not saude.get("ok"):
+        return {"ok": False, "erro": f"Canário do contrato PNCP falhou: {saude.get('erro', '')}",
+                "achados": 0, "canario": saude}
+
+    ufs = [_norm(u) for u in (ufs or []) if _norm(u)]
+
+    alvos = [m for m in (_norm(x) for x in (moleculas or [])) if m and not pa_ignorado(m)]
+    if not alvos and fonte != FONTE_DIGITADA:
+        alvos = moleculas_de(db, fonte, ufs, limite_moleculas)
+    alvos = alvos[:int(limite_moleculas or MAX_COMBINACOES)]
+    if not alvos:
+        return {"ok": False, "achados": 0,
+                "erro": ("Informe um princípio ativo ou escolha uma origem "
+                         "que tenha moléculas cadastradas.")}
+    clientes, pares = _carteira(db)
+    tokens, raizes = tokens_nossos(db), raizes_nossas(db)
+    linhas: dict[tuple, dict] = {}
+
+    interrompido = False
+    truncado_geral = False
+    # No modo "somente em aberto" a busca usa o filtro do portal e NÃO passa
+    # pelo MatchMode.ITENS. Sem a conferência abaixo, a tela herdaria o mesmo
+    # ruído de relevância que já havia sido eliminado das Oportunidades: 99%
+    # dos achados sem citar o princípio ativo. Por isso ela é ligada sempre
+    # que o atalho é usado, e não fica escondida numa caixa opcional.
+    confere_depois = bool(apenas_abertos)
+
+    with _cliente() as client:
+        for i, mol in enumerate(alvos, start=1):
+            if parar():
+                interrompido = True
+                if progresso:
+                    progresso(f"Cancelado em {i - 1}/{len(alvos)}", i - 1, len(alvos))
+                break
+            if progresso:
+                progresso(f"Buscando {mol}", i, len(alvos))
+            if apenas_abertos:
+                achados, truncado_mol = buscar_em_aberto(client, mol, ufs)
+                if truncado_mol:
+                    truncado_geral = True
+            else:
+                achados = buscar(client, mol, ufs, categorias, dias,
+                                 incluir_vencedor=incluir_vencedor, estrito=estrito)
+            for it in achados:
+                controle = str(it.get("numero_controle_pncp") or "")
+                if not controle:
+                    continue
+                linha = _linha(it, mol, clientes, pares, tokens, raizes)
+                # Chave por (documento, molécula, órgão): o mesmo edital pode
+                # trazer duas moléculas nossas, e as duas interessam.
+                linhas[(controle, mol, linha["cnpj_orgao"])] = linha
+
+        brutos = len(linhas)
+        if confere_depois and linhas:
+            if progresso:
+                progresso("Conferindo itens dos editais…", len(alvos), len(alvos))
+            from .oportunidades_service import confirmar_moleculas_nos_itens
+            linhas = confirmar_moleculas_nos_itens(
+                client, linhas,
+                # A chave aqui é (edital, molécula, órgão).
+                edital_de=lambda k: k[0], molecula_de=lambda k: k[1],
+                progresso=progresso)
+
+    # Grava mesmo interrompido: o que já foi baixado custou requisição e é
+    # informação boa. Perder isso puniria quem cancelou.
+    r = _persistir(db, list(linhas.values()))
+    if confere_depois:
+        r["brutos"] = brutos
+        r["descartados"] = brutos - len(linhas)
+    r["moleculas"] = len(alvos)
+    r["ufs"] = ufs
+    r["fonte"] = fonte
+    r["apenas_abertos"] = bool(apenas_abertos)
+    r["cancelado"] = interrompido
+    r["truncado"] = truncado_geral
+    return r
+
+
+_COLS = ["numero_controle", "principio_ativo", "tipo", "titulo", "objeto",
+         "descricao_item", "cnpj_orgao", "orgao", "unidade", "uasg", "uf",
+         "municipio", "modalidade", "situacao", "fornecedor", "cnpj_fornecedor",
+         "status", "quantidade", "preco_unitario", "valor_total",
+         "data_publicacao", "inicio_vigencia", "fim_vigencia",
+         "encerramento_proposta", "link",
+         "ja_cliente", "ja_fornecemos", "contratacao_origem"]
+
+
+def _persistir(db, linhas: list[dict]) -> dict:
+    """Grava preservando `primeira_vez_em` e o que já foi lido."""
+    if not linhas:
+        return {"ok": True, "achados": 0, "novos": 0, "orgaos": 0}
+
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        conhecidos = {(r[0], r[1], r[2]) for r in cur.execute(
+            "SELECT numero_controle, principio_ativo, cnpj_orgao FROM pncp_prospeccao")}
+        novos = sum(1 for l in linhas
+                    if (l["numero_controle"], l["principio_ativo"], l["cnpj_orgao"])
+                    not in conhecidos)
+
+        marcas = ", ".join("?" * len(_COLS))
+        atualiza = ", ".join(f"{c}=excluded.{c}" for c in _COLS
+                             if c not in ("numero_controle", "principio_ativo", "cnpj_orgao"))
+        cur.executemany(
+            f"INSERT INTO pncp_prospeccao ({', '.join(_COLS)}, primeira_vez_em) "
+            f"VALUES ({marcas}, CURRENT_TIMESTAMP) "
+            f"ON CONFLICT(numero_controle, principio_ativo, cnpj_orgao) DO UPDATE SET "
+            f"{atualiza}, data_varredura=CURRENT_TIMESTAMP",
+            [[l[c] for c in _COLS] for l in linhas],
+        )
+        conn.commit()
+        orgaos = cur.execute("SELECT COUNT(DISTINCT cnpj_orgao) FROM pncp_prospeccao").fetchone()[0]
+    finally:
+        conn.close()
+
+    return {"ok": True, "achados": len(linhas), "novos": novos, "orgaos": orgaos or 0}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Estágio da compra
+# ═════════════════════════════════════════════════════════════════════════════
+#
+# Uma compra pública anda em etapas: sai o edital, encerra o prazo, homologa,
+# vira ata, vira contrato e por fim é empenhada. O PNCP publica cada etapa como
+# um documento diferente, e o mesmo processo aparece várias vezes na busca.
+#
+# Saber a etapa muda a ação: edital com proposta aberta dá para disputar hoje;
+# empenho já saiu, só resta observar quem levou. Por isso o estágio é calculado
+# na LEITURA, e não gravado: um edital aberto hoje está encerrado semana que vem
+# e o valor gravado envelheceria em silêncio.
+
+#: Ordem de avanço. Número maior = processo mais adiantado.
+ORDEM_ESTAGIO = {
+    "Proposta aberta": 1,
+    "Prazo encerrado": 2,
+    "Homologado": 3,
+    "Ata vigente": 4,
+    "Ata vencida": 5,
+    "Contrato vigente": 6,
+    "Contrato encerrado": 7,
+    "Empenhado": 8,
+}
+
+
+def estagio_da_linha(tipo: str, encerramento: str, fim_vigencia: str,
+                     fornecedor: str, hoje: str | None = None) -> str:
+    """Em que ponto do processo este documento está, hoje."""
+    hoje = hoje or date.today().isoformat()
+    tipo = (tipo or "").strip()
+
+    if tipo == "Empenho":
+        return "Empenhado"
+
+    if tipo == "Contrato":
+        if fim_vigencia and fim_vigencia < hoje:
+            return "Contrato encerrado"
+        return "Contrato vigente"
+
+    if tipo == "Ata":
+        if fim_vigencia and fim_vigencia < hoje:
+            return "Ata vencida"
+        return "Ata vigente"
+
+    # Edital: o prazo manda; depois dele, quem manda é ter ou não vencedor.
+    if encerramento and encerramento >= hoje:
+        return "Proposta aberta"
+    if fornecedor:
+        return "Homologado"
+    return "Prazo encerrado"
+
+
+def _anexar_estagio(df: pd.DataFrame) -> pd.DataFrame:
+    """Acrescenta `estagio` e `estagio_ordem` ao resultado de uma leitura."""
+    if df.empty:
+        for c in ("estagio", "estagio_ordem"):
+            df[c] = pd.Series(dtype="object" if c == "estagio" else "int64")
+        return df
+    hoje = date.today().isoformat()
+    df["estagio"] = [
+        estagio_da_linha(t, e, v, f, hoje)
+        for t, e, v, f in zip(df.get("tipo", ""), df.get("encerramento_proposta", ""),
+                              df.get("fim_vigencia", ""), df.get("fornecedor", ""))
+    ]
+    df["estagio_ordem"] = df["estagio"].map(ORDEM_ESTAGIO).fillna(0).astype(int)
+    return df
+
+
+def _anexar_capag(db, df: pd.DataFrame) -> pd.DataFrame:
+    """Acrescenta `capag_nota`/`capag_tipo` — a nota de risco fiscal do
+    comprador (Tesouro Nacional), lida do cache local (ver
+    `services/capag_service.py`). Nunca faz chamada de rede aqui: se a
+    planilha ainda não foi importada, ou o município/órgão não bateu, as
+    colunas saem vazias — não é erro, é resposta válida.
+    """
+    if df.empty:
+        df["capag_nota"], df["capag_tipo"] = "", ""
+        return df
+    try:
+        from . import capag_service
+        mapa_mun, mapa_uf = capag_service.carregar_mapas(db)
+    except Exception as e:
+        logging.getLogger("oncoprod.prospeccao").warning("CAPAG indisponível (%s)", e)
+        df["capag_nota"], df["capag_tipo"] = "", ""
+        return df
+    if not mapa_mun and not mapa_uf:
+        df["capag_nota"], df["capag_tipo"] = "", ""
+        return df
+    info = [capag_service.nota_para(mapa_mun, mapa_uf, o, u, m)
+            for o, u, m in zip(df["orgao"], df["uf"], df["municipio"])]
+    df["capag_nota"] = [i["capag_nota"] for i in info]
+    df["capag_tipo"] = [i["capag_tipo"] for i in info]
+    return df
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Leitura
+# ═════════════════════════════════════════════════════════════════════════════
+
+def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
+             ufs: list[str] | None = None,
+             tipo: str | None = None, apenas_novos: bool = False,
+             excluir_carteira: bool = False,
+             ufs_permitidas: list[str] | None = None,
+             limite: int = 5000,
+             anexar_capag: bool = False) -> pd.DataFrame:
+    """Achados de prospecção, do mais recente para o mais antigo.
+
+    `uf` é o filtro de uma UF só (compatibilidade); `ufs` é a lista de UFs
+    marcadas na tela — o mesmo recorte que a varredura usa, mas aplicado
+    também na LEITURA. Sem isso, marcar duas ou mais UFs só restringia o que
+    a próxima varredura buscava no PNCP; a tabela continuava mostrando achados
+    de UFs não marcadas, que é o oposto do que a marcação promete.
+    `ufs_permitidas` é outra coisa: o teto de UFs que o usuário PODE ver, por
+    setor — `ufs` nunca pode escapar dele.
+
+    `anexar_capag=False` por padrão: `resumo()` chama `carregar()` só para
+    contar por estágio e não usa a nota — pedir a tabela CAPAG ali seria
+    trabalho parado. Quem mostra a nota na tela (a listagem "Documento a
+    documento" e `por_orgao()`) pede explicitamente.
+    """
+    where, params = ["1=1"], []
+    if principio_ativo:
+        # Mesma convenção usada em todo o sistema (grupos_de_termos): ","
+        # separa moléculas DIFERENTES (OU) — "PEMBROLIZUMABE, ELTROMBOPAGUE"
+        # tem que trazer achado de qualquer uma das duas. ";"/"+" junta os
+        # ativos de uma combinação num só termo (E). Antes disso era um único
+        # "contém"; com 2+ moléculas no campo o filtro simplesmente não era
+        # aplicado (nenhuma substring bate com "PEMBROLIZUMABE, ELTROMBOPAGUE"
+        # inteiro), e a tela mostrava TODOS os achados da base, de qualquer
+        # molécula — não só as do lote digitado.
+        grupos = grupos_de_termos(principio_ativo)
+        if grupos:
+            ou_partes = []
+            for grupo in grupos:
+                e_partes = []
+                for t in grupo:
+                    e_partes.append("UPPER(principio_ativo) LIKE ?")
+                    params.append(f"%{t}%")
+                ou_partes.append("(" + " AND ".join(e_partes) + ")")
+            where.append("(" + " OR ".join(ou_partes) + ")")
+    if ufs:
+        where.append(f"uf IN ({','.join('?' * len(ufs))})")
+        params += [_norm(u) for u in ufs]
+    elif uf:
+        where.append("uf = ?")
+        params.append(_norm(uf))
+    if tipo:
+        where.append("tipo = ?")
+        params.append(tipo)
+    if apenas_novos:
+        where.append("visto = 0")
+    if excluir_carteira:
+        where.append("ja_fornecemos = 0")
+    if ufs_permitidas:
+        where.append(f"uf IN ({','.join('?' * len(ufs_permitidas))})")
+        params += [_norm(u) for u in ufs_permitidas]
+    params.append(int(limite))
+
+    conn = db.get_connection()
+    try:
+        df = pd.read_sql_query(f"""
+            SELECT * FROM pncp_prospeccao
+            WHERE {' AND '.join(where)}
+            ORDER BY data_publicacao DESC, valor_total DESC
+            LIMIT ?
+        """, conn, params=params)
+    finally:
+        conn.close()
+    df = _anexar_estagio(df)
+    if anexar_capag:
+        df = _anexar_capag(db, df)
+    return df
+
+
+def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
+    """Cartões da aba: quanto há, de quantos órgãos, quanto é mercado novo."""
+    filtro, params = "", []
+    if ufs_permitidas:
+        filtro = f"WHERE uf IN ({','.join('?' * len(ufs_permitidas))})"
+        params = [_norm(u) for u in ufs_permitidas]
+
+    conn = db.get_connection()
+    try:
+        r = conn.execute(f"""
+            SELECT COUNT(*),
+                   COUNT(DISTINCT cnpj_orgao),
+                   COUNT(DISTINCT principio_ativo),
+                   SUM(CASE WHEN ja_cliente = 0 THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN ja_fornecemos = 0 THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN visto = 0 THEN 1 ELSE 0 END),
+                   MAX(data_varredura)
+            FROM pncp_prospeccao {filtro}
+        """, params).fetchone()
+    except Exception as e:
+        return {"erro": str(e), "achados": 0, "orgaos": 0}
+    finally:
+        conn.close()
+
+    # Contagem por estágio: calculada aqui porque depende da data de hoje.
+    df = carregar(db, ufs_permitidas=ufs_permitidas, limite=50000)
+    por_estagio = (df["estagio"].value_counts().to_dict() if not df.empty else {})
+
+    return {
+        "achados": r[0] or 0,
+        "orgaos": r[1] or 0,
+        "moleculas": r[2] or 0,
+        "orgaos_fora_da_carteira": r[3] or 0,
+        "molecula_nova_no_orgao": r[4] or 0,
+        "nao_lidos": r[5] or 0,
+        "ultima_varredura": r[6] or "",
+        "por_estagio": por_estagio,
+        "proposta_aberta": por_estagio.get("Proposta aberta", 0),
+        "empenhado": por_estagio.get("Empenhado", 0),
+    }
+
+
+def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
+              ufs: list[str] | None = None, limite: int = 500) -> pd.DataFrame:
+    """Um resumo por órgão: é a leitura que responde 'quem compra isto'.
+
+    O estágio mostrado é o do documento MAIS ADIANTADO daquele órgão — se já
+    existe empenho, saber que também existiu um edital não muda nada.
+    """
+    df = carregar(db, principio_ativo=principio_ativo, ufs=ufs,
+                  ufs_permitidas=ufs_permitidas, limite=20000, anexar_capag=True)
+    if df.empty:
+        return df
+
+    # Ordena pelo estágio mais adiantado e, dentro dele, pelo mais recente: o
+    # `first` de cada agregação passa a ser sempre o documento que representa
+    # aquele órgão hoje — e é o link dele que a linha deve abrir no PNCP.
+    df = df.sort_values(["estagio_ordem", "data_publicacao"], ascending=[False, False])
+    g = df.groupby("cnpj_orgao", as_index=False).agg(
+        orgao=("orgao", "first"), uf=("uf", "first"), municipio=("municipio", "first"),
+        achados=("id", "count"),
+        ultima_compra=("data_publicacao", "max"),
+        valor_total=("valor_total", "sum"),
+        ja_cliente=("ja_cliente", "max"), ja_fornecemos=("ja_fornecemos", "max"),
+        estagio=("estagio", "first"), estagio_ordem=("estagio_ordem", "first"),
+        # Link e número do documento que define o estágio mostrado.
+        link=("link", "first"), numero_controle=("numero_controle", "first"),
+        tipo_principal=("tipo", "first"),
+        tipos=("tipo", lambda s: ", ".join(sorted({x for x in s if x}))),
+        fornecedores=("fornecedor", lambda s: ", ".join(sorted({x for x in s if x})[:4])),
+        proposta_aberta=("estagio", lambda s: int((s == "Proposta aberta").any()),),
+        # Mesmo valor em todo documento do órgão (depende só de orgao/uf/
+        # municipio) — "first" só reaproveita o que `carregar()` já calculou,
+        # sem consultar a tabela CAPAG de novo.
+        capag_nota=("capag_nota", "first"), capag_tipo=("capag_tipo", "first"),
+    )
+    return (g.sort_values(["proposta_aberta", "ultima_compra", "valor_total"],
+                          ascending=[False, False, False])
+             .head(int(limite)).reset_index(drop=True))
+
+
+def limpar(db, principio_ativo: str | None = None, uf: str | None = None,
+           ufs_permitidas: list[str] | None = None) -> dict:
+    """Apaga achados de prospecção — tudo, ou só um recorte.
+
+    Apagar aqui é barato e sem consequência: a tabela é resultado de busca,
+    não cadastro. Nada além desta aba a lê, então o olho da aba Contratos, as
+    oportunidades e o PCA seguem intactos.
+
+    Os filtros existem para o caso comum de refazer uma busca: limpar só
+    RITUXIMABE em PB evita jogar fora o que foi levantado das outras moléculas.
+    `ufs_permitidas` garante que um consultor não apague achado de outro setor.
+    """
+    where, params = ["1=1"], []
+    if principio_ativo:
+        where.append("UPPER(principio_ativo) LIKE ?")
+        params.append(f"%{_norm(principio_ativo)}%")
+    if uf:
+        where.append("uf = ?")
+        params.append(_norm(uf))
+    if ufs_permitidas:
+        where.append(f"uf IN ({','.join('?' * len(ufs_permitidas))})")
+        params += [_norm(u) for u in ufs_permitidas]
+
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        antes = cur.execute("SELECT COUNT(*) FROM pncp_prospeccao").fetchone()[0]
+        cur.execute(f"DELETE FROM pncp_prospeccao WHERE {' AND '.join(where)}", params)
+        removidos = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        conn.commit()
+        restantes = cur.execute("SELECT COUNT(*) FROM pncp_prospeccao").fetchone()[0]
+    except Exception as e:
+        logger.exception("Falha ao limpar a prospecção")
+        return {"ok": False, "erro": str(e), "removidos": 0}
+    finally:
+        conn.close()
+
+    logger.info("Prospecção limpa: %s de %s removidos.", removidos, antes)
+    return {"ok": True, "removidos": removidos, "restantes": restantes}
+
+
+def marcar_lidos(db, ids: list | None = None,
+                 ufs_permitidas: list[str] | None = None) -> int:
+    """Marca achados como lidos. Com ufs_permitidas, só marca os das UFs
+    permitidas (isolamento por setor — o id de outra UF é ignorado)."""
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        restricao_uf = ""
+        params: list = []
+        if ufs_permitidas:
+            restricao_uf = f" AND uf IN ({','.join('?' * len(ufs_permitidas))})"
+            params.extend(ufs_permitidas)
+        if ids:
+            marcas = ",".join("?" * len(ids))
+            params = [int(i) for i in ids] + params
+            cur.execute(
+                f"UPDATE pncp_prospeccao SET visto=1 "
+                f"WHERE id IN ({marcas}){restricao_uf}",
+                params)
+        else:
+            cur.execute(
+                f"UPDATE pncp_prospeccao SET visto=1 WHERE visto=0{restricao_uf}",
+                params)
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()

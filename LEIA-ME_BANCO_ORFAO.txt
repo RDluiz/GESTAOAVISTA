@@ -1,0 +1,52 @@
+=============================================================
+  ESTE dados.db NAO E MAIS O BANCO DO SISTEMA  -  31/07/2026
+=============================================================
+
+O sistema agora usa UM banco so, definido no .env:
+
+    ONCOPROD_DB=C:\Users\PICHAU\PROJETO APP\RESERVA\dados.db
+
+POR QUE ISSO EXISTIU
+--------------------
+DatabaseManager abria "dados.db" por caminho RELATIVO, e a funcao que
+resolvia esse caminho devolvia a pasta ATUAL quando encontrava um
+config.json nela. As duas pastas (RESERVA e RESERVA_WEB) tinham
+config.json e tinham um dados.db de 100 MB. Ou seja: qual banco o
+sistema abria dependia da pasta de onde ele era iniciado.
+
+O EFEITO, MEDIDO EM 31/07/2026
+------------------------------
+A varredura diaria do PNCP gravou NESTE banco (RESERVA_WEB):
+
+    pncp_oportunidades   RESERVA = 4.424    RESERVA_WEB = 4.540
+    pncp_cruzamentos     RESERVA = 1.281    RESERVA_WEB = 1.278
+
+116 oportunidades gravadas num banco que a interface do desktop nao
+abria. No dia anterior (30/07) os dois estavam identicos - a divergencia
+comecou no momento em que a varredura rodou pela primeira vez apontada
+para ca.
+
+O QUE FAZER COM ESTE ARQUIVO
+----------------------------
+Nada urgente. Os dados do PNCP se regeneram sozinhos: a gravacao usa
+INSERT ... ON CONFLICT DO UPDATE por (numero_controle, principio_ativo)
+e apaga o que passou do prazo. Na proxima varredura, o banco canonico
+volta a ter tudo, buscando direto da API do PNCP.
+
+O unico detalhe que nao volta e o campo `primeira_vez_em` das 116
+oportunidades - elas serao registradas como vistas pela primeira vez na
+data da nova varredura, nao na de 31/07.
+
+Quando quiser limpar, com o sistema PARADO:
+
+    ren dados.db dados.db.orfao_20260731
+    ren dados.db-shm dados.db-shm.orfao_20260731
+    ren dados.db-wal dados.db-wal.orfao_20260731
+
+Renomeie, nao apague, ate confirmar que o sistema esta rodando bem
+apontado para o banco de RESERVA. Confira no log a linha:
+
+    INFO | Banco: C:\Users\PICHAU\PROJETO APP\RESERVA\dados.db (99 MB)
+
+Ela e nova - passou a existir justamente para que nenhuma troca de banco
+volte a acontecer em silencio.

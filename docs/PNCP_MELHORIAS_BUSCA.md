@@ -1,0 +1,326 @@
+# PNCP — diagnóstico da busca e plano de melhoria
+
+Análise do caminho de busca do PNCP no RESERVA_WEB, feita em 28/08/2026 sobre o
+código (`COMPRAS/monitor_pncp/pncp_api.py`, `services/pncp_service.py`,
+`services/prospeccao_service.py`, `services/oportunidades_service.py`,
+`services/pca_service.py`) e sobre os dados reais de `dados.db`.
+
+O princípio da busca de hoje está certo e não é isso que se propõe mudar: a
+`/api/search/` do portal indexa os **itens** do edital, então confiar na
+relevância dela e conferir item a item depois é a decisão correta — e está
+documentada com medição (99% dos achados não citam o princípio ativo no objeto).
+O que este documento ataca é **cobertura**, **custo por achado** e **fragilidade
+de contrato**, nessa ordem.
+
+---
+
+## 1. Como a busca funciona hoje
+
+| Tela | Eixo da consulta | Chamada |
+|---|---|---|
+| Contratos / Cruzamentos (`pncp_service.varrer`) | 1 busca por **(CNPJ do órgão × princípio ativo)** | `q = "<CNPJ> <MOLÉCULA>"`, uma requisição por `tipos_documento` |
+| Prospecção (`prospeccao_service.varrer`) | 1 busca por **molécula**, com filtro de UF | idem, sem identificador |
+| Prospecção "só em aberto" | 1 busca por molécula com `status=recebendo_proposta` | atalho barato, só editais vivos |
+| PCA (`pca_service`) | por CNPJ vigiado, em `/api/pncp/v1/orgaos/{cnpj}/pca/...` | precisa da lista de órgãos vigiados |
+
+Depois da busca, `_detalhar_itens` abre a lista de produtos de cada contratação
+(`/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens`) e, com
+`incluir_vencedor`, mais uma requisição por item para o resultado homologado.
+
+Fontes usadas: **apenas `pncp.gov.br`** (`/api/search`, `/api/consulta/v1`,
+`/api/pncp/v1`). Não há nenhuma chamada a `dadosabertos.compras.gov.br` no
+projeto.
+
+---
+
+## 2. Diagnóstico
+
+### 2.1 A varredura automática cobre 25% da carteira — e sempre a mesma parte
+**Impacto: alto. Esforço: baixo.**
+
+`listar_alvos` termina com `ORDER BY SUM(vl_total) DESC` + `.head(limite)`, e
+`iniciar_varredura_automatica` chama com `limite=300`. Como a ordenação é
+determinística, a rodada diária varre **exatamente os mesmos 300 alvos todo
+dia**. O resto nunca entra.
+
+Medido em `dados.db` (28/08/2026):
+
+| | |
+|---|---|
+| Pares (CNPJ × princípio ativo) no escopo `recentes` | **4.793** |
+| Órgãos distintos nesse escopo | **684** |
+| Pares varridos pelo menos uma vez, em toda a história da tabela | **1.214 (25%)** |
+| Pares varridos na rodada de 28/08 | 303 |
+
+Ou seja: 3.579 combinações órgão × molécula da carteira nunca foram consultadas
+no PNCP, e não serão — não é backlog, é ponto fixo.
+
+**Correção imediata (baixo risco, custo de API zero):** trocar o `head(limite)`
+por um **cursor rotativo** — ordenar por `data_varredura` mais antiga primeiro
+(vinda de `pncp_cursor_varredura`) e só desempatar por `vl_total`. Com os mesmos
+300/dia a carteira inteira passa a ser coberta em ~16 dias, sem uma requisição
+a mais.
+
+**A troca (decidida em 28/08/2026, A1):** o rodízio PURO foi uma regressão
+para os alvos de maior valor — o nº 1 da carteira passaria a ser varrido uma
+vez a cada ~16 dias, e o `STATUS_ABERTO` (o único acionável, com prazo de
+proposta) custaria caro: uma disputa pode abrir e encerrar dentro da janela em
+que ninguém olhou. A varredura automática usa agora um **orçamento HÍBRIDO**
+configurável (default explícito 100 + 200 de 300):
+
+- **fatia de VALOR** (100/dia, `ordem="valor"`) — os alvos que mais faturam,
+  vigilância DIÁRIA;
+- **fatia de RODÍZIO** (200/dia, `ordem="rodizio"`) — a cauda que a ordem por
+  valor nunca alcançava, fechando em ~24 dias (vs 16 do rodízio puro).
+
+A troca é 8 dias a mais para a cauda em troca de vigilância diária do que
+fatura. Implementado como DUAS chamadas a `listar_alvos` com deduplicação
+(`listar_alvos_hibrido`), não como um terceiro modo de ordenação.
+
+**Correção estrutural:** ver 2.2.
+
+### 2.2 O eixo da consulta está errado: 4.793 buscas onde bastariam 684
+**Impacto: alto. Esforço: médio.**
+
+Hoje cada par órgão × molécula é uma busca. Mas a `/api/search/` aceita o
+identificador do órgão sozinho no `q` (o código já suporta: `keywords` vazio
+vira `[""]`), e o pós-filtro estrito de `OrgIdentifier.matches` continua
+valendo. Uma busca por órgão devolve **tudo** que aquele órgão publicou na
+janela; o casamento com as 617 moléculas da carteira passa a ser local, em cima
+dos itens que já baixamos.
+
+- Hoje: 4.793 alvos × 3 `tipos_documento` = ~14.400 buscas para cobrir a carteira.
+- Invertido: 684 órgãos × 3 = ~2.052 buscas para cobrir **100%** da carteira.
+
+É uma redução de ~7× que transforma "varredura completa" de inviável em rotina
+diária. E resolve 2.1 por construção, em vez de por rodízio.
+
+### 2.3 A mesma lista de itens é baixada várias vezes
+**Impacto: alto. Esforço: médio.**
+
+Não existe nenhuma tabela de cache de itens (`TABELAS_CACHE` tem cruzamentos,
+oportunidades, prospecção, pca e uasg — não itens). Em `varrer`, cada alvo faz
+seu próprio `_detalhar_itens`, então um edital que interessa a 7 moléculas do
+mesmo órgão tem a lista de produtos baixada 7 vezes.
+
+Medido na rodada de 28/08: 571 linhas gravadas para **264 contratações
+distintas**; o edital `05461142000170-1-000039/2026` apareceu para 7 moléculas.
+
+`oportunidades_service.confirmar_moleculas_nos_itens` **já faz a coisa certa** —
+agrupa por edital e baixa os itens uma vez só (documentado: 1.838 requisições
+para 12.326 pares). O problema é que essa economia só existe naquele caminho e
+só dentro de uma rodada.
+
+**Correção:** tabela `pncp_itens_cache` (chave `numero_controle`), com TTL por
+estado do documento — edital com proposta em aberto revalida em horas; ata,
+contrato e edital encerrado são imutáveis e nunca revalidam. Isso torna a
+inversão do 2.2 barata: o custo de item vira função de contratações **novas**,
+não de alvos.
+
+### 2.4 Filtros que o servidor sabe fazer estão sendo feitos no cliente
+**Impacto: médio. Esforço: muito baixo.**
+
+- `SEARCH_PAGE_SIZE = 500`, com o comentário do próprio arquivo dizendo que
+  1000 foi testado e funciona. Subir para 1000 corta metade das requisições de
+  paginação.
+- `search_page` manda só `q`, `tipos_documento`, `ordenacao`, `pagina`,
+  `tam_pagina` e `ufs`. A modalidade é filtrada **depois** de baixar
+  (`config.modalidades` no laço de `_run_query`) — vale testar `modalidades` /
+  `status` como parâmetro de servidor e, se responder, aplicar lá.
+- `status=recebendo_proposta` está provado que funciona (é o que
+  `buscar_em_aberto` usa), mas só é usado no atalho "só em aberto". Para
+  qualquer pergunta do tipo "o que dá para disputar", esse filtro deveria ser o
+  padrão, não uma caixinha.
+- `buscar_em_aberto` usa `tam_pagina=50, max_paginas=4` → teto de **200
+  resultados por molécula, truncado em silêncio**. Com `tam_pagina=500` o teto
+  vira 2.000 pelo mesmo número de requisições.
+
+### 2.5 Recall: o casamento por texto perde molécula com outro nome
+**Impacto: alto (é receita perdida, não custo). Esforço: médio.**
+
+O casamento é `all(token in descricao)` — substring, todos os tokens. Isso erra
+em três frentes:
+
+1. **Sinônimos e sais.** "ÁCIDO ZOLEDRÔNICO" não casa com "ZOLEDRONATO";
+   "SACUBITRIL;VALSARTANA" não casa com o nome comercial que o órgão digitou.
+   Não há nenhuma tabela de sinônimos no projeto (`grep sinonim` = 0 resultados).
+2. **CATMAT ignorado.** O item do PNCP traz código de catálogo e o módulo ARP do
+   Compras.gov.br devolve CATMAT direto. Casar por código é exato e imune a
+   grafia; hoje o projeto não lê esse campo em lugar nenhum
+   (`grep -i catmat` = 0 resultados).
+3. **Substring sem fronteira de palavra** — token curto casa dentro de outra
+   palavra. Ruído baixo, mas real.
+
+**Correção:** tabela `moleculas_sinonimos` (DCB + sal + nome comercial + erros
+de grafia recorrentes), alimentada a partir do que a REME e o catálogo de
+prioritários já têm (1.420 + 1.483 linhas), e casamento por CATMAT quando o
+código existir, com o texto como fallback. `apresentacao.analisar` já extrai
+dose e forma — dá para usar como desempate, não como filtro.
+
+### 2.6 Uma fonte só, sem failover e sem cobertura de Dispensa/ARP
+**Impacto: médio-alto. Esforço: médio.**
+
+Todo o sistema depende de `pncp.gov.br`. Quando ele cai ou muda, a varredura
+devolve zero e ninguém percebe (ver 2.7). O Compras.gov.br
+(`dadosabertos.compras.gov.br`) publica a mesma Lei 14.133 em infraestrutura
+independente e cobre coisas que hoje ficam de fora:
+
+| Módulo | O que traz | Por que importa aqui |
+|---|---|---|
+| `/modulo-contratacoes/1_consultarContratacoes_PNCP_14133` | publicações por janela de data | failover do PNCP; **Dispensa Eletrônica de verdade**, com `modoDisputaNomePncp` separando disputa real de extrato de contrato assinado |
+| `/modulo-arp/2_consultarARPItem` | itens de Ata de Registro de Preços, com `numeroControlePncpCompra` e **CATMAT** | é onde o concorrente já registrou preço; a chave casa com as outras fontes |
+| `/modulo-pgc/1_consultarPgcDetalhe` | Plano de Contratações Anual | sinal antecipado, **sem precisar enumerar CNPJ** |
+
+Atenção às duas pegadinhas: no Compras **5 = Pregão Eletrônico e 6 = Dispensa**
+(no PNCP 6 = Pregão), e a data vai como `YYYY-MM-DD` com hífen.
+
+O último ponto conserta um módulo hoje morto: `pca_service` só consulta os
+órgãos de `pncp_vigilancia`, que tem **5 linhas** — e `pncp_pca` tem **2 linhas**.
+O PCA é o único dado com antecedência que o sistema tem, e está desligado na
+prática porque exige alguém cadastrar CNPJ a CNPJ. O PGC do Compras é
+consultável por janela, sem essa lista.
+
+Limitação conhecida do ARP: filtra só por início de vigência da ata e o item não
+traz CNPJ do órgão — então esses achados não conseguem alerta regional nem
+classificação de compliance até alguém vincular o órgão manualmente.
+
+### 2.7 Não há canário nem teste de contrato — o mesmo risco que já custou caro
+**Impacto: alto. Esforço: muito baixo.**
+
+`tests/` tem 15 arquivos de teste e **nenhum** cobre `pncp_api` ou
+`pncp_service`. Todo o cliente lê `payload.get("items")` de um endpoint **não
+documentado**, mantido por engenharia reversa. Se o PNCP renomear esse campo, a
+varredura passa a devolver zero para sempre, sem erro, sem log, sem alerta — é
+exatamente o modo de falha do `data` vs `contratacoesPublicacao` no Captur, que
+ficou meses invisível.
+
+**Correção (uma tarde de trabalho):**
+
+1. **Canário por rodada:** uma consulta conhecida e estável (ex.: `q=medicamento`,
+   `tipos_documento=edital`, últimos 7 dias) que *tem* que devolver > 0. Zero
+   resultados = erro estrutural no log e badge de alerta, não silêncio.
+2. **Teste de contrato** com payload gravado: assegura `items`, `total`,
+   `numero_controle_pncp`, `data_publicacao_pncp`, `orgao_cnpj`.
+3. **Kill-switch por fonte**, no modelo do `BUSCA_COMPLEMENTAR_ATIVA` do Captur:
+   fonte não documentada que começa a falhar é desligada por flag sem derrubar a
+   rodada inteira.
+4. Registrar no código a **data da última validação ao vivo** de cada contrato —
+   o cabeçalho do `pncp_api.py` já faz isso (2026-07-27) e é o padrão a manter.
+
+### 2.8 Janela de data: sem filtro no servidor, `dias=730` baixa tudo
+**Impacto: médio. Esforço: médio.**
+
+A `/api/search/` não filtra por data (documentado no cabeçalho do módulo); o
+código compensa com `ordenacao=-data` e parada antecipada, o que resolve bem
+para janelas que terminam **hoje**. Para janela histórica (`date_end` no
+passado) todas as páginas mais novas são baixadas e descartadas.
+
+A `/consulta/v1/contratacoes/publicacao` **tem** filtro real de data
+(`dataInicial`/`dataFinal` sem separador, `codigoModalidadeContratacao`
+obrigatório, resposta no campo `data`). Ela foi removida deste projeto (nota 4
+do cabeçalho) porque a implementação antiga lia só a página 1 de ~1.985 — mas o
+defeito era a paginação, não o endpoint. Ela é a peça certa para **ingestão
+incremental diária**: baixar a janela do dia uma vez, indexar local, e deixar a
+`/search/` só para busca por palavra-chave sob demanda.
+
+### 2.9 Qualidade de dado: achados sem número de controle
+**Impacto: baixo. Esforço: baixo.**
+
+**CORREÇÃO DA MEDIÇÃO (28/08/2026, revisada):** o "81 de 571 linhas" original
+estava **equivocado** — era contagem de *princípios ativos distintos*, não de
+linhas. Re-medindo o banco:
+
+- **214** linhas sem `numero_controle` na rodada de 28/08, **todas**
+  `SEM_REGISTRO` — são assim *por projeto* (alvo varrido, nada encontrado), não
+  são defeito;
+- **166** linhas com controle e sem `numero_item` no banco todo: **131 Empenho
+  e 35 Contrato** — que não têm itens *por definição*;
+- o caminho "sem itens legíveis" de `_detalhar_itens` produziu **zero** linhas.
+
+Ou seja, a T1.5 não conserta 81 linhas ruins: ela **blinda um caminho que hoje
+não dispara** (o registro solto de "sem itens legíveis"). A implementação marca
+pelo flag `sem_itens` vindo de `_detalhar_itens` (não por `numero_controle`
+vazio), então o critério de aceite correto é:
+
+- Contrato e Empenho **nunca** recebem `STATUS_SEM_ITENS` (são item-less por
+  definição — o fornecedor vem do detalhe do contrato);
+- um **edital** cuja `listar_itens` devolve `[]` recebe `STATUS_SEM_ITENS`.
+
+---
+
+## 3. Plano em três ondas
+
+### Onda 1 — dias, custo de API zero ou negativo ✅ (concluída em 28/08/2026)
+1. ✅ Cursor rotativo em `listar_alvos` (2.1) → cobertura de 25% para 100% em
+   ~16 dias. Tabela própria `pncp_cursor_varredura` (o histórico do rodízio
+   sobrevive à limpeza dos cruzamentos). Chave canônica em DÍGITO PURO
+   (contratos.cnpj é mascarado na produção). Ordem `rodizio` só na varredura
+   automática; a busca manual segue `valor`. **Verificação end-to-end** na
+   cópia de `dados.db` (28/08): rodada 1 = 5 alvos, rodada 2 = 5 alvos
+   COMPLETAMENTE diferentes — o rodízio está vivo.
+2. ✅ `SEARCH_PAGE_SIZE` 500 → 1000 (validado ao vivo 28/08, HTTP 200 com
+   1000 itens); `buscar_em_aberto` com `tam_pagina=500` (teto 200 → 2.000
+   por molécula) e flag `truncado` reportada à tela (2.4).
+3. ✅ Canário de contrato por rodada (`verificar_saude_busca`) + testes de
+   contrato com payloads reais gravados + estado do canário em `app_meta` com
+   badge na tela (2.7). Falha transitória NÃO fica cacheada (revalida).
+4. ✅ Status `SEM_ITENS` para os achados sem itens legíveis, com peso próprio
+   e filtro na tela (2.9 — ver correção da medição na seção 2.9).
+
+**Bugs encontrados em revisão da Onda 1 (todos corrigidos):**
+- **B1** — `CAMPOS_CONTRATO_BUSCA` sem `self.` → NameError que derrubava 100%
+  das varreduras (o canário que detectaria a quebra virou a quebra).
+- **B2** — chave do cursor em string vs tupla na consulta → rodízio nunca casava.
+- **B3** — `.get()` sem default devolvia None → `na_position="last"` mandava o
+  nunca-varrido para o FIM (o oposto da intenção).
+- **B4** — `automatica=True` faltava no `VarrerRequest` da varredura automática
+  → o rodízio nunca era usado.
+- **B5** — falha do canário ficava cacheada 30 min e bloqueava as três varreduras.
+- **B6** — `/varredura/status` (polling) disparava verificação nova; virou
+  leitura pura de `app_meta` (`canario_estado`).
+- **B7** — `estrito` era parâmetro morto (a conferência item a item já era
+  sempre feita); reativado para decidir só o destino de `listar_itens=[]`:
+  amplo grava `SEM_ITENS`, estrito descarta. Docstring de `varrer` corrigida.
+- **B8** — medição do §2.9 corrigida (214 linhas SEM_REGISTRO por projeto;
+  Contrato/Empenho item-less por definição; o caminho "sem itens legíveis"
+  não disparava — a T1.5 blindou um caminho latente).
+- **B9** — máscara de CNPJ: cursor grava dígito puro e a consulta procurava
+  mascarado → todo alvo parecia nunca-varrido. Normalizado nos dois lados.
+
+### Onda 2 — semanas, é onde está o ganho de escala
+5. `pncp_itens_cache` com TTL por estado do documento (2.3).
+6. Inverter o eixo da varredura de cruzamentos para **por órgão** (2.2).
+7. Ingestão incremental diária pela `/consulta/v1/contratacoes/publicacao`, com
+   paginação correta (2.8).
+
+### Onda 3 — recall e resiliência
+8. Segunda fonte Compras.gov.br: contratações (failover + Dispensa real), ARP e
+   PGC (2.6).
+9. Tabela de sinônimos + casamento por CATMAT (2.5).
+
+**Ordem de prioridade se só der para fazer três coisas:** 2.1 (cobertura),
+2.7 (canário) e 2.3 (cache de itens). A primeira é o maior buraco funcional, a
+segunda é a apólice mais barata do projeto, e a terceira é o que paga as demais.
+
+---
+
+## 4. O que precisa ser validado ao vivo antes de implementar
+
+Esta análise foi feita sem acesso de rede às APIs. Confirmar contra a API real,
+e anotar a data da validação no código, como o `pncp_api.py` já faz:
+
+- `tam_pagina=1000` na `/api/search/` (o comentário diz que sim; reconfirmar).
+- `modalidades` e `status` como parâmetros de servidor na `/api/search/`.
+- Busca com `q` contendo **só** o CNPJ do órgão: volume de retorno e se o teto
+  de offset (~10.000) é atingido para órgão grande em janela de 365 dias.
+- Presença de código de catálogo (CATMAT) no payload de
+  `/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens`.
+- Contratos e limites de paginação dos módulos do Compras.gov.br (Swagger é
+  interativo: `https://dadosabertos.compras.gov.br/swagger-ui/index.html`).
+
+## 5. Referências
+
+- Manual de Integração do PNCP — https://pncp.gov.br/manual/pt-br/latest/index.html
+- Manuais no gov.br/pncp — https://www.gov.br/pncp/pt-br/central-de-conteudo/manuais
+- Swagger do Compras.gov.br — https://dadosabertos.compras.gov.br/swagger-ui/index.html
+- Coleção Postman do Compras.gov.br — https://documenter.getpostman.com/view/13166820/2sA3XJjPpR

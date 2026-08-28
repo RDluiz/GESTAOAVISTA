@@ -1,0 +1,327 @@
+"""Endpoints das oportunidades — disputas abertas em âmbito nacional.
+
+Separado do router do PNCP de propósito: são fluxos independentes, e nada aqui
+altera o cruzamento nem o olho da aba Contratos.
+"""
+import logging
+import os
+import shutil
+import tempfile
+import threading
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
+
+from app.deps import get_backend, get_current_user, get_user_ufs, require_admin_ou_supervisor
+from app.erro_seguro import mensagem_erro_segura
+
+logger = logging.getLogger("oncoprod.oportunidades")
+
+router = APIRouter(prefix="/api/oportunidades", tags=["oportunidades"])
+
+_estado = {"rodando": False, "mensagem": "", "atual": 0, "total": 0,
+           "resultado": None, "erro": "", "cancelar": False}
+_lock = threading.Lock()
+
+
+def _svc():
+    from services import oportunidades_service
+    return oportunidades_service
+
+
+@router.get("/resumo")
+def resumo(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    return _svc().resumo(backend.db, get_user_ufs(current_user))
+
+
+@router.get("/")
+def listar(
+    uf: str = Query(None),
+    principio_ativo: str = Query(None),
+    apenas_clientes: bool = Query(False),
+    dias_max: int = Query(None, ge=1, le=365),
+    limite: int = Query(2000, ge=1, le=20000),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Disputas abertas, das mais urgentes para as mais distantes."""
+    try:
+        df = _svc().carregar(
+            backend.db, uf=uf, principio_ativo=principio_ativo,
+            apenas_clientes=apenas_clientes, dias_max=dias_max,
+            ufs_permitidas=get_user_ufs(current_user), limite=limite)
+        if df.empty:
+            return {"total": 0, "oportunidades": []}
+        return {"total": len(df), "oportunidades": df.fillna("").to_dict(orient="records")}
+    except Exception as e:
+        logger.exception("Erro em listar oportunidades")
+        return {"total": 0, "oportunidades": [], "erro": str(e)}
+
+
+class VarrerRequest(BaseModel):
+    #: Vazio = todas as moléculas que fornecemos + as da REME.
+    moleculas: list[str] | None = None
+    ufs: list[str] | None = None
+    apenas_vigentes: bool = False
+    limite_moleculas: int = 400
+    #: Confere a molécula nos itens do edital. Desligar deixa a lista suja.
+    confirmar_itens: bool = True
+
+
+@router.get("/status")
+def status(current_user: dict = Depends(get_current_user)):
+    with _lock:
+        return dict(_estado)
+
+
+
+
+def _pediu_cancelar() -> bool:
+    """Lida pelo serviço entre um alvo e outro."""
+    with _lock:
+        return bool(_estado.get("cancelar"))
+
+
+
+def _executar(req: VarrerRequest, ufs_permitidas):
+    svc = _svc()
+    from app.deps import get_backend as _gb
+    backend = _gb()
+    try:
+        ufs = req.ufs
+        # Consultor só varre o próprio setor.
+        if ufs_permitidas is not None:
+            ufs = [u for u in (ufs or ufs_permitidas) if u in ufs_permitidas] or ufs_permitidas
+
+        def progresso(msg, atual, total):
+            with _lock:
+                _estado.update({"mensagem": msg, "atual": atual, "total": total})
+
+        r = svc.varrer(backend.db, moleculas=req.moleculas, ufs=ufs,
+                       apenas_vigentes=req.apenas_vigentes,
+                       limite_moleculas=req.limite_moleculas,
+                       confirmar_itens=req.confirmar_itens, progresso=progresso,
+                       cancelado=_pediu_cancelar)
+        with _lock:
+            _estado["resultado"] = r
+            _estado["erro"] = r.get("erro", "") if not r.get("ok") else ""
+    except Exception as e:
+        logger.exception("Varredura de oportunidades falhou")
+        with _lock:
+            _estado["erro"] = str(e)
+    finally:
+        with _lock:
+            _estado["rodando"] = False
+            _estado["mensagem"] = "Concluída."
+
+
+@router.post("/varrer")
+def varrer(
+    req: VarrerRequest,
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    svc = _svc()
+    if not svc.PNCP_DISPONIVEL:
+        raise HTTPException(status_code=503, detail="Cliente PNCP indisponível.")
+    with _lock:
+        if _estado["rodando"]:
+            raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
+        _estado.update({"rodando": True, "mensagem": "Montando lista…", "atual": 0,
+                        "total": 0, "resultado": None, "erro": "", "cancelar": False})
+    threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),
+                     daemon=True).start()
+    return {"ok": True, "mensagem": "Varredura iniciada."}
+
+
+
+
+@router.post("/cancelar")
+def cancelar(current_user: dict = Depends(get_current_user)):
+    """Pede para a varredura parar na próxima molécula/alvo.
+
+    Cooperativo de propósito: interromper uma requisição HTTP no meio deixaria
+    resposta pela metade. Aqui a thread termina o item corrente, grava o que já
+    achou e encerra — normalmente em poucos segundos.
+    """
+    with _lock:
+        if not _estado["rodando"]:
+            return {"ok": False, "mensagem": "Nenhuma varredura em andamento."}
+        _estado["cancelar"] = True
+        _estado["mensagem"] = "Cancelando… aguardando o item atual terminar."
+    return {"ok": True, "mensagem": "Cancelamento solicitado."}
+
+
+
+#: Chave em app_meta com a data da última varredura automática.
+META_AUTO = "oportunidades_ultima_auto"
+
+
+def iniciar_varredura_automatica(backend, limite_moleculas: int = 500) -> bool:
+    """Varredura diária de oportunidades, disparada no boot do sistema.
+
+    Mesma disciplina da varredura do PNCP: roda uma vez por dia, em thread
+    separada, e marca a data antes de começar para não insistir se falhar.
+    """
+    svc = _svc()
+    if not svc.PNCP_DISPONIVEL:
+        return False
+    hoje = datetime.now().strftime("%Y-%m-%d")
+    try:
+        if backend.db.get_meta(META_AUTO, "") == hoje:
+            return False
+    except Exception:
+        return False
+
+    with _lock:
+        if _estado["rodando"]:
+            return False
+        _estado.update({"rodando": True, "mensagem": "Verificação diária…",
+                        "atual": 0, "total": 0, "resultado": None, "erro": "", "cancelar": False})
+    try:
+        backend.db.set_meta(META_AUTO, hoje)
+    except Exception as e:
+        logger.warning("Cache não invalidado (%s) — a tela pode mostrar dado velho.", e)
+
+    # O teto nunca pode ficar abaixo do catálogo real — senão a varredura
+    # automática corta sempre as mesmas moléculas (lista alfabética, sem
+    # rotação) e parte do catálogo nunca é verificada.
+    try:
+        total_alvos = len(svc.moleculas_alvo(backend.db))
+    except Exception:
+        total_alvos = 0
+    limite_moleculas = max(limite_moleculas, total_alvos)
+
+    req = VarrerRequest(limite_moleculas=limite_moleculas)
+    threading.Thread(target=_executar, args=(req, None), daemon=True).start()
+    logger.info("Varredura automática de oportunidades iniciada.")
+    return True
+
+
+@router.get("/fonte")
+def fonte(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    """De onde saem os alvos: lista de prioritários ou carteira de contratos."""
+    try:
+        return _svc().fonte_dos_alvos(backend.db)
+    except Exception as e:
+        logger.exception("Falha em fonte dos alvos")
+        return {"fonte": "", "moleculas": 0, "erro": str(e)}
+
+
+@router.get("/moleculas")
+def moleculas(
+    apenas_vigentes: bool = Query(False),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Quantas moléculas a varredura cobriria — cada uma é uma consulta."""
+    try:
+        lista = _svc().moleculas_alvo(backend.db, apenas_vigentes)
+        return {"total": len(lista), "moleculas": lista[:500]}
+    except Exception as e:
+        logger.exception("Falha em moleculas alvo")
+        return {"total": 0, "moleculas": [], "erro": str(e)}
+
+
+class LidasRequest(BaseModel):
+    ids: list[int] | None = None
+
+
+@router.post("/marcar_lidas")
+def marcar_lidas(
+    req: LidasRequest,
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    # Isolamento (10/08/2026): consultor só marca as oportunidades das suas
+    # UFs — id de outra UF é ignorado silenciosamente.
+    return {"ok": True, "marcadas": _svc().marcar_lidas(
+        backend.db, req.ids, ufs_permitidas=get_user_ufs(current_user))}
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Produtos prioritários — a lista que dirige a varredura
+# ═════════════════════════════════════════════════════════════════════════════
+
+produtos_router = APIRouter(prefix="/api/produtos", tags=["produtos"])
+
+
+def _prod():
+    from services import produtos_serv
+    return produtos_serv
+
+
+@produtos_router.get("/resumo")
+def resumo_produtos(current_user: dict = Depends(get_current_user),
+                    backend=Depends(get_backend)):
+    return _prod().resumo(backend.db)
+
+
+@produtos_router.get("/")
+def listar_produtos(
+    status: str = Query(None, description="Ativo | Inativo"),
+    termo: str = Query(None),
+    apenas_monitorados: bool = Query(False),
+    limite: int = Query(5000, ge=1, le=20000),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    try:
+        df = _prod().carregar(backend.db, status=status, termo=termo,
+                              apenas_monitorados=apenas_monitorados, limite=limite)
+        if df.empty:
+            return {"total": 0, "produtos": []}
+        return {"total": len(df), "produtos": df.fillna("").to_dict(orient="records")}
+    except Exception as e:
+        logger.exception("Erro em listar_produtos")
+        return {"total": 0, "produtos": [], "erro": str(e)}
+
+
+@produtos_router.post("/importar")
+async def importar_produtos(
+    file: UploadFile = File(...),
+    apenas_ativos: bool = Query(False),
+    monitorar_inativos: bool = Query(False),
+    _admin: dict = Depends(require_admin_ou_supervisor),
+    backend=Depends(get_backend),
+):
+    """Importa a planilha de produtos prioritários (.xlsx)."""
+    if not (file.filename or "").lower().endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Envie a planilha em .xlsx.")
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as fh:
+            shutil.copyfileobj(file.file, fh)
+            tmp = fh.name
+        r = _prod().importar(backend.db, tmp, apenas_ativos=apenas_ativos,
+                             monitorar_inativos=monitorar_inativos)
+        if not r.get("ok"):
+            raise HTTPException(status_code=422, detail=r.get("erro", "Falha ao importar."))
+        return r
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Erro ao importar produtos")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+
+
+class MonitorarRequest(BaseModel):
+    molecula: str
+    monitorar: bool
+
+
+@produtos_router.post("/monitorar")
+def alternar_monitoramento(
+    req: MonitorarRequest,
+    _admin: dict = Depends(require_admin_ou_supervisor),
+    backend=Depends(get_backend),
+):
+    n = _prod().alternar_monitoramento(backend.db, req.molecula, req.monitorar)
+    return {"ok": True, "atualizados": n}

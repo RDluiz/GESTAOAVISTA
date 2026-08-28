@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GESTÃO A VISTA</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!--
+      Content-Security-Policy (adicionada em 10/08/2026 — pilar HTTPS/segurança):
+      mitiga o roubo do token JWT do localStorage por XSS, que é a ameaça que
+      o cookie HttpOnly resolveria. Enquanto a API roda em HTTP local (sem
+      cookie Secure possível), esta é a defesa viável.
+
+      Regras:
+      - script-src 'self'         : só scripts do próprio domínio (sem inline)
+      - style-src 'unsafe-inline' : necessário p/ estilos inline do React/Tailwind
+      - connect-src 'self' ws: wss: : fetch relativo + HMR websocket do Vite
+      - img-src 'self' data:      : imagens locais e data-URIs
+      - frame-ancestors 'none'    : recusa ser embutida em iframe (X-Frame-Options)
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" />
+  </head>
+  <body class="bg-gray-50">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

@@ -1,0 +1,117 @@
+{
+    "sistema": {
+        "nome": "GESTÃO A VISTA",
+        "versao": "15.4",
+        "desenvolvedor": "Equipe GESTÃO A VISTA",
+        "contato": "luiz.diniz@oncoprod.com.br"
+    },
+    "email": {
+        "alvo": "luiz.diniz@oncoprod.com.br",
+        "pasta_outlook": "Relatórios",
+        "texto_anexo": "RESERVA",
+        "aba_origem": "RELATÓRIO RESERVAS",
+        "email_cobranca": "luiz.diniz@oncoprod.com.br",
+        "intro_cobranca": "Prezado(a),\n\nGostaríamos de informar que constam em aberto os seguintes títulos referentes ao seu fornecimento:",
+        "rodape_cobranca": "Solicitamos a regularização dos valores acima o quanto antes, a fim de evitar eventuais restrições.\n\nEm caso de dúvidas, estamos à disposição.\n\nAtenciosamente,"
+    },
+    "pastas": {
+        "auditoria": [
+            "Caixa de Entrada",
+            "Inbox",
+            "Recebimentos"
+        ],
+        "ignorar_assuntos": [
+            "AGENDAMENTO",
+            "PROGRAMAÇÃO",
+            "COTAÇÃO",
+            "ORÇAMENTO",
+            "PEDIDO DE COMPRA",
+            "SOLICITAÇÃO DE CERTIDÕES",
+            "ESPELHO"
+        ],
+        "bloquear_dominios": [
+            "@oncoprod.com.br",
+            "@gruposc.com.br"
+        ]
+    },
+    "caminhos": {
+        "base": ".",
+        "temp": "./Temp",
+        "db_reserva": "./Base_Dados_Reserva.xlsx",
+        "db_contrato": "./Base_Dados_Contrato.xlsx",
+        "job_diario": "./Job Diário"
+    },
+    "consultores": {
+        "ALYNE": [
+            "SP"
+        ],
+        "ANA": [
+            "AM",
+            "RO",
+            "AC",
+            "RR",
+            "PA",
+            "AP"
+        ],
+        "DIANE": [
+            "RS",
+            "PR",
+            "SC"
+        ],
+        "LUIZ": [
+            "PB",
+            "RN",
+            "CE",
+            "PI",
+            "MA"
+        ],
+        "CLOVES": [
+            "DF",
+            "GO",
+            "MS",
+            "MT",
+            "TO"
+        ],
+        "KARINE": [
+            "RJ",
+            "ES",
+            "MG"
+        ],
+        "UILMA": [
+            "PE",
+            "BA",
+            "SE",
+            "AL"
+        ]
+    },
+    "interface": {
+        "tema": "Light",
+        "colunas_padrao": [
+            "EMPENHO",
+            "Nº CONTRATO",
+            "PRODUTO",
+            "ORGÃO",
+            "UF",
+            "VALOR TOTAL",
+            "STATUS FINANCEIRO",
+            "VIGÊNCIA DO CONTRATO",
+            "RESERVA ATUAL"
+        ]
+    },
+    "performance": {
+        "max_threads": 4,
+        "cache_ttl": 300,
+        "batch_size": 50,
+        "max_pdf_pages": 2
+    },
+    "auditoria": {
+        "dias": 30,
+        "termos_busca": [
+            "NE",
+            "EMPENHO",
+            "NED",
+            "AFM",
+            "OF"
+        ]
+    }
+}

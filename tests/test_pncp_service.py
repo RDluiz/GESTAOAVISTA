@@ -1,0 +1,650 @@
+"""
+Testes da Onda 1 do plano PNCP (docs/PNCP_MELHORIAS_BUSCA.md).
+
+Cobrem, SEM rede:
+  · T1.1 — cursor rotativo de `listar_alvos` (ordem="rodizio"): a união dos
+    alvos entre rodadas é estritamente crescente enquanto houver não-varrido.
+  · T1.2 — canário de contrato: payload com `items` renomeado → a varredura
+    falha ruidoso (erro estrutural em vez de "0 achados") e grava o estado
+    em app_meta.
+  · T1.5 — STATUS_SEM_ITENS: registro solto sai com o status próprio e com
+    numero_controle vazio, separado de achado real; resumo() o conta.
+
+Toda varredura daqui usa um PNCPClient falso (monkeypatch), então nenhum
+teste toca a API real.
+"""
+import json
+
+import pandas as pd
+import pytest
+
+from services import pncp_service as svc
+from services.pncp_service import _so_digitos
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T1.1 — cursor rotativo
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _mascarar_cnpj(d: str) -> str:
+    """CNPJ como a PRODUÇÃO grava em contratos.cnpj: '00.136.858/0001-88'.
+
+    O cursor (`pncp_cursor_varredura`), ao contrário, guarda DÍGITO PURO
+    (vem de `_so_digitos` em varrer/_linha_cruzamento). Reproduzir essa
+    assimetria no fixture é o que faz o teste pegar o bug B9.
+    """
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+
+
+def _montar_contratos(db, pares):
+    """`pares`: lista de (cnpj_14_digitos, principio_ativo, vl_total).
+
+    Grava o CNPJ MASCARADO em contratos, como a produção faz.
+    """
+    conn = db.get_connection()
+    try:
+        for cnpj, pa, vl in pares:
+            conn.execute(
+                "INSERT INTO contratos (cnpj, principio_ativo, orgao, uf_cliente, "
+                "contrato, descricao, vl_total, vigencia, data_contrato) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (_mascarar_cnpj(cnpj), pa, "ORGÃO X", "PB", f"CT-{cnpj}-{pa[:4]}",
+                 "COMPRA", vl, "2026-12-31", "2026-01-01"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _marcar_varrido(db, cnpj, pa, quando):
+    """Grava o cursor com DÍGITO PURO, como `_registrar_varredura` faz."""
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_cursor_varredura (cnpj_orgao, principio_ativo, "
+            "ultima_varredura) VALUES (?,?,?) "
+            "ON CONFLICT(cnpj_orgao, principio_ativo) "
+            "DO UPDATE SET ultima_varredura=excluded.ultima_varredura",
+            (svc._so_digitos(cnpj), pa, quando))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_rodizio_varre_tudo_antes_de_repetir(db_vazio):
+    """Rodízio de limite=3 sobre 7 alvos: a união cresce até esgotar a
+    carteira (rodada 2 = 6 de 7), e a repetição só começa DEPOIS — nunca
+    enquanto há alvo não-varrido (o critério do aceite T1.1)."""
+    pares = [(f"{i:014d}", f"MEDICAMENTO {i}", float(i)) for i in range(1, 8)]
+    _montar_contratos(db_vazio, pares)
+
+    vistos: set = set()
+    limite = 3
+    todos = {(f"{i:014d}", f"MEDICAMENTO {i}") for i in range(1, 8)}
+    for dia in range(1, 4):
+        df = svc.listar_alvos(db_vazio, escopo="todos", limite=limite, ordem="rodizio")
+        assert len(df) == limite
+        # O df devolve o CNPJ MASCARADO (como em contratos); compara por
+        # dígito puro.
+        atuais = {(_so_digitos(c), p) for c, p in
+                  zip(df["cnpj_orgao"], df["principio_ativo"])}
+        # Critério do aceite T1.1: nenhum alvo REPETIDO enquanto houver alvo
+        # NÃO-VARRIDO que caiba no limite. Repetir é permitido quando a
+        # carteira acabou (ou quando o não-varrido restante não preenche o
+        # limite — como aqui na rodada 3, em que só sobra o 1).
+        pendentes = todos - vistos
+        if pendentes and len(pendentes) >= limite:
+            assert atuais & vistos == set(), \
+                f"rodada {dia}: repetiu {atuais & vistos} com não-varridos pendentes"
+        vistos |= atuais
+        for cnpj, pa in atuais:
+            _marcar_varrido(db_vazio, cnpj, pa, f"2026-08-{dia:02d} 00:00:00")
+
+    # Ao fim das 3 rodadas, TODA a carteira foi varrida ao menos uma vez.
+    assert len(vistos) == 7
+    assert vistos == todos
+
+    # Ao fim das 3 rodadas, TODA a carteira foi varrida ao menos uma vez.
+    assert len(vistos) == 7
+    assert vistos == todos
+
+
+def test_rodizio_nunca_varrido_primeiro(db_vazio):
+    """Alvo sem data de varredura vem antes do que já foi varrido, mesmo com
+    valor menor (o desempate por vl_total é só entre os já varridos)."""
+    _montar_contratos(db_vazio, [
+        ("11111111111111", "VARRI DO", 1000.0),
+        ("22222222222222", "NUNCA VAR", 1.0),
+    ])
+    _marcar_varrido(db_vazio, "11111111111111", "VARRI DO", "2026-08-01 00:00:00")
+
+    df = svc.listar_alvos(db_vazio, escopo="todos", limite=10, ordem="rodizio")
+    # O df devolve o CNPJ como está em contratos (MASCARADO) — compara por
+    # dígito puro.
+    assert _so_digitos(df.iloc[0]["cnpj_orgao"]) == "22222222222222"
+    assert df.iloc[0]["principio_ativo"] == "NUNCA VAR"
+
+
+def test_ordem_valor_continua_priorizando_valor(db_vazio):
+    """A busca manual da tela (ordem="valor", padrão) segue o comportamento
+    histórico: maior vl_total primeiro, sem olhar data de varredura."""
+    _montar_contratos(db_vazio, [
+        ("11111111111111", "CARO", 5000.0),
+        ("22222222222222", "BARATO", 1.0),
+    ])
+    _marcar_varrido(db_vazio, "22222222222222", "BARATO", "2026-08-25 00:00:00")
+
+    df = svc.listar_alvos(db_vazio, escopo="todos", limite=10, ordem="valor")
+    assert df.iloc[0]["principio_ativo"] == "CARO"
+    assert df.iloc[0]["vl_total"] == 5000.0
+    # 'BARATO' foi varrido ontem e não tem prioridade — continua atrás.
+    assert df.iloc[1]["principio_ativo"] == "BARATO"
+
+
+def test_hibrido_valor_diario_e_cauda_rotativa(db_vazio):
+    """A1 (aceite): orçamento híbrido da varredura automática.
+
+    Com limite=5 e fatia_valor=2 sobre 8 alvos:
+      (a) os 2 de MAIOR VALOR aparecem em rodadas CONSECUTIVAS (diários);
+      (b) os alvos da CAUDA (rodízio) NÃO se repetem entre rodadas;
+      (c) nenhum alvo duplicado DENTRO da mesma rodada.
+    """
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+                                 for i in range(1, 9)])   # vl 1..8
+    limite, fatia = 5, 2
+    rodadas = []
+    for dia in range(1, 4):
+        df = svc.listar_alvos_hibrido(db_vazio, escopo="todos",
+                                      limite=limite, fatia_valor=fatia)
+        atuais = [(_so_digitos(c), p) for c, p in
+                  zip(df["cnpj_orgao"], df["principio_ativo"])]
+        rodadas.append(atuais)
+        # (c) sem duplicado dentro da rodada.
+        assert len(atuais) == len(set(atuais)), f"rodada {dia}: duplicado {atuais}"
+        for cnpj, pa in atuais:
+            _marcar_varrido(db_vazio, cnpj, pa, f"2026-08-{dia:02d} 00:00:00")
+
+    # (a) os 2 de maior valor (8 e 7) estão em TODAS as rodadas.
+    for dia, atuais in enumerate(rodadas, start=1):
+        assert ("00000000000008", "MEDICAMENTO 8") in atuais, f"rodada {dia}"
+        assert ("00000000000007", "MEDICAMENTO 7") in atuais, f"rodada {dia}"
+
+    # (b) a cauda (1..6) não repete entre rodadas — em 3 rodadas, 6 distintos.
+    cauda_vista = set()
+    for atuais in rodadas:
+        cauda_vista |= {par for par in atuais
+                        if par not in {("00000000000008", "MEDICAMENTO 8"),
+                                       ("00000000000007", "MEDICAMENTO 7")}}
+    assert len(cauda_vista) == 6, f"cauda repetiu: {cauda_vista}"
+
+
+def test_rodizio_cnpj_mascarado_como_producao(db_vazio):
+    """B9 (aceite): o rodízio casa o cursor mesmo com contratos.cnpj MASCARADO.
+
+    Produção: contratos.cnpj = '00.136.858/0001-88' (mascarado) e
+    pncp_cursor_varredura = '00136858000188' (dígito puro, vindo de
+    _so_digitos em varrer). Sem normalizar a chave nos dois lados, a consulta
+    nunca casa e todo alvo parece nunca-varrido — o rodízio morre de novo.
+
+    Antes da correção este teste FALHA: o varrido (maior vl) viria primeiro
+    porque seria tratado como não-varrido ("" no lugar da data).
+    """
+    _montar_contratos(db_vazio, [
+        ("00136858000188", "VARRIDO", 999.0),
+        ("11111111111111", "NAO VARRIDO", 1.0),
+    ])
+    # Cursor gravado como a produção: dígito puro.
+    _marcar_varrido(db_vazio, "00136858000188", "VARRIDO", "2026-08-01 00:00:00")
+
+    df = svc.listar_alvos(db_vazio, escopo="todos", limite=10, ordem="rodizio")
+    # O nunca-varrido vem PRIMEIRO — o varrido não pode parecer nunca-varrido.
+    assert df.iloc[0]["principio_ativo"] == "NAO VARRIDO"
+    assert df.iloc[1]["principio_ativo"] == "VARRIDO"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T1.2 — canário de contrato
+# ═════════════════════════════════════════════════════════════════════════════
+
+class _Resp:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+    @property
+    def status_code(self):
+        return 200
+
+
+class _ClienteFalso:
+    """PNCPClient sem rede: `search_page` devolve o que o teste mandar."""
+
+    def __init__(self, payloads):
+        self._payloads = payloads
+        self.chamadas = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def search_page(self, q, tipo_documento, pagina=1, tam_pagina=1000, ufs=None):
+        self.chamadas += 1
+        payload = self._payloads[self.chamadas - 1] if isinstance(self._payloads, list) \
+            else self._payloads
+        return payload
+
+
+def _monkeypatch_cliente(monkeypatch, payloads):
+    """Faz `verificar_saude_busca` usar `_ClienteFalso` (sem rede)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    classe = _ClienteFalso(payloads)
+    monkeypatch.setattr(PNCPClient, "verificar_saude_busca",
+                        lambda self: classe.search_page.__func__(classe, "medicamento", "edital"))
+    # `verificar_saude_busca` do serviço usa PNCPClient() direto — o
+    # monkeypatch acima cobre a checagem; o resto da varredura usa o cliente
+    # real que nunca será chamado porque a varredura aborta no canário.
+    return classe
+
+
+def _payload_ok():
+    return {
+        "items": [{
+            "numero_controle_pncp": "00394429000100-1-002142/2026",
+            "data_publicacao_pncp": "2026-08-28T11:58:44",
+            "orgao_cnpj": "00394429000100",
+            "title": "Ato que autoriza a Contratação Direta",
+        }],
+        "total": 240305,
+    }
+
+
+def _payload_renomeado():
+    """O contrato quebrou: `items` virou `data` — o que o canário tem que pegar."""
+    payload = _payload_ok()
+    payload["data"] = payload.pop("items")
+    return payload
+
+
+def test_canario_payload_renomeado_falha_ruidoso(db_vazio, monkeypatch, caplog):
+    """`items` renomeado para `data` → canário falha, varredura aborta com
+    erro estrutural (nunca "0 achados"), estado gravado em app_meta."""
+    classe = _ClienteFalso(_payload_renomeado())
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        classe.search_page.__get__(classe))
+
+    import logging
+    with caplog.at_level(logging.ERROR, logger="oncoprod.pncp"):
+        resultado = svc.varrer(db_vazio, pd.DataFrame([{
+            "cnpj_orgao": "00394429000100", "principio_ativo": "DIPIRONA",
+            "orgao": "X", "uf_cliente": "PB", "contratos": "",
+            "vigencia_max": "", "data_referencia": "",
+        }]))
+
+    # Falhou de forma ruidosa: erro estrutural, nunca "0 achados".
+    assert resultado.get("ok") is False
+    assert "canário" in str(resultado.get("erro", "")).lower()
+    assert resultado.get("achados", -1) == 0
+    assert any("CANÁRIO" in r.message.upper() for r in caplog.records), \
+        "o erro do canário tem que aparecer no log"
+
+    # Estado gravado em app_meta para a tela sinalizar.
+    estado = json.loads(db_vazio.get_meta(svc.META_CANARIO, ""))
+    assert estado.get("ok") is False
+    assert "items" in estado.get("campos_ausentes", [])
+
+
+def test_canario_payload_valido_ok(db_vazio, monkeypatch):
+    """B1 (aceite): `verificar_saude_busca` com payload VÁLIDO devolve ok=True.
+
+    Sem este teste o bug volta: `CAMPOS_CONTRATO_BUSCA` sem `self.` levantava
+    NameError em 100% das chamadas e derrubava TODAS as varreduras. Exercita o
+    método REAL do cliente — só o `search_page` (a rede) é mockado, o loop de
+    validação dos campos roda de verdade.
+    """
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    classe = _ClienteFalso(_payload_ok())
+    # O método real do PNCPClient roda; `search_page` (rede) é substituído
+    # pelo que devolve o payload válido.
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        classe.search_page.__get__(classe))
+    estado = svc.verificar_saude_busca(db_vazio)
+    assert estado.get("ok") is True
+    assert estado.get("total") == 240305
+    assert estado.get("campos_ausentes") == []
+
+
+def test_rodizio_nao_varrido_em_primeiro(db_vazio):
+    """B2+B3 (aceite): com 3 alvos, um deles SEM linha no cursor, o não-varrido
+    vem em PRIMEIRO — `.get(chave, "")` e tupla, não None e string."""
+    _montar_contratos(db_vazio, [
+        ("11111111111111", "VARRIDO", 999.0),
+        ("22222222222222", "NAO VARRIDO", 1.0),
+        ("33333333333333", "VARRIDO2", 500.0),
+    ])
+    _marcar_varrido(db_vazio, "11111111111111", "VARRIDO", "2026-08-25 00:00:00")
+    _marcar_varrido(db_vazio, "33333333333333", "VARRIDO2", "2026-08-26 00:00:00")
+
+    df = svc.listar_alvos(db_vazio, escopo="todos", limite=10, ordem="rodizio")
+    assert df.iloc[0]["principio_ativo"] == "NAO VARRIDO"
+    # Os varridos vêm em ordem crescente de data de varredura (o mais antigo
+    # primeiro), desempatando por vl_total.
+    assert df.iloc[1]["principio_ativo"] == "VARRIDO"
+    assert df.iloc[2]["principio_ativo"] == "VARRIDO2"
+
+
+def test_varredura_automatica_usa_rodizio(db_vazio, monkeypatch):
+    """B4 (aceite, INTEGRAÇÃO): iniciar_varredura_automatica chama listar_alvos
+    com ordem="rodizio". Um teste que só exercite listar_alvos direto não
+    pegaria este bug (automatica=True faltava no VarrerRequest)."""
+    from app.routers import pncp as router_pncp
+    import app.deps as deps
+
+    chamadas = {}
+
+    class BackendFalso:
+        def __init__(self, db):
+            self.db = db
+
+        def get_meta(self, chave, default=""):
+            return default
+
+        def set_meta(self, chave, valor):
+            return None
+
+    class SvcFalso:
+        PNCP_DISPONIVEL = True
+
+        def listar_alvos(self, db, uf=None, principio_ativo=None, cliente=None,
+                         escopo=None, limite=500, ordem="valor"):
+            chamadas["ordem"] = ordem
+            return pd.DataFrame()
+
+        def listar_alvos_hibrido(self, db, uf=None, principio_ativo=None, cliente=None,
+                                 escopo=None, limite=500, fatia_valor=100):
+            chamadas["hibrido"] = (limite, fatia_valor)
+            return pd.DataFrame()
+
+        def varrer(self, db, alvos, dias=365, categorias=("Edital", "Ata", "Contrato", "Empenho"),
+                   incluir_vencedor=True, precisao="amplo", progresso=None, cancelado=None):
+            chamadas["varrer"] = True
+            return {"ok": True, "alvos": 0, "achados": 0, "concorrentes": 0}
+
+        def canario_estado(self, db):
+            return {}
+
+    backend = BackendFalso(db_vazio)
+    monkeypatch.setattr(router_pncp, "_svc", lambda: SvcFalso())
+    # O _executar_varredura real usa get_backend() do deps para abrir o banco.
+    monkeypatch.setattr(deps, "get_backend", lambda: backend)
+
+    # Thread SÍNCRONA: iniciar_varredura_automatica dispara threading.Thread —
+    # sem isso o teste dependeria de concorrência. Roda na hora, no lugar.
+    class ThreadSincrono:
+        def __init__(self, target=None, args=(), kwargs=None, daemon=None):
+            self._target, self._args, self._kwargs = target, args, kwargs or {}
+
+        def start(self):
+            self._target(*self._args, **self._kwargs)
+
+    monkeypatch.setattr(router_pncp.threading, "Thread", ThreadSincrono)
+
+    ok = router_pncp.iniciar_varredura_automatica(backend, limite=300, dias=365)
+    assert ok is True
+    assert chamadas.get("varrer") is True
+    # A automática usa o orçamento HÍBRIDO (A1), não o rodízio puro.
+    assert chamadas.get("hibrido") == (300, 100)
+    assert "ordem" not in chamadas
+
+
+def test_canario_ok_varredura_prossegue(db_vazio, monkeypatch):
+    """Canário OK → a varredura chega ao final (e o alvo é marcado no cursor)."""
+    classe = _ClienteFalso(_payload_ok())
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    # Só a rede é mockada: o verificar_saude_busca real roda e valida o payload.
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        classe.search_page.__get__(classe))
+
+    # Varredura com cliente falso: `search` do PNCPClient também é
+    # substituído — não pode tocar a rede.
+    monkeypatch.setattr(PNCPClient, "search", lambda self, config: [])
+    # parse_item é classmethod — a assinatura é (cls, item).
+    monkeypatch.setattr(PNCPClient, "parse_item",
+                        lambda item: {"Nº Controle PNCP": "", "Tipo": "Edital",
+                                           "Objeto": "", "Valor Estimado (R$)": 0})
+
+    alvos = pd.DataFrame([{
+        "cnpj_orgao": "00394429000100", "principio_ativo": "DIPIRONA",
+        "orgao": "X", "uf_cliente": "PB", "contratos": "",
+        "vigencia_max": "", "data_referencia": "",
+    }])
+    r = svc.varrer(db_vazio, alvos)
+    assert r.get("ok") is True
+    assert r.get("achados") == 0
+    assert r.get("sem_registro") == 1
+    # O alvo foi marcado como varrido no cursor do rodízio.
+    conn = db_vazio.get_connection()
+    try:
+        linha = conn.execute("SELECT COUNT(*) FROM pncp_cursor_varredura").fetchone()[0]
+    finally:
+        conn.close()
+    assert linha == 1
+
+
+def test_canario_cached_ok_em_app_meta(db_vazio, monkeypatch):
+    """Estado OK recente em app_meta é reutilizado — sem nova chamada."""
+    from datetime import datetime
+    import services.pncp_service as svc
+    estado = {"ok": True, "total": 240305, "campos_ausentes": [],
+              "verificada_em": datetime.now().isoformat(timespec="seconds")}
+    db_vazio.set_meta(svc.META_CANARIO, json.dumps(estado))
+
+    import services.pncp_service as svc2
+    from pncp_api import PNCPClient
+    chamadas = []
+
+    def _explode(self, *a, **k):
+        chamadas.append(1)
+        raise AssertionError("canário não deveria chamar a rede com cache quente")
+
+    monkeypatch.setattr(PNCPClient, "verificar_saude_busca", _explode)
+
+    r = svc2.verificar_saude_busca(db_vazio)
+    assert r.get("ok") is True
+    assert chamadas == []
+
+
+def test_canario_falha_nao_fica_cacheada(db_vazio, monkeypatch):
+    """B5 (aceite): falha NÃO fica cacheada — a chamada seguinte revalida.
+
+    Estado `ok=False` recente em app_meta NÃO pode ser reutilizado: uma falha
+    transitória (timeout, 502) não pode travar as varreduras. A chamada
+    seguinte TEM que tentar a rede de novo.
+    """
+    from datetime import datetime
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    estado = {"ok": False, "erro": "timeout", "campos_ausentes": [],
+              "verificada_em": datetime.now().isoformat(timespec="seconds")}
+    db_vazio.set_meta(svc.META_CANARIO, json.dumps(estado))
+
+    classe = _ClienteFalso(_payload_ok())
+    chamadas = []
+    original = classe.search_page
+
+    def search_page(self, q, tipo_documento, pagina=1, tam_pagina=1000, ufs=None):
+        chamadas.append(1)
+        return original(q, tipo_documento, pagina, tam_pagina, ufs)
+
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        lambda self, q, tipo_documento, pagina=1, tam_pagina=1000, ufs=None:
+                        search_page(classe, q, tipo_documento, pagina, tam_pagina, ufs))
+    r = svc.verificar_saude_busca(db_vazio)
+    assert r.get("ok") is True
+    assert len(chamadas) == 1, "falha cacheada não pode bloquear a revalidação"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T1.5 — STATUS_SEM_ITENS
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_sem_itens_status_e_peso():
+    """SEM_ITENS tem peso próprio, depois de SEM_REGISTRO."""
+    assert svc.STATUS_SEM_ITENS == "SEM_ITENS"
+    assert svc.PESO_STATUS[svc.STATUS_SEM_ITENS] > svc.PESO_STATUS[svc.STATUS_SEM_REGISTRO]
+
+
+def test_sem_itens_edital_sem_itens_legiveis(db_vazio, monkeypatch):
+    """Um edital cuja `listar_itens` devolve [] recebe SEM_ITENS (B8: o
+    registro solto de 'sem itens legíveis' — separado de achado real)."""
+    classe = _ClienteFalso(_payload_ok())
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        classe.search_page.__get__(classe))
+
+    # A busca devolve 1 contratação cuja lista de itens é ilegível.
+    bruto = [{"numero_controle_pncp": "00394429000100-1-002142/2026",
+              "data_publicacao_pncp": "2026-08-28T11:58:44",
+              "orgao_cnpj": "00394429000100", "title": "Ato",
+              "_tipo_documento": "edital", "ano": 2026, "numero_sequencial": 2142}]
+    monkeypatch.setattr(PNCPClient, "search", lambda self, config: bruto)
+    monkeypatch.setattr(PNCPClient, "parse_item",
+                        lambda item: {"Nº Controle PNCP": item["numero_controle_pncp"],
+                                            "Tipo": "Edital", "Objeto": "",
+                                            "Valor Estimado (R$)": 0, "Link PNCP": ""})
+
+    # `_detalhar_itens` chama `listar_itens` → devolve [] (itens ilegíveis)
+    monkeypatch.setattr(PNCPClient, "listar_itens",
+                        lambda self, cnpj, ano, seq: [])
+
+    alvos = pd.DataFrame([{
+        "cnpj_orgao": "00394429000100", "principio_ativo": "DIPIRONA",
+        "orgao": "X", "uf_cliente": "PB", "contratos": "",
+        "vigencia_max": "", "data_referencia": "",
+    }])
+    r = svc.varrer(db_vazio, alvos)
+    assert r.get("ok") is True
+    assert r.get("achados") == 1
+
+    df = svc.carregar_cruzamentos(db_vazio)
+    assert len(df) == 1
+    assert df.iloc[0]["status"] == svc.STATUS_SEM_ITENS
+    # O registro solto carrega o controle do DOCUMENTO (não é vazio) — o que
+    # o separa de achado real é o status, não o campo numero_controle.
+
+    # Aceite T1.5 (B8): 0 linhas com numero_controle='' e status fora dos dois.
+    conn = db_vazio.get_connection()
+    try:
+        fora = conn.execute(
+            "SELECT COUNT(*) FROM pncp_cruzamentos WHERE numero_controle='' "
+            "AND status NOT IN ('SEM_ITENS','SEM_REGISTRO')").fetchone()[0]
+    finally:
+        conn.close()
+    assert fora == 0
+
+
+def test_precisao_itens_descarta_sem_itens_legiveis(db_vazio, monkeypatch):
+    """B7(b): com `listar_itens=[]`, precisao='itens' (estrito) DESCARTA a
+    contratação — grava 0 linhas; o amplo mantém como SEM_ITENS (1 linha)."""
+    classe = _ClienteFalso(_payload_ok())
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        classe.search_page.__get__(classe))
+
+    bruto = [{"numero_controle_pncp": "00394429000100-1-002142/2026",
+              "data_publicacao_pncp": "2026-08-28T11:58:44",
+              "orgao_cnpj": "00394429000100", "title": "Ato",
+              "_tipo_documento": "edital", "ano": 2026, "numero_sequencial": 2142}]
+    monkeypatch.setattr(PNCPClient, "search", lambda self, config: bruto)
+    monkeypatch.setattr(PNCPClient, "parse_item",
+                        lambda item: {"Nº Controle PNCP": item["numero_controle_pncp"],
+                                      "Tipo": "Edital", "Objeto": "",
+                                      "Valor Estimado (R$)": 0, "Link PNCP": ""})
+    monkeypatch.setattr(PNCPClient, "listar_itens",
+                        lambda self, cnpj, ano, seq: [])
+
+    alvos = pd.DataFrame([{
+        "cnpj_orgao": "00394429000100", "principio_ativo": "DIPIRONA",
+        "orgao": "X", "uf_cliente": "PB", "contratos": "",
+        "vigencia_max": "", "data_referencia": "",
+    }])
+
+    # Estrito: descarta → 0 achados.
+    r_estrito = svc.varrer(db_vazio, alvos, precisao="itens")
+    assert r_estrito.get("ok") is True
+    assert r_estrito.get("achados") == 0
+    df_estrito = svc.carregar_cruzamentos(db_vazio)
+    assert len(df_estrito) == 0
+
+    # Amplo: mantém como registro solto SEM_ITENS → 1 linha.
+    r_amplo = svc.varrer(db_vazio, alvos, precisao="amplo")
+    assert r_amplo.get("ok") is True
+    assert r_amplo.get("achados") == 1
+    df_amplo = svc.carregar_cruzamentos(db_vazio)
+    assert len(df_amplo) == 1
+    assert df_amplo.iloc[0]["status"] == svc.STATUS_SEM_ITENS
+
+
+def test_sem_itens_contrato_nunca_recebe(db_vazio, monkeypatch):
+    """Contrato/Empenho são item-less POR DEFINIÇÃO (o fornecedor vem do
+    detalhe) — nunca recebem SEM_ITENS mesmo com listar_itens=[] (B8)."""
+    classe = _ClienteFalso(_payload_ok())
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    monkeypatch.setattr(PNCPClient, "search_page",
+                        classe.search_page.__get__(classe))
+
+    bruto = [{"numero_controle_pncp": "11297536000137-2-000004/2026",
+              "data_publicacao_pncp": "2026-08-01T00:00:00",
+              "orgao_cnpj": "11297536000137", "title": "Contrato",
+              "_tipo_documento": "contrato", "tipo_contrato_nome": "Contrato",
+              "ano": 2026, "numero_sequencial": 4}]
+    monkeypatch.setattr(PNCPClient, "search", lambda self, config: bruto)
+    monkeypatch.setattr(PNCPClient, "parse_item",
+                        lambda item: {"Nº Controle PNCP": item["numero_controle_pncp"],
+                                            "Tipo": "Contrato", "Objeto": "",
+                                            "Valor Estimado (R$)": 0, "Link PNCP": ""})
+    monkeypatch.setattr(PNCPClient, "listar_itens",
+                        lambda self, cnpj, ano, seq: [])
+
+    alvos = pd.DataFrame([{
+        "cnpj_orgao": "11297536000137", "principio_ativo": "DIPIRONA",
+        "orgao": "X", "uf_cliente": "PB", "contratos": "",
+        "vigencia_max": "", "data_referencia": "",
+    }])
+    r = svc.varrer(db_vazio, alvos)
+    assert r.get("ok") is True
+
+    df = svc.carregar_cruzamentos(db_vazio)
+    # O contrato entrou como registro (via caminho de detalhe), mas NUNCA com
+    # SEM_ITENS.
+    assert not df.empty
+    assert (df["status"] == svc.STATUS_SEM_ITENS).sum() == 0
+
+
+def test_sem_itens_conta_no_resumo(db_vazio, monkeypatch):
+    """resumo() expõe o contador sem_itens."""
+    # Uma linha SEM_ITENS direto na tabela (como a varredura gravaria).
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_cruzamentos (cnpj_orgao, principio_ativo, "
+            "numero_controle, status, uf_cliente) VALUES (?,?,?,'SEM_ITENS','PB')",
+            ("00394429000100", "DIPIRONA", ""))
+        conn.commit()
+    finally:
+        conn.close()
+    resumo = svc.resumo(db_vazio)
+    assert resumo.get("sem_itens") == 1
+    assert resumo.get("sem_registro") == 0

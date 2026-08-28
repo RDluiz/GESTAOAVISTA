@@ -1,0 +1,2285 @@
+"""
+Cruzamento PNCP × Contratos.
+
+O que este módulo resolve
+-------------------------
+A base de `contratos` sabe o que NÓS vendemos: para qual órgão (CNPJ), qual
+princípio ativo, em qual contrato. O PNCP sabe o que o mercado inteiro está
+comprando. Cruzando os dois, descobrimos quando um concorrente passou a
+fornecer o mesmo princípio ativo para um cliente que era nosso — o caso
+OMALIZUMABE (XOLAIR) na SES-PB.
+
+A busca é sempre feita pelo **princípio ativo**, nunca pela marca: o
+concorrente entrega outro laboratório, mas a molécula é a mesma.
+
+Chave do cruzamento
+-------------------
+    (CNPJ do órgão, princípio ativo)
+
+O CNPJ vem da própria tabela `contratos`, então o cruzamento só sinaliza
+quando é literalmente o mesmo comprador — sem falso positivo de órgão vizinho.
+
+Fluxo
+-----
+    listar_alvos()   →  o que monitorar (a partir de contratos)
+    varrer()         →  consulta o PNCP e grava em `pncp_cruzamentos`
+    carregar_flags() →  mapa {cnpj|principio_ativo: status} para a aba Contratos
+
+O resultado fica em cache no banco: a aba Contratos lê instantaneamente, sem
+esperar a API.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sys
+import threading
+import unicodedata
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+
+from .apresentacao import analisar as analisar_apresentacao, casar as casar_apresentacao
+
+logger = logging.getLogger("oncoprod.pncp")
+
+# ── Bootstrap: reaproveita o cliente já escrito em COMPRAS/monitor_pncp ──────
+# O módulo não é copiado de propósito — a ferramenta Streamlit de prospecção
+# continua funcionando isolada, e correções no cliente valem para as duas.
+_RAIZ = Path(__file__).resolve().parent.parent
+_MONITOR = _RAIZ / "COMPRAS" / "monitor_pncp"
+
+_IMPORT_ERRO = ""
+try:
+    if str(_MONITOR) not in sys.path:
+        sys.path.insert(0, str(_MONITOR))
+    from concurrent.futures import ThreadPoolExecutor
+    from pncp_api import (  # type: ignore
+        MatchMode,
+        OrgIdentifier,
+        PNCPClient,
+        SearchConfig,
+        _num,
+        categoria_do_item,
+        format_cnpj,
+        normalize,
+        only_digits,
+    )
+    PNCP_DISPONIVEL = True
+except Exception as e:  # pragma: no cover - ambiente sem a pasta COMPRAS
+    PNCP_DISPONIVEL = False
+    _IMPORT_ERRO = str(e)
+    logger.warning("Cliente PNCP indisponível (%s). Aba PNCP ficará inativa.", e)
+
+
+# ── Identidade da empresa ────────────────────────────────────────────────────
+#: Um fornecedor vencedor é "nosso" quando o nome contém um destes termos.
+#: (decisão do usuário: detecção por nome, sem cadastro de CNPJ)
+#:
+#: A comparação ignora espaços e pontuação, porque o PNCP não é consistente na
+#: grafia: o mesmo fornecedor aparece como "ONCO PROD DISTRIBUIDORA DE PRODUTOS
+#: HOSPITALARES" (separado) e como "ONCOPROD" (junto). Comparar texto cru
+#: classificaria uma vitória nossa como concorrente.
+NOSSOS_NOMES = ("ONCOPROD", "HOSPLOG", "ONCO PROD", "HOSP LOG")
+
+#: Termos extras podem ser cadastrados sem mexer no código, gravando em
+#: app_meta a chave `pncp_nossos_nomes` com os nomes separados por ";".
+META_NOSSOS_NOMES = "pncp_nossos_nomes"
+
+#: Raiz do CNPJ (8 primeiros dígitos) das NOSSAS empresas — lado fornecedor.
+#
+# O nome é frágil: alguns órgãos gravam o vencedor abreviado — "ONCO DF",
+# "ONCO ES" — e aí nenhum termo da lista acima casa, o que pintava de vermelho
+# uma vitória nossa. O CNPJ não tem esse problema: filial muda os 4 dígitos do
+# meio, a raiz continua a mesma. Quando o CNPJ vem preenchido, ele decide.
+#
+# ATENÇÃO: isto vale só para reconhecer QUEM VENDEU. Do lado do CLIENTE a raiz
+# NÃO agrupa nada: filiais de um mesmo órgão são hospitais diferentes, que
+# licitam e compram separadamente (decisão de negócio, 30/07/2026). A EBSERH
+# tem 38 CNPJs na base e cada um segue como cliente próprio. Vínculo entre
+# clientes só existe cadastrado à mão em `clientes_unificados`.
+NOSSAS_RAIZES = ("04307650",)
+
+#: Raízes extras via app_meta, separadas por ";".
+META_NOSSAS_RAIZES = "pncp_nossas_raizes"
+
+#: "Princípios ativos" que não são medicamento e não devem virar busca.
+#
+# Na base de contratos, material médico entra com o princípio ativo preenchido
+# como "MAT MED" — 166 contratos. Buscar isso no PNCP não faz sentido: não
+# trabalhamos com material médico, e o termo é genérico o bastante para trazer
+# meio edital de saúde do país. A comparação é por `_ident` (só letras e
+# dígitos), então "MAT MED", "MAT. MED." e "MATMED" caem todos na mesma trava.
+NAO_MEDICAMENTOS = ("MAT MED", "MATERIAL MEDICO", "MATERIAL HOSPITALAR",
+                    "MAT HOSP", "CORRELATOS", "MATERIAIS")
+
+#: Termos extras via app_meta, separados por ";".
+META_NAO_MEDICAMENTOS = "pncp_nao_medicamentos"
+
+
+def _nao_medicamentos(db=None) -> frozenset:
+    """Conjunto de identificadores que não devem virar alvo de busca."""
+    termos = list(NAO_MEDICAMENTOS)
+    if db is not None:
+        try:
+            conn = db.get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT valor FROM app_meta WHERE chave=?", (META_NAO_MEDICAMENTOS,)
+                ).fetchone()
+            finally:
+                conn.close()
+            if row and row[0]:
+                termos += re.split(r"[;,\n]+", str(row[0]))
+        except Exception:
+            pass
+    return frozenset(t for t in (_ident(x) for x in termos) if t)
+
+
+def pa_ignorado(principio_ativo, db=None, lista: frozenset | None = None) -> bool:
+    """O princípio ativo é, na verdade, material — e não medicamento?"""
+    ident = _ident(principio_ativo)
+    if not ident:
+        return True
+    return ident in (lista if lista is not None else _nao_medicamentos(db))
+
+STATUS_ABERTO = "ABERTO"               # 🔵 proposta em aberto — dá para disputar
+STATUS_NOSSO = "NOSSO"                 # 🟢 o contrato novo ficou conosco
+STATUS_CONCORRENTE = "CONCORRENTE"     # 🔴 o contrato novo ficou com outro
+STATUS_INDEFINIDO = "INDEFINIDO"       # 🟡 achado sem fornecedor divulgado ainda
+STATUS_SEM_REGISTRO = "SEM_REGISTRO"   # 🟡 varrido e nada encontrado
+STATUS_SEM_ITENS = "SEM_ITENS"         # ⚪ achado sem itens legíveis no PNCP
+#: Achado cuja lista de produtos não pôde ser lida: o documento existe, mas
+#: não dá para confirmar (nem negar) a molécula. Diferente de SEM_REGISTRO
+#: (o alvo não teve NADA encontrado). Não linka, não deduplica e não casa com
+#: outras fontes — o filtro da tela o separa de achado real.
+
+#: Ordem de relevância do olho. ABERTO vem primeiro porque é a única situação
+#: em que ainda dá para agir — as outras são diagnóstico do que já aconteceu.
+#: SEM_ITENS fica depois de SEM_REGISTRO: é um registro de varredura, não um
+#: achado — o olho nunca deve trocar um dado real por ele.
+PESO_STATUS = {STATUS_ABERTO: 0, STATUS_CONCORRENTE: 1, STATUS_INDEFINIDO: 2,
+               STATUS_NOSSO: 3, STATUS_SEM_REGISTRO: 4, STATUS_SEM_ITENS: 5}
+
+
+def proposta_aberta(encerramento: str) -> bool:
+    """A janela de propostas ainda não fechou?"""
+    d = str(encerramento or "")[:10]
+    return bool(d) and d >= date.today().isoformat()
+
+
+def _norm(texto) -> str:
+    """Maiúsculas, sem acento, sem espaço nas pontas."""
+    if texto is None:
+        return ""
+    s = str(texto).strip()
+    if not s or s.lower() in ("nan", "none", "nat"):
+        return ""
+    nfkd = unicodedata.normalize("NFKD", s)
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
+
+
+def _ident(texto) -> str:
+    """Só letras e dígitos, maiúsculo e sem acento.
+
+    'ONCO PROD DISTRIBUIDORA' e 'ONCOPROD-DISTRIBUIDORA' viram a mesma coisa,
+    que é o que permite reconhecer a empresa apesar da grafia do PNCP.
+    """
+    return re.sub(r"[^A-Z0-9]", "", _norm(texto))
+
+
+#: Mesma convenção usada em Oportunidades e Prospecção: "," (ou quebra de
+#: linha) separa moléculas DIFERENTES — um grupo por busca, ligados por OU.
+#: ";" ou "+" junta ativos da MESMA combinação num só termo — "SACUBITRIL;
+#: VALSARTANA" é 1 produto, todos os pedaços precisam aparecer juntos (E).
+def grupos_de_termos(texto: str | None) -> list[list[str]]:
+    """[[token, token, ...], ...] — cada lista interna é um E; a lista externa é um OU."""
+    if not texto:
+        return []
+    grupos = []
+    for bruto in re.split(r"[,\n]+", str(texto)):
+        tokens = [t for t in re.split(r"[;+\s]+", _norm(bruto)) if t]
+        if tokens:
+            grupos.append(tokens)
+    return grupos
+
+
+def bate_algum_grupo(valor: str, grupos: list[list[str]]) -> bool:
+    """O valor contém TODOS os tokens de pelo menos um dos grupos?"""
+    alvo = _norm(valor)
+    return any(all(t in alvo for t in grupo) for grupo in grupos)
+
+
+def tokens_nossos(db=None) -> tuple[str, ...]:
+    """Termos que identificam a nossa empresa, já normalizados."""
+    termos = list(NOSSOS_NOMES)
+    if db is not None:
+        try:
+            conn = db.get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT valor FROM app_meta WHERE chave=?", (META_NOSSOS_NOMES,)
+                ).fetchone()
+            finally:
+                conn.close()
+            if row and row[0]:
+                termos += re.split(r"[;,\n]+", str(row[0]))
+        except Exception:
+            pass  # app_meta ausente: segue só com os termos embutidos
+    return tuple(sorted({t for t in (_ident(x) for x in termos) if t}))
+
+
+def raizes_nossas(db=None) -> tuple[str, ...]:
+    """Raízes de CNPJ que são nossas, já reduzidas a 8 dígitos."""
+    brutas = list(NOSSAS_RAIZES)
+    if db is not None:
+        try:
+            conn = db.get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT valor FROM app_meta WHERE chave=?", (META_NOSSAS_RAIZES,)
+                ).fetchone()
+            finally:
+                conn.close()
+            if row and row[0]:
+                brutas += re.split(r"[;,\n]+", str(row[0]))
+        except Exception:
+            pass  # app_meta ausente: segue só com as raízes embutidas
+    return tuple(sorted({_so_digitos(r)[:8] for r in brutas if _so_digitos(r)}))
+
+
+def classificar_fornecedor(nome: str, tokens: tuple[str, ...] | None = None,
+                           cnpj: str | None = None,
+                           raizes: tuple[str, ...] | None = None) -> str:
+    """NOSSO, CONCORRENTE ou INDEFINIDO para o vencedor de um item.
+
+    O CNPJ manda quando existe — é o único identificador estável. Só sem ele
+    caímos no nome, que os órgãos escrevem de dezenas de formas.
+    """
+    raiz = _so_digitos(cnpj)[:8]
+    if raiz:
+        alvos_raiz = raizes if raizes is not None else raizes_nossas()
+        if raiz in alvos_raiz:
+            return STATUS_NOSSO
+
+    n = _ident(nome)
+    if not n:
+        # Sem nome e sem CNPJ conhecido não dá para afirmar nada; com CNPJ de
+        # terceiro, é concorrente mesmo sem saber quem.
+        return STATUS_CONCORRENTE if raiz else STATUS_INDEFINIDO
+    alvos = tokens if tokens is not None else tokens_nossos()
+    return STATUS_NOSSO if any(t in n for t in alvos) else STATUS_CONCORRENTE
+
+
+def chave_alvo(cnpj, principio_ativo) -> str:
+    """Chave canônica usada no mapa de flags do frontend."""
+    return f"{only_digits(cnpj) if PNCP_DISPONIVEL else _so_digitos(cnpj)}|{_norm(principio_ativo)}"
+
+
+def _so_digitos(v) -> str:
+    return "".join(c for c in str(v or "") if c.isdigit())
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 0. IDENTIFICAÇÃO DO CLIENTE — nome, CNPJ ou UASG
+# ═════════════════════════════════════════════════════════════════════════════
+
+def tipo_identificador(texto: str) -> str:
+    """'cnpj', 'uasg' ou 'nome', pela mesma regra da ferramenta de prospecção.
+
+    Só entra numérico se o texto inteiro for dígitos e pontuação de CNPJ —
+    assim 'HOSPITAL 9 DE JULHO' continua sendo tratado como nome.
+    """
+    bruto = (texto or "").strip()
+    if not bruto:
+        return "nome"
+    digitos = _so_digitos(bruto)
+    numerico = bool(re.fullmatch(r"[0-9./\- ]+", bruto))
+    if numerico and len(digitos) == 14:
+        return "cnpj"
+    if numerico and 4 <= len(digitos) <= 9:
+        return "uasg"
+    return "nome"
+
+
+def _uasg_do_cache(db, uasg: str) -> list[str]:
+    """CNPJs conhecidos para uma UASG, sem tocar na rede."""
+    conn = db.get_connection()
+    try:
+        cnpjs = [r[0] for r in conn.execute(
+            "SELECT DISTINCT cnpj FROM pncp_uasg WHERE uasg=? AND cnpj<>''", (uasg,)
+        )]
+        if not cnpjs:
+            # A varredura também grava a UASG de cada achado — serve de cache.
+            cnpjs = [r[0] for r in conn.execute(
+                "SELECT DISTINCT cnpj_orgao FROM pncp_cruzamentos "
+                "WHERE uasg=? AND cnpj_orgao<>''", (uasg,)
+            )]
+    finally:
+        conn.close()
+    return cnpjs
+
+
+def _gravar_uasg(db, uasg: str, cnpj: str, orgao: str, unidade: str, uf: str) -> None:
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_uasg (uasg, cnpj, orgao, unidade, uf) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(uasg) DO UPDATE SET cnpj=excluded.cnpj, orgao=excluded.orgao, "
+            "unidade=excluded.unidade, uf=excluded.uf, atualizado_em=CURRENT_TIMESTAMP",
+            (uasg, cnpj, orgao, unidade, uf),
+        )
+        conn.commit()
+    except Exception as e:
+        logger.warning("Não foi possível gravar a UASG %s: %s", uasg, e)
+    finally:
+        conn.close()
+
+
+def resolver_uasg(db, uasg: str) -> list[str]:
+    """CNPJs do órgão de uma UASG.
+
+    A UASG não existe na base de contratos — só no PNCP. Resolve primeiro pelo
+    cache local e, se não conhecer, faz uma consulta pequena ao PNCP e guarda a
+    tradução para as próximas vezes.
+    """
+    uasg = _so_digitos(uasg)
+    if not uasg:
+        return []
+
+    cnpjs = _uasg_do_cache(db, uasg)
+    if cnpjs or not PNCP_DISPONIVEL:
+        return cnpjs
+
+    try:
+        with PNCPClient() as client:
+            for tipo in ("contrato", "ata", "edital"):
+                payload = client.search_page(q=uasg, tipo_documento=tipo, pagina=1, tam_pagina=50)
+                for item in (payload.get("items") or []):
+                    if only_digits(item.get("unidade_codigo")) != uasg:
+                        continue          # a busca do PNCP é fuzzy
+                    cnpj = only_digits(item.get("orgao_cnpj"))
+                    if not cnpj:
+                        continue
+                    _gravar_uasg(db, uasg, cnpj,
+                                 str(item.get("orgao_nome") or ""),
+                                 str(item.get("unidade_nome") or ""),
+                                 str(item.get("uf") or ""))
+                    return [cnpj]
+    except Exception as e:
+        logger.warning("Falha ao resolver a UASG %s no PNCP: %s", uasg, e)
+    return []
+
+
+def _norm_cli(s) -> str:
+    """Normalização de nome de cliente igual à do resto do sistema (CMM/vendas)."""
+    return re.sub(r"[^\w\s]", "", _norm(s))[:40].strip()
+
+
+def expandir_cnpjs_unificados(db, cnpjs) -> set:
+    """Acrescenta os CNPJs dos clientes que foram unificados manualmente.
+
+    A unificação em `clientes_unificados` é por (UF, nome) — ela diz que
+    "FUNDO ESTADUAL DE SAUDE" e "SECR DE SAUDE DO ESTADO DO CEARA" no CE são o
+    mesmo comprador. Como aqui trabalhamos com CNPJ, a tradução é:
+
+        CNPJ → (UF, nome) → nome equivalente → CNPJ do equivalente
+
+    A UF faz parte da chave de propósito: "FUNDO ESTADUAL DE SAUDE" existe em
+    cinco estados com CNPJs diferentes, e só o do Ceará está unificado.
+    """
+    # `cnpjs` pode chegar como Series do pandas — testar com `or []` levantaria
+    # ValueError ("truth value of a Series is ambiguous").
+    if cnpjs is None:
+        return set()
+    base = {_so_digitos(c) for c in cnpjs if _so_digitos(c)}
+    if not base:
+        return base
+
+    try:
+        equiv = db.carregar_mapa_equiv_clientes(norm_fn=_norm_cli)
+    except Exception as e:
+        logger.warning("Equivalências de clientes indisponíveis: %s", e)
+        return base
+    if not equiv:
+        return base
+
+    conn = db.get_connection()
+    try:
+        mapa = pd.read_sql_query("""
+            SELECT DISTINCT cnpj, orgao, UPPER(TRIM(COALESCE(uf_cliente,''))) AS uf
+            FROM contratos WHERE TRIM(COALESCE(cnpj,'')) <> ''
+        """, conn)
+    finally:
+        conn.close()
+    if mapa.empty:
+        return base
+
+    # Sem underscore no início: itertuples renomeia esses nomes para posicionais.
+    mapa["cnpj_d"] = mapa["cnpj"].map(_so_digitos)
+    mapa["nome_n"] = mapa["orgao"].map(_norm_cli)
+
+    # (uf, nome) dos CNPJs pedidos → nomes equivalentes → CNPJs desses nomes
+    origem = mapa[mapa["cnpj_d"].isin(base)]
+    alvos_nome = set()
+    for uf_o, nome_o in zip(origem["uf"], origem["nome_n"]):
+        alvos_nome |= {(uf_o, n) for n in equiv.get((uf_o, nome_o), set())}
+
+    if not alvos_nome:
+        return base
+
+    achados = mapa[[(uf, n) in alvos_nome for uf, n in zip(mapa["uf"], mapa["nome_n"])]]
+    return base | set(achados["cnpj_d"])
+
+
+def _cnpjs_do_cliente(db, cliente: str) -> set:
+    """CNPJs que um texto de cliente representa, já com os unificados juntos."""
+    tipo = tipo_identificador(cliente)
+    conn = db.get_connection()
+    try:
+        if tipo == "nome":
+            df = pd.read_sql_query(
+                "SELECT DISTINCT cnpj FROM contratos WHERE UPPER(orgao) LIKE ?",
+                conn, params=[f"%{_norm(cliente)}%"])
+            achados = {_so_digitos(c) for c in df["cnpj"]} if not df.empty else set()
+            if not achados:   # o UPPER do SQLite não tira acento; tenta em Python
+                todos = pd.read_sql_query(
+                    "SELECT DISTINCT cnpj, orgao FROM contratos", conn)
+                alvo = _norm(cliente)
+                achados = {_so_digitos(r.cnpj) for r in todos.itertuples()
+                           if alvo in _norm(r.orgao)}
+        else:
+            d = _so_digitos(cliente)
+            df = pd.read_sql_query(
+                "SELECT DISTINCT cnpj FROM contratos WHERE "
+                "REPLACE(REPLACE(REPLACE(cnpj,'.',''),'/',''),'-','') LIKE ?",
+                conn, params=[f"%{d}%"])
+            achados = {_so_digitos(c) for c in df["cnpj"]} if not df.empty else set()
+            if not achados:
+                achados = {_so_digitos(c) for c in resolver_uasg(db, d)}
+    finally:
+        conn.close()
+    return expandir_cnpjs_unificados(db, achados)
+
+
+def _clausula_cliente(db, cliente: str) -> tuple[str, list]:
+    """Fragmento SQL para filtrar achados por cliente, respeitando unificações."""
+    cnpjs = _cnpjs_do_cliente(db, cliente)
+    if cnpjs:
+        marcas = ",".join("?" * len(cnpjs))
+        return f"cnpj_orgao IN ({marcas})", list(cnpjs)
+    # Nada casou na base de contratos: cai para a busca textual/UASG direta
+    # sobre os próprios achados gravados.
+    if tipo_identificador(cliente) == "nome":
+        return "(UPPER(orgao_contrato) LIKE ? OR UPPER(orgao_pncp) LIKE ?)", [f"%{_norm(cliente)}%"] * 2
+    d = _so_digitos(cliente)
+    return "(cnpj_orgao LIKE ? OR uasg = ?)", [f"%{d}%", d]
+
+
+def _filtrar_por_cliente(db, df: pd.DataFrame, cliente: str) -> pd.DataFrame:
+    """Filtra alvos por nome do órgão, CNPJ (inteiro ou prefixo) ou UASG.
+
+    A ordem importa. CNPJ e UASG se sobrepõem: '08.778.268' são 9 dígitos, o
+    que caberia na faixa de UASG. Como o casamento por CNPJ é local e de graça,
+    ele vem primeiro; a UASG, que pode custar uma chamada ao PNCP, só é tentada
+    quando o CNPJ não encontra nada.
+    """
+    if df.empty:
+        return df
+
+    tipo = tipo_identificador(cliente)
+    cnpjs = df["cnpj_orgao"].map(_so_digitos)
+
+    if tipo == "nome":
+        alvo = _norm(cliente)
+        achou = df[df["orgao"].map(_norm).str.contains(alvo, regex=False, na=False)]
+        # Também traz o par unificado do que casou pelo nome.
+        expandidos = expandir_cnpjs_unificados(db, achou["cnpj_orgao"])
+        return df[cnpjs.isin(expandidos)] if expandidos else achou
+
+    digitos = _so_digitos(cliente)
+    por_cnpj = df[cnpjs.str.contains(digitos, regex=False, na=False)]
+
+    if not por_cnpj.empty or tipo == "cnpj":
+        # Regra de clientes unificados: o CNPJ de um traz o do outro.
+        expandidos = expandir_cnpjs_unificados(db, por_cnpj["cnpj_orgao"])
+        return df[cnpjs.isin(expandidos)] if expandidos else por_cnpj
+
+    resolvidos = expandir_cnpjs_unificados(db, resolver_uasg(db, digitos))
+    return df[cnpjs.isin(resolvidos)] if resolvidos else df.iloc[0:0]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 1. ALVOS — o que monitorar, extraído da tabela de contratos
+# ═════════════════════════════════════════════════════════════════════════════
+
+#: Escopos de vigência aceitos por `listar_alvos`.
+#: 'recentes' é o padrão porque o contrato que ACABOU de vencer é justamente o
+#: mais interessante — é nele que o concorrente entra. Filtrar só por vigentes
+#: esconderia o caso OMALIZUMABE/SES-PB, que venceu há poucos meses.
+ESCOPOS = ("vigentes", "recentes", "todos")
+
+
+def listar_alvos(
+    db,
+    uf: str | None = None,
+    principio_ativo: str | None = None,
+    cliente: str | None = None,
+    escopo: str = "recentes",
+    meses_retroativos: int = 12,
+    limite: int = 500,
+    ordem: str = "valor",
+) -> pd.DataFrame:
+    """Duplas (CNPJ do órgão × princípio ativo) presentes nos nossos contratos.
+
+    Cada linha vira uma tarefa de busca no PNCP. Agrupar aqui evita repetir a
+    mesma consulta para os 30 itens de um mesmo contrato.
+
+    escopo:
+        'vigentes'  contratos ainda em vigência
+        'recentes'  vigentes + vencidos nos últimos `meses_retroativos` meses
+        'todos'     tudo que já foi contratado
+
+    ordem:
+        'valor'    o que mais fatura primeiro (`vl_total DESC`). É o padrão
+                   da busca manual da tela, e era o comportamento ÚNICO antes
+                   do rodízio.
+        'rodizio'  o que está há mais tempo sem ser varrido primeiro — alvo
+                   NUNCA varrido na frente, desempate por `vl_total DESC`.
+                   Usado pela varredura automática: com `limite=300`/dia e
+                   4.793 alvos no escopo 'recentes', a carteira inteira é
+                   coberta em ~16 dias, sem uma requisição a mais (a rodada
+                   diária deixa de varrer sempre os mesmos 300).
+
+    A data de varredura vem de `pncp_cursor_varredura` (ver `_registrar_varredura`),
+    que `_persistir` alimenta a cada rodada. A tabela é própria de propósito:
+    apagar os cruzamentos pela tela de manutenção não pode zerar o histórico
+    do rodízio — senão os alvos mais valiosos seriam varridos de novo antes
+    dos que nunca entraram.
+
+    Retorna: cnpj_orgao, principio_ativo, orgao, uf_cliente, contratos,
+             qtd_itens, vl_total, vigencia_max
+    """
+    where = ["TRIM(COALESCE(cnpj,'')) <> ''", "TRIM(COALESCE(principio_ativo,'')) <> ''"]
+    params: list = []
+
+    escopo = (escopo or "recentes").lower()
+    if escopo == "vigentes":
+        where.append("DATE(COALESCE(vigencia,'')) >= DATE('now')")
+    elif escopo == "recentes":
+        where.append(f"DATE(COALESCE(vigencia,'')) >= DATE('now', '-{int(meses_retroativos)} months')")
+    if uf:
+        where.append("UPPER(TRIM(COALESCE(uf_cliente,''))) = ?")
+        params.append(_norm(uf))
+    # `principio_ativo` e `cliente` são filtrados em Python, não em SQL: o UPPER
+    # do SQLite não remove acentos, então 'ACIDO' nunca acharia 'ÁCIDO'.
+
+    sql = f"""
+        SELECT
+            cnpj                                   AS cnpj_orgao,
+            UPPER(TRIM(principio_ativo))           AS principio_ativo,
+            MIN(orgao)                             AS orgao,
+            MIN(uf_cliente)                        AS uf_cliente,
+            GROUP_CONCAT(DISTINCT contrato)        AS contratos,
+            COUNT(*)                               AS qtd_itens,
+            SUM(COALESCE(vl_total, 0))             AS vl_total,
+            MAX(COALESCE(vigencia, ''))            AS vigencia_max,
+            MAX(COALESCE(data_contrato, ''))       AS data_contrato_max,
+            CASE WHEN DATE(MAX(COALESCE(vigencia, ''))) >= DATE('now')
+                 THEN 1 ELSE 0 END                 AS vigente,
+            -- Marco da sucessão: se o contrato já venceu, o que interessa é
+            -- quem ganhou DEPOIS do vencimento. Se ainda está vigente, não
+            -- existe sucessor — então olhamos quem entrou desde que ele começou.
+            CASE WHEN DATE(MAX(COALESCE(vigencia, ''))) >= DATE('now')
+                 THEN SUBSTR(MAX(COALESCE(data_contrato, '')), 1, 10)
+                 ELSE SUBSTR(MAX(COALESCE(vigencia, '')), 1, 10)
+            END                                    AS data_referencia
+        FROM contratos
+        WHERE {' AND '.join(where)}
+        GROUP BY cnpj, UPPER(TRIM(principio_ativo))
+        ORDER BY SUM(COALESCE(vl_total, 0)) DESC
+    """
+
+    conn = db.get_connection()
+    try:
+        df = pd.read_sql_query(sql, conn, params=params)
+    finally:
+        conn.close()
+
+    if df.empty:
+        return df
+
+    df["contratos"] = df["contratos"].fillna("").astype(str)
+    # Normaliza o princípio ativo de vez: o GROUP BY do SQLite separaria
+    # 'ÁCIDO X' de 'ACIDO X', gerando duas buscas para a mesma molécula.
+    df["principio_ativo"] = df["principio_ativo"].map(_norm)
+    df = df[df["principio_ativo"] != ""]
+
+    # Material médico não é medicamento: descartado antes de virar consulta.
+    ignorados = _nao_medicamentos(db)
+    df = df[~df["principio_ativo"].map(lambda p: pa_ignorado(p, lista=ignorados))]
+
+    if principio_ativo:
+        grupos = grupos_de_termos(principio_ativo)
+        if grupos:
+            df = df[df["principio_ativo"].map(lambda p: bate_algum_grupo(p, grupos))]
+    if cliente:
+        df = _filtrar_por_cliente(db, df, cliente)
+
+    if df.empty:
+        return df
+
+    # Funde variantes acentuadas da mesma molécula no mesmo órgão — 'ÁCIDO X' e
+    # 'ACIDO X' viraram a mesma coisa no `_norm` acima e agora são duas linhas.
+    #
+    # Esse groupby custa caro: o lambda que junta os números de contrato roda em
+    # Python puro, grupo a grupo, e sozinho respondia por 2,5 s dos 4,1 s da
+    # função. Como o SQL já agrupou por (cnpj, principio_ativo), só sobra
+    # duplicata quando havia acento divergente — o caso raro. Então só pagamos o
+    # groupby se de fato houver o que fundir.
+    chave = ["cnpj_orgao", "principio_ativo"]
+    if df.duplicated(subset=chave).any():
+        df = (df.sort_values("vl_total", ascending=False)
+                .groupby(chave, as_index=False)
+                .agg({"orgao": "first", "uf_cliente": "first",
+                      "contratos": lambda s: ",".join(sorted({c for v in s for c in str(v).split(",") if c})),
+                      "qtd_itens": "sum", "vl_total": "sum",
+                      "vigencia_max": "max", "data_contrato_max": "max",
+                      "vigente": "max", "data_referencia": "max"}))
+
+    # Ordenação. 'valor' é o comportamento histórico; 'rodizio' escala a
+    # varredura automática (ver docstring da função e T1.1 do plano).
+    if str(ordem).lower() == "rodizio":
+        cursor = _mapa_cursor(db, df["cnpj_orgao"], df["principio_ativo"])
+        # Chave canônica do cursor é DÍGITO PURO: contratos.cnpj vem mascarado
+        # ('00.136.858/0001-88') e `_registrar_varredura` grava dígito puro
+        # (vindo de _so_digitos em varrer/_linha_cruzamento). Sem normalizar a
+        # chave AQUI, a consulta nunca casaria e todo alvo pareceria
+        # nunca-varrido — o rodízio morreria silenciosamente (bug B9).
+        df["ultima_varredura"] = [
+            cursor.get((_so_digitos(c), p), "") for c, p in
+            zip(df["cnpj_orgao"], df["principio_ativo"])]
+        # `.get(chave, "")`: sem linha no cursor = nunca varrido → "" ordena
+        # por PRIMEIRO no ascending ("" < qualquer ISO real). na_position não
+        # entra (None iria para o fim — o bug do B3).
+        # Sem data = nunca varrido → vem primeiro ("" < qualquer ISO).
+        df = (df.sort_values(["ultima_varredura", "vl_total"],
+                             ascending=[True, False])
+                .drop(columns=["ultima_varredura"]))
+    else:
+        df = df.sort_values("vl_total", ascending=False)
+    return df.head(int(limite)).reset_index(drop=True)
+
+
+def _mapa_cursor(db, cnpjs, pas) -> dict:
+    """{(cnpj_orgao DÍGITO PURO, principio_ativo): última varredura ISO}.
+
+    Chave em TUPLA — a mesma forma usada na consulta de `listar_alvos`
+    (`cursor.get((_so_digitos(c), p))`). A chave é normalizada na leitura E na
+    consulta (B9): a tabela `pncp_cursor_varredura` só guarda dígito puro,
+    porque `_registrar_varredura` grava com `_so_digitos` — e `contratos.cnpj`
+    (a origem dos alvos) é mascarado na produção. A ausência no banco =
+    nunca varrido: a consulta usa `.get(chave, "")` e o rodízio põe esses na
+    frente ("" < qualquer ISO; alvo nunca varrido NUNCA pode ordenar depois de
+    um já varrido).
+    """
+    try:
+        conn = db.get_connection()
+        try:
+            return {(_so_digitos(r[0]), r[1]): r[2] for r in conn.execute(
+                "SELECT cnpj_orgao, principio_ativo, "
+                "       COALESCE(ultima_varredura, '') "
+                "FROM pncp_cursor_varredura")}
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Cursor de varredura indisponível (%s) — sem rodízio.", e)
+        return {}
+
+
+def _registrar_varredura(db, pares: Iterable[tuple[str, str]]) -> None:
+    """Marca a data de varredura de cada alvo no cursor do rodízio.
+
+    Chamado por `_persistir` ao fim da rodada. Falha aqui não derruba a
+    gravação dos achados — o pior caso é o rodízio re-ordenar com base no
+    histórico anterior, que é um atraso de um dia.
+
+    A chave gravada é DÍGITO PURO (`_so_digitos`): `contratos.cnpj` (origem
+    dos alvos) vem mascarado na produção, e `listar_alvos`/`_mapa_cursor`
+    normalizam a chave na consulta. É a convenção canônica do cursor (B9).
+    """
+    pares = [(_so_digitos(p[0]), p[1]) for p in pares
+             if p and _so_digitos(p[0]) and p[1]]
+    if not pares:
+        return
+    try:
+        conn = db.get_connection()
+        try:
+            conn.executemany(
+                "INSERT INTO pncp_cursor_varredura (cnpj_orgao, principio_ativo, "
+                "ultima_varredura) VALUES (?,?,CURRENT_TIMESTAMP) "
+                "ON CONFLICT(cnpj_orgao, principio_ativo) "
+                "DO UPDATE SET ultima_varredura=CURRENT_TIMESTAMP",
+                pares)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Cursor de varredura não atualizado: %s", e)
+
+
+def listar_alvos_hibrido(
+    db,
+    limite: int = 300,
+    fatia_valor: int = 100,
+    uf: str | None = None,
+    principio_ativo: str | None = None,
+    cliente: str | None = None,
+    escopo: str = "recentes",
+    meses_retroativos: int = 12,
+) -> pd.DataFrame:
+    """Alvos da varredura AUTOMÁTICA: orçamento híbrido (A1).
+
+    O rodízio puro fazia o alvo nº 1 da carteira ser varrido a cada
+    ~16 dias — regressão para o STATUS_ABERTO, o único acionável, que tem
+    prazo de proposta (uma disputa pode abrir e encerrar dentro da janela
+    em que ninguém olhou). Aqui a fatia diária se divide:
+
+        fatia_valor        (default 100) → `ordem="valor"`: os alvos que
+                                            mais faturam, TODOS OS DIAS;
+        limite - fatia_valor (default 200) → `ordem="rodizio"`: a cauda
+                                            que a ordem por valor nunca
+                                            alcançava.
+
+    São DUAS chamadas a `listar_alvos` (uma por modo), com deduplicação
+    entre elas — o mesmo alvo pode sair nas duas (nunca-varrido de alto
+    valor); o lado de VALOR manda e o duplicado é removido do rodízio.
+
+    Com limite=300 e fatia_valor=100: o top-100 volta a ser diário e a
+    cauda de ~4.693 alvos fecha em ~24 dias (vs 16 do rodízio puro) —
+    a troca é 8 dias a mais para a cauda em troca de vigilância diária
+    do que fatura.
+    """
+    fatia_valor = max(int(fatia_valor or 0), 0)
+    limite = max(int(limite or 0), 0)
+    if limite == 0:
+        return pd.DataFrame()
+
+    valor = listar_alvos(db, uf=uf, principio_ativo=principio_ativo,
+                         cliente=cliente, escopo=escopo,
+                         meses_retroativos=meses_retroativos,
+                         limite=min(fatia_valor, limite), ordem="valor")
+    if fatia_valor >= limite:
+        return valor
+    rodizio = listar_alvos(db, uf=uf, principio_ativo=principio_ativo,
+                           cliente=cliente, escopo=escopo,
+                           meses_retroativos=meses_retroativos,
+                           limite=limite - fatia_valor, ordem="rodizio")
+    if valor.empty:
+        return rodizio
+    if rodizio.empty:
+        return valor
+    # Deduplicação entre as fatias — chave canônica em dígito puro (B9).
+    chaves_valor = {(_so_digitos(c), _norm(p))
+                    for c, p in zip(valor["cnpj_orgao"], valor["principio_ativo"])}
+    rodizio = rodizio[[(_so_digitos(c), _norm(p)) not in chaves_valor
+                       for c, p in zip(rodizio["cnpj_orgao"], rodizio["principio_ativo"])]]
+    return pd.concat([valor, rodizio], ignore_index=True)
+
+
+def alvos_avulsos(db, cliente: str, principio_ativo: str,
+                  limite: int = 200) -> pd.DataFrame:
+    """Alvos para um princípio ativo que ainda NÃO fornecemos naquele órgão.
+
+    A varredura normal parte dos nossos contratos, o que impede procurar
+    produto novo em cliente existente — justamente a venda que se quer abrir.
+    Aqui o alvo é sintetizado a partir do que o usuário digitou.
+
+    Mesma convenção de `grupos_de_termos`: "," separa moléculas diferentes
+    (um alvo por grupo, para o mesmo cliente); ";"/"+" junta os ativos de uma
+    combinação num só termo de busca — "SACUBITRIL;VALSARTANA" vira 1 alvo
+    ("SACUBITRIL VALSARTANA"), não dois.
+
+    Sem contrato não há marco de sucessão, então `data_referencia` fica vazia e
+    todo achado conta como atual (ver `_linha_cruzamento`).
+    """
+    grupos = grupos_de_termos(principio_ativo)
+    if not grupos or not (cliente or "").strip():
+        return pd.DataFrame()
+
+    cnpjs = _cnpjs_do_cliente(db, cliente)
+    if not cnpjs:
+        return pd.DataFrame()
+
+    # Nome e UF vêm dos contratos quando o órgão já é cliente; se for órgão
+    # novo, ficam vazios e o registro ainda assim é gravado.
+    conn = db.get_connection()
+    try:
+        info = pd.read_sql_query(
+            "SELECT REPLACE(REPLACE(REPLACE(cnpj,'.',''),'/',''),'-','') AS c, "
+            "MIN(orgao) AS orgao, MIN(uf_cliente) AS uf FROM contratos GROUP BY c", conn)
+    except Exception:
+        info = pd.DataFrame(columns=["c", "orgao", "uf"])
+    finally:
+        conn.close()
+    mapa = {r.c: (r.orgao, r.uf) for r in info.itertuples()} if not info.empty else {}
+
+    termos = [" ".join(g) for g in grupos]
+    linhas = []
+    for cnpj in sorted(cnpjs)[:limite]:
+        orgao, uf = mapa.get(cnpj, ("", ""))
+        for pa in termos:
+            linhas.append({
+                "cnpj_orgao": cnpj, "principio_ativo": pa,
+                "orgao": orgao or "", "uf_cliente": _norm(uf),
+                "contratos": "", "qtd_itens": 0, "vl_total": 0.0,
+                "vigencia_max": "", "data_contrato_max": "",
+                "vigente": 0, "data_referencia": "",
+            })
+    return pd.DataFrame(linhas)
+
+
+def alvos_por_pares(db, pares, limite: int = 1000) -> pd.DataFrame:
+    """Alvos a partir de uma lista explícita de (CNPJ, princípio ativo).
+
+    É o caminho do botão "Buscar no PNCP" da aba Contratos: em vez de descrever
+    o que varrer por filtros, a tela manda exatamente as linhas que o usuário
+    está vendo. Reaproveita `listar_alvos` para que o marco de sucessão e o
+    agrupamento sejam calculados do mesmo jeito.
+    """
+    desejados = {
+        (_so_digitos(p.get("cnpj")), _norm(p.get("principio_ativo")))
+        for p in (pares or [])
+        if _so_digitos(p.get("cnpj")) and _norm(p.get("principio_ativo"))
+    }
+    if not desejados:
+        return pd.DataFrame()
+
+    # escopo 'todos': o usuário escolheu estas linhas, não cabe filtrar por
+    # vigência aqui — a tela dele já aplicou o filtro que ele quis.
+    base = listar_alvos(db, escopo="todos", limite=1_000_000)
+    if base.empty:
+        return base
+
+    chaves = list(zip(base["cnpj_orgao"].map(_so_digitos), base["principio_ativo"].map(_norm)))
+    base = base[[k in desejados for k in chaves]]
+    return base.head(int(limite)).reset_index(drop=True)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 2. VARREDURA — consulta o PNCP para cada alvo e persiste
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _campo_data(origem, *nomes) -> str:
+    """Primeira data encontrada entre vários nomes possíveis de campo."""
+    if not isinstance(origem, dict):
+        return ""
+    for n in nomes:
+        v = origem.get(n)
+        if v:
+            iso = _data_iso(v)
+            if iso:
+                return iso
+    return ""
+
+
+def _detalhar_compra(client, cnpj: str, ano, seq) -> dict:
+    """Detalhe da contratação — traz a janela de propostas.
+
+    Escrito aqui e não no cliente compartilhado para não alterar a ferramenta
+    de prospecção, conforme combinado.
+    """
+    cnpj_limpo = _so_digitos(cnpj)
+    if len(cnpj_limpo) != 14 or not ano or not seq:
+        return {}
+    url = f"{client.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{seq}"
+    try:
+        resp = client.session.get(url, timeout=client.timeout)
+        if resp.status_code != 200:
+            return {}
+        dados = resp.json()
+        return dados if isinstance(dados, dict) else {}
+    except Exception:
+        return {}
+
+
+def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: bool,
+                    estrito: bool, max_workers: int = 6) -> dict:
+    """Abre cada contratação e devolve os itens que são do princípio ativo.
+
+    Existe porque `PNCPClient.enrich_with_vencedor` guarda **um** vencedor por
+    licitação (para no primeiro item que responde) e só olha os 3 primeiros
+    itens. Num edital de MESALAZINA da SES-PB isso perdia dois vencedores e o
+    item nº 4, que era justamente o enema ganho pela ONCOPROD.
+
+    Retorna {posição_na_lista: [item, ...]}, onde cada item já traz o seu
+    próprio fornecedor, quantidade e preço homologado.
+    """
+    if not contratacoes:
+        return {}
+
+    alvo_tokens = normalize(keyword or "").split()
+
+    def _tarefa(par):
+        pos, c = par
+        cnpj = c.get("orgao_cnpj", "")
+        ano, seq = c.get("ano"), c.get("numero_sequencial")
+
+        # Contrato e empenho têm um fornecedor só, no próprio detalhe —
+        # não há lista de itens para percorrer.
+        if categoria_do_item(c) in ("Contrato", "Empenho"):
+            detalhe = client.detalhar_contrato(cnpj, ano, seq) if incluir_vencedor else {}
+            return pos, [{
+                "numero_item": "", "descricao": "", "quantidade": 0.0,
+                "preco_estimado": 0.0,
+                "fornecedor": (detalhe or {}).get("nomeRazaoSocialFornecedor") or "",
+                "cnpj_fornecedor": (detalhe or {}).get("niFornecedor") or "",
+                "qtd_homologada": 0.0, "preco_homologado": 0.0,
+                "valor_homologado": _num((detalhe or {}).get("valorGlobal")
+                                         or (detalhe or {}).get("valorInicial")),
+                "contratacao_origem": (detalhe or {}).get("numeroControlePncpCompra") or "",
+                "abertura_proposta": "", "encerramento_proposta": "",
+            }]
+
+        # Janela de propostas.
+        #
+        # A busca do PNCP NÃO devolve `dataAberturaProposta`. Num edital, quem
+        # carrega esse papel é o par `data_inicio_vigencia` / `data_fim_vigencia`
+        # — conferido contra a API: o Edital nº 680/2026 do Ministério da Saúde
+        # traz início 22/07 e fim 03/08, que é exatamente o prazo de propostas.
+        #
+        # A distinção por tipo é obrigatória: numa ATA ou CONTRATO esses mesmos
+        # campos significam a vigência do instrumento, não prazo para disputar.
+        # Sem separar, toda ata válida até 2027 ficaria azul.
+        if categoria_do_item(c) == "Edital":
+            abertura = _campo_data(c, "data_inicio_vigencia", "dataAberturaProposta")
+            encerramento = _campo_data(c, "data_fim_vigencia", "dataEncerramentoProposta")
+        else:
+            abertura = encerramento = ""
+
+        try:
+            produtos = client.listar_itens(cnpj, ano, seq)
+        except Exception:
+            produtos = []
+
+        casados = [p for p in produtos
+                   if alvo_tokens and all(t in normalize(p.get("descricao")) for t in alvo_tokens)]
+
+        if not casados:
+            # A conferência item a item é SEMPRE feita (o filtro `casados`
+            # acima roda nos dois modos). A ÚNICA diferença que `estrito`
+            # decide é o destino da contratação cujos itens NÃO PUDERAM ser
+            # lidos (listar_itens devolveu []):
+            #   · estrito (precisao="itens") → descarta (return pos, []);
+            #   · amplo → mantém como registro solto, com STATUS_SEM_ITENS
+            #     (`sem_itens=1` marca o registro; `_linha_cruzamento` o grava
+            #     com STATUS_SEM_ITENS, que a tela separa de achado real).
+            if produtos:
+                return pos, []
+            if estrito:
+                return pos, []
+            return pos, [{
+                "numero_item": "", "descricao": "", "quantidade": 0.0,
+                "preco_estimado": 0.0, "fornecedor": "", "cnpj_fornecedor": "",
+                "qtd_homologada": 0.0, "preco_homologado": 0.0,
+                "valor_homologado": 0.0, "contratacao_origem": "",
+                "abertura_proposta": abertura, "encerramento_proposta": encerramento,
+                "sem_itens": 1,
+            }]
+
+        saida = []
+        for p in casados:                      # TODOS os itens, sem corte
+            venc = {}
+            if incluir_vencedor:
+                try:
+                    resultados = client.listar_resultados_item(
+                        cnpj, ano, seq, p.get("numeroItem"))
+                    if resultados:
+                        venc = resultados[0]
+                except Exception:
+                    venc = {}
+            saida.append({
+                "abertura_proposta": abertura,
+                "encerramento_proposta": encerramento,
+                "numero_item": str(p.get("numeroItem") or ""),
+                "descricao": str(p.get("descricao") or "").strip(),
+                "quantidade": _num(p.get("quantidade")),
+                "preco_estimado": _num(p.get("valorUnitarioEstimado")),
+                "fornecedor": venc.get("nomeRazaoSocialFornecedor") or "",
+                "cnpj_fornecedor": venc.get("niFornecedor") or "",
+                "qtd_homologada": _num(venc.get("quantidadeHomologada")),
+                "preco_homologado": _num(venc.get("valorUnitarioHomologado")),
+                "valor_homologado": _num(venc.get("valorTotalHomologado")),
+                "contratacao_origem": "",
+            })
+        return pos, saida
+
+    resultado: dict = {}
+    with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
+        for pos, itens in pool.map(_tarefa, list(enumerate(contratacoes))):
+            if itens:
+                resultado[pos] = itens
+    return resultado
+
+
+# ── Canário de contrato ─────────────────────────────────────────────────────
+#
+# Toda a varredura lê `payload.get("items")` de um endpoint NÃO documentado.
+# Se o PNCP renomear esse campo, a varredura passa a devolver zero para
+# sempre, sem erro e sem log — o mesmo modo de falha do `data` vs
+# `contratacoesPublicacao` que ficou meses invisível no Captur.
+#
+# O canário roda no início de cada varredura e faz a rodada FALHAR de forma
+# ruidosa (log + estado gravado + badge na tela) em vez de devolver "0
+# achados". Consulta canário validada ao vivo em 2026-08-28:
+# q=medicamento, tipos_documento=edital → HTTP 200, total=240.305, campos
+# items/total/numero_controle_pncp/data_publicacao_pncp/orgao_cnpj presentes.
+
+#: Chave em app_meta com o último estado do canário (JSON).
+META_CANARIO = "pncp_canario_estado"
+
+#: Quanto tempo o estado fica em cache sem nova verificação (30 min). O canário
+#: é um alarme de CONTRATO, não um monitor de disponibilidade — a varredura
+#: diária já confere; a tela só precisa de algo recente, não contínuo.
+CANARIO_CACHE_MINUTOS = 30
+
+
+def _canario_cached(db) -> dict:
+    """Estado do canário em app_meta, se ainda recente.
+
+    Só `ok=True` fica em cache pelo TTL cheio (B5): uma falha transitória
+    (timeout, 502) não pode travar as varreduras por 30 minutos — na falha, a
+    próxima chamada revalida. O custo é baixo: `verificar_saude_busca` roda
+    uma vez por varredura, não num laço.
+    """
+    try:
+        linha = db.get_meta(META_CANARIO, "")
+    except Exception:
+        return {}
+    if not linha:
+        return {}
+    try:
+        estado = json.loads(linha)
+    except (TypeError, ValueError):
+        return {}
+    try:
+        verificada = datetime.fromisoformat(str(estado.get("verificada_em") or ""))
+    except ValueError:
+        return {}
+    if datetime.now() - verificada > timedelta(minutes=CANARIO_CACHE_MINUTOS):
+        return {}
+    if not estado.get("ok"):
+        return {}
+    return estado
+
+
+def canario_estado(db) -> dict:
+    """Estado do canário gravado em app_meta — leitura pura, SEM revalidar.
+
+    É o que o endpoint de polling de status usa: status é LEITURA e nunca
+    dispara chamada de rede. Só `varrer()` atualiza o canário (via
+    `verificar_saude_busca`).
+    """
+    try:
+        linha = db.get_meta(META_CANARIO, "")
+    except Exception:
+        return {}
+    if not linha:
+        return {}
+    try:
+        return json.loads(linha)
+    except (TypeError, ValueError):
+        return {}
+
+
+def verificar_saude_busca(db) -> dict:
+    """Canário do contrato da /api/search/ — para o início de cada varredura.
+
+    Devolve o estado e o grava em app_meta. Falhou → `logger.error` explícito
+    com o payload truncado (a estrutura mudou e o cliente inteiro vai ler o
+    campo errado). O chamador (varrer) NÃO deve prosseguir quando `ok=False`.
+    """
+    cache = _canario_cached(db)
+    if cache:
+        return cache
+
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": "Cliente PNCP indisponível.",
+                "verificada_em": datetime.now().isoformat(timespec="seconds")}
+
+    try:
+        with PNCPClient() as client:
+            estado = client.verificar_saude_busca()
+    except Exception as e:
+        estado = {"ok": False, "erro": str(e),
+                  "verificada_em": datetime.now().isoformat(timespec="seconds")}
+
+    if not estado.get("ok"):
+        logger.error(
+            "CANÁRIO DO CONTRATO PNCP FALHOU: %s | total=%s | campos ausentes=%s | payload=%s",
+            estado.get("erro", ""), estado.get("total", 0),
+            estado.get("campos_ausentes", []), estado.get("payload_truncado", "")[:300])
+    try:
+        db.set_meta(META_CANARIO, json.dumps(estado, ensure_ascii=False))
+    except Exception as e:
+        logger.warning("Estado do canário não gravado em app_meta: %s", e)
+    return estado
+
+
+def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
+                      tokens: tuple[str, ...] | None = None,
+                      raizes: tuple[str, ...] | None = None) -> dict:
+    """Junta um alvo nosso com UM ITEM de uma contratação achada no PNCP.
+
+    A granularidade é o item, não a licitação: no mesmo edital, cada dosagem
+    pode ter ido para um fornecedor diferente.
+    """
+    fornecedor = str(item.get("fornecedor") or "").strip()
+    # Registro solto ("sem itens legíveis" de `_detalhar_itens`): grava com
+    # STATUS_SEM_ITENS, que a tela separa de achado real.
+    sem_itens = bool(item.get("sem_itens"))
+    publicacao = _data_iso(reg.get("Data Publicação"))
+    apres = analisar_apresentacao(item.get("descricao"))
+    referencia = str(alvo.get("data_referencia") or "")[:10]
+    # Só conta como "contrato novo" o que foi publicado depois do nosso marco.
+    # Sem marco (nenhum contrato nosso nesse par), todo achado é mercado atual.
+    posterior = 1 if (not referencia or (publicacao and publicacao > referencia)) else 0
+    return {
+        "data_referencia": referencia,
+        "vigencia_nossa": str(alvo.get("vigencia_max") or "")[:10],
+        "posterior": posterior,
+        "cnpj_orgao": _so_digitos(alvo.get("cnpj_orgao")),
+        "principio_ativo": _norm(alvo.get("principio_ativo")),
+        "orgao_contrato": str(alvo.get("orgao") or ""),
+        "uf_cliente": _norm(alvo.get("uf_cliente")),
+        "contratos_nossos": str(alvo.get("contratos") or ""),
+        "numero_controle": str(reg.get("Nº Controle PNCP") or ""),
+        "tipo": str(reg.get("Tipo") or ""),
+        "modalidade": str(reg.get("Modalidade") or ""),
+        "orgao_pncp": str(reg.get("Órgão") or ""),
+        "unidade": str(reg.get("Unidade") or ""),
+        "uasg": _so_digitos(reg.get("UASG")),
+        "uf_pncp": str(reg.get("UF") or ""),
+        "municipio": str(reg.get("Município") or ""),
+        "objeto": str(reg.get("Objeto") or "")[:1000],
+        "descricao_item": str(item.get("descricao") or "")[:1000],
+        "numero_item": str(item.get("numero_item") or ""),
+        "dose_mg": float(apres.dose_mg) if apres.dose_mg is not None else None,
+        "forma": apres.forma,
+        "prolongada": 1 if apres.prolongada else 0,
+        "fornecedor": fornecedor,
+        "cnpj_fornecedor": _formatar_cnpj(item.get("cnpj_fornecedor")),
+        "abertura_proposta": item.get("abertura_proposta") or "",
+        "encerramento_proposta": item.get("encerramento_proposta") or "",
+        # Proposta ainda aberta vence a classificação por fornecedor: mesmo que
+        # alguém já tenha vencido outro lote, aqui ainda dá para disputar.
+        # Sem itens legíveis não há o que classificar — é SEM_ITENS, não um
+        # achado com vencedor desconhecido.
+        "status": (STATUS_SEM_ITENS if sem_itens
+                   else (STATUS_ABERTO if proposta_aberta(item.get("encerramento_proposta"))
+                         else classificar_fornecedor(fornecedor, tokens,
+                                                     item.get("cnpj_fornecedor"), raizes))),
+        "qtd_solicitada": float(item.get("quantidade") or 0),
+        "qtd_homologada": float(item.get("qtd_homologada") or 0),
+        "preco_unitario": float(item.get("preco_estimado") or 0),
+        "preco_homologado": float(item.get("preco_homologado") or 0),
+        "valor_homologado": float(item.get("valor_homologado") or 0),
+        "valor_estimado": float(reg.get("Valor Estimado (R$)") or 0),
+        "contratacao_origem": str(item.get("contratacao_origem") or ""),
+        "situacao": str(reg.get("Situação") or ""),
+        "data_publicacao": publicacao,
+        "fim_vigencia": _data_iso(reg.get("Fim Vigência")),
+        "link": str(reg.get("Link PNCP") or ""),
+    }
+
+
+#: Rota do portal por tipo de documento da API.
+_ROTA_PORTAL = {"ata": "atas", "contrato": "contratos", "edital": "editais"}
+
+
+def _link_portal(bruto: dict) -> str:
+    """URL da página oficial do achado no portal do PNCP.
+
+    Não dá para confiar no `item_url` que a API devolve: ele vem como
+    `/app/compras/{cnpj}/{ano}/{seq}`, rota que o portal **não** tem — abre
+    404. As rotas reais são /app/editais, /app/atas e /app/contratos, e é isso
+    que montamos a partir dos componentes.
+    """
+    cnpj = _so_digitos(bruto.get("orgao_cnpj"))
+    ano = str(bruto.get("ano") or "").strip()
+    seq = str(bruto.get("numero_sequencial") or "").strip()
+    if not (cnpj and ano and seq):
+        return ""
+    tipo = str(bruto.get("_tipo_documento") or "").lower()
+    return f"https://pncp.gov.br/app/{_ROTA_PORTAL.get(tipo, 'editais')}/{cnpj}/{ano}/{seq}"
+
+
+#: "08761140000194-1-000229/2026" → cnpj, sequencial, ano.
+_RE_CONTROLE = re.compile(r"^(\d{14})-\d+-(\d+)/(\d{4})")
+
+
+def link_por_controle(numero_controle: str, tipo: str) -> str:
+    """Monta a URL do portal a partir do nº de controle PNCP.
+
+    É a fonte mais confiável: o número de controle já carrega CNPJ, sequencial
+    e ano. O sequencial vem com zeros à esquerda ('000229') e a URL usa o
+    número puro ('229').
+    """
+    m = _RE_CONTROLE.match(str(numero_controle or "").strip())
+    if not m:
+        return ""
+    cnpj, seq, ano = m.group(1), m.group(2).lstrip("0") or "0", m.group(3)
+    rota = {"ata": "atas", "contrato": "contratos", "empenho": "contratos"}.get(
+        _norm(tipo).lower(), "editais")
+    return f"https://pncp.gov.br/app/{rota}/{cnpj}/{ano}/{seq}"
+
+
+def corrigir_links(db) -> int:
+    """Reconstrói os links que não apontam para uma rota válida do portal.
+
+    Havia dois formatos errados gravados: `pncp.gov.br/compras/...` (rota que
+    não existe — o portal usa /app/editais) e links sem o prefixo /app/.
+    Reconstruir a partir do nº de controle resolve os dois de uma vez.
+
+    Idempotente e barato: só toca nas linhas fora do padrão.
+    """
+    conn = db.get_connection()
+    try:
+        df = pd.read_sql_query("""
+            SELECT id, numero_controle, tipo, COALESCE(link,'') AS link
+            FROM pncp_cruzamentos
+            WHERE numero_controle <> ''
+              AND link NOT LIKE 'https://pncp.gov.br/app/editais/%'
+              AND link NOT LIKE 'https://pncp.gov.br/app/atas/%'
+              AND link NOT LIKE 'https://pncp.gov.br/app/contratos/%'
+        """, conn)
+        if df.empty:
+            return 0
+
+        novos = [(link_por_controle(nc, t), int(i))
+                 for i, nc, t in zip(df["id"], df["numero_controle"], df["tipo"])]
+        novos = [(l, i) for l, i in novos if l]
+        if not novos:
+            return 0
+
+        cur = conn.cursor()
+        cur.executemany("UPDATE pncp_cruzamentos SET link=? WHERE id=?", novos)
+        conn.commit()
+        return len(novos)
+    except Exception as e:
+        logger.warning("Não foi possível corrigir os links do PNCP: %s", e)
+        return 0
+    finally:
+        conn.close()
+
+
+def _formatar_cnpj(v) -> str:
+    d = _so_digitos(v)
+    return format_cnpj(d) if (PNCP_DISPONIVEL and len(d) == 14) else str(v or "")
+
+
+def _data_iso(v) -> str:
+    try:
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return ""
+        ts = pd.to_datetime(v, errors="coerce")
+        return "" if pd.isna(ts) else ts.strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+def varrer(
+    db,
+    alvos: pd.DataFrame,
+    dias: int = 365,
+    categorias: tuple[str, ...] = ("Edital", "Ata", "Contrato", "Empenho"),
+    incluir_vencedor: bool = True,
+    precisao: str = "amplo",
+    progresso=None,
+    cancelado=None,
+) -> dict:
+    """Consulta o PNCP para cada alvo e grava os achados em `pncp_cruzamentos`.
+
+    Um alvo por vez (não em lote): a busca do PNCP é *fuzzy* e o pós-filtro por
+    CNPJ do `OrgIdentifier` só funciona quando sabemos qual órgão pedimos.
+
+    `incluir_vencedor` custa 1-2 requisições por resultado, mas é justamente o
+    fornecedor que responde a pergunta "quem está atuando no meu cliente".
+
+    A conferência item a item é SEMPRE feita: `_detalhar_itens` abre a lista
+    de produtos de cada resultado e exige o princípio ativo na descrição nos
+    dois modos (a busca indexa os itens, então um edital de objeto genérico —
+    "aquisição emergencial de medicamentos" — só é confirmado olhando a
+    lista). O que `precisao` decide é só o destino da contratação cujos itens
+    NÃO PUDERAM ser lidos (listar_itens devolve []):
+
+        'amplo'  mantém a contratação como registro solto, com
+                 STATUS_SEM_ITENS — a tela o separa de achado real.
+        'itens'  descarta a contratação (return pos, []).
+    """
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": f"Cliente PNCP indisponível: {_IMPORT_ERRO}",
+                "alvos": 0, "achados": 0, "concorrentes": 0}
+
+    # Canário de contrato (T1.2): se a /api/search/ mudou de estrutura, a
+    # varredura NÃO devolve "0 achados" em silêncio — falha ruidoso, com o
+    # estado gravado em app_meta para a tela sinalizar.
+    saude = verificar_saude_busca(db)
+    if not saude.get("ok"):
+        return {"ok": False, "erro": f"Canário do contrato PNCP falhou: {saude.get('erro', '')}",
+                "alvos": 0, "achados": 0, "concorrentes": 0, "canario": saude}
+
+    if alvos is None or alvos.empty:
+        return {"ok": True, "alvos": 0, "achados": 0, "concorrentes": 0, "linhas": []}
+
+    hoje = date.today()
+    inicio = (hoje - timedelta(days=int(dias))).isoformat()
+
+    tipos = SearchConfig.tipos_para_categorias(categorias)
+    modo = MatchMode.ITENS if str(precisao).lower() == "itens" else MatchMode.AMPLO
+    nossos = tokens_nossos(db)   # lido uma vez, não por linha
+    nossas_raizes = raizes_nossas(db)
+    linhas: list[dict] = []
+    alvos_sem_registro: list[dict] = []
+    erros: list[str] = []
+    total = len(alvos)
+    # Cancelamento cooperativo: conferido entre alvos, nunca no meio de uma
+    # requisição. O que já foi achado é gravado normalmente ao final.
+    parar = cancelado if callable(cancelado) else (lambda: False)
+    interrompido = False
+
+    with PNCPClient() as client:
+        for i, (_, alvo) in enumerate(alvos.iterrows(), start=1):
+            if parar():
+                interrompido = True
+                if progresso:
+                    progresso(f"Cancelado em {i - 1}/{total}", i - 1, total)
+                break
+            cnpj = _so_digitos(alvo.get("cnpj_orgao"))
+            pa = _norm(alvo.get("principio_ativo"))
+            if not cnpj or not pa:
+                continue
+
+            if progresso:
+                progresso(f"{pa} — {str(alvo.get('orgao') or '')[:40]}", i, total)
+
+            ident = OrgIdentifier.parse(format_cnpj(cnpj))
+            ok, msg = ident.is_valid()
+            if not ok:
+                erros.append(f"{cnpj}: {msg}")
+                continue
+
+            cfg = SearchConfig(
+                keywords=[pa],
+                identifiers=[ident],
+                date_start=inicio,
+                date_end=hoje.isoformat(),
+                tipos_documento=tipos,
+                # O detalhamento por item é feito aqui, não pelo cliente: ele
+                # guarda um único vencedor por licitação, e precisamos de todos.
+                match_mode=MatchMode.AMPLO,
+                categorias=tuple(categorias),
+                incluir_vencedor=False,
+                max_records=2_000,
+                max_workers=6,
+            )
+
+            try:
+                brutos = client.search(cfg)
+                # Uma entrada por contratação, com a lista de itens que casaram.
+                detalhes = _detalhar_itens(
+                    client, brutos, pa,
+                    incluir_vencedor=bool(incluir_vencedor),
+                    estrito=(modo is MatchMode.ITENS),
+                    max_workers=6,
+                )
+            except Exception as e:
+                logger.warning("Falha na busca PNCP (%s / %s): %s", cnpj, pa, e)
+                erros.append(f"{pa} @ {cnpj}: {e}")
+                continue
+
+            achou = False
+            for pos, bruto in enumerate(brutos):
+                itens_det = detalhes.get(pos)
+                if not itens_det:
+                    continue
+                reg = PNCPClient.parse_item(bruto)
+                # O link que a API devolve aponta para /compras/, rota que o
+                # portal não tem (404). Reconstruímos a partir dos componentes.
+                reg["Link PNCP"] = (
+                    _link_portal(bruto)
+                    or link_por_controle(reg.get("Nº Controle PNCP"), reg.get("Tipo"))
+                    or reg.get("Link PNCP") or ""
+                )
+                for det in itens_det:
+                    linhas.append(_linha_cruzamento(alvo.to_dict(), reg, det, nossos,
+                                                    nossas_raizes))
+                    achou = True
+
+            if not achou:
+                alvos_sem_registro.append({
+                    "cnpj_orgao": cnpj, "principio_ativo": pa,
+                    "orgao": alvo.get("orgao"), "uf_cliente": alvo.get("uf_cliente"),
+                    "data_referencia": str(alvo.get("data_referencia") or "")[:10],
+                    "vigencia_nossa": str(alvo.get("vigencia_max") or "")[:10],
+                })
+
+    persistencia = _persistir(db, linhas, alvos_sem_registro)
+    concorrentes = sum(1 for l in linhas if l["status"] == STATUS_CONCORRENTE)
+
+    return {
+        "ok": True,
+        "alvos": total,
+        "achados": len(linhas),
+        "gravados": persistencia["gravados"],
+        "novidades": persistencia["novidades"],
+        "concorrentes": concorrentes,
+        "nossos": sum(1 for l in linhas if l["status"] == STATUS_NOSSO),
+        "sem_registro": len(alvos_sem_registro),
+        "erros": erros[:20],
+        "cancelado": interrompido,
+    }
+
+
+def _persistir(db, linhas: list[dict], sem_registro: list[dict]) -> dict:
+    """Grava os achados preservando o histórico.
+
+    Antes isto apagava o alvo inteiro e reinseria, o que tornava impossível
+    saber o que era novo — todo achado parecia recém-descoberto a cada
+    varredura. Agora:
+
+      · o que já existia é atualizado, mas `primeira_vez_em` é mantido;
+      · o que sumiu do PNCP é removido;
+      · o que aparece num alvo JÁ VARRIDO antes entra com `visto = 0` — é a
+        novidade que o monitor reporta;
+      · na primeira varredura de um alvo tudo entra com `visto = 1`, senão a
+        linha de base viraria centenas de alertas falsos.
+
+    Devolve {gravados, novidades}.
+    """
+    if not linhas and not sem_registro:
+        return {"gravados": 0, "novidades": 0}
+
+    colunas = [
+        "cnpj_orgao", "principio_ativo", "orgao_contrato", "uf_cliente",
+        "contratos_nossos", "numero_controle", "tipo", "modalidade",
+        "orgao_pncp", "unidade", "uasg", "uf_pncp", "municipio", "objeto",
+        "descricao_item", "fornecedor", "cnpj_fornecedor", "status",
+        "qtd_solicitada", "qtd_homologada", "preco_unitario",
+        "preco_homologado", "valor_homologado", "valor_estimado",
+        "situacao", "data_publicacao", "fim_vigencia", "link",
+        "data_referencia", "vigencia_nossa", "posterior",
+        "numero_item", "dose_mg", "forma", "prolongada", "contratacao_origem",
+        "abertura_proposta", "encerramento_proposta",
+    ]
+    chave = ("cnpj_orgao", "principio_ativo", "numero_controle", "numero_item")
+    colunas_ins = colunas + ["visto"]
+    placeholders = ", ".join("?" * len(colunas_ins))
+    # `primeira_vez_em` e `visto` ficam de fora do UPDATE de propósito: são a
+    # memória de quando o achado surgiu e se já foi lido.
+    #
+    # A data é escrita explicitamente, e não deixada para o DEFAULT da coluna:
+    # ela entrou por ALTER TABLE em bancos já existentes, onde não há default e
+    # o valor ficaria NULL — foi assim que o filtro por período parou de achar.
+    update_set = ", ".join(f"{c}=excluded.{c}" for c in colunas if c not in chave)
+    sql = (
+        f"INSERT INTO pncp_cruzamentos ({', '.join(colunas_ins)}, primeira_vez_em) "
+        f"VALUES ({placeholders}, CURRENT_TIMESTAMP) "
+        f"ON CONFLICT({', '.join(chave)}) DO UPDATE SET "
+        f"{update_set}, data_varredura=CURRENT_TIMESTAMP"
+    )
+
+    alvos = {(l["cnpj_orgao"], l["principio_ativo"]) for l in linhas}
+    alvos |= {(a["cnpj_orgao"], a["principio_ativo"]) for a in sem_registro}
+
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+
+        # O que já conhecíamos de cada alvo, para separar novidade de repetição.
+        conhecidos: dict[tuple, set] = {}
+        for cnpj, pa in alvos:
+            cur.execute(
+                "SELECT numero_controle, COALESCE(numero_item,'') "
+                "FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=?",
+                (cnpj, pa),
+            )
+            conhecidos[(cnpj, pa)] = {(r[0], r[1]) for r in cur.fetchall()}
+
+        atuais: dict[tuple, set] = {k: set() for k in alvos}
+        for l in linhas:
+            atuais[(l["cnpj_orgao"], l["principio_ativo"])].add(
+                (l["numero_controle"], l["numero_item"]))
+        for a in sem_registro:
+            atuais[(a["cnpj_orgao"], a["principio_ativo"])].add(("", ""))
+
+        # Some o que não veio mais na varredura — evita achado fantasma.
+        for k, vistos_antes in conhecidos.items():
+            for nc, ni in vistos_antes - atuais.get(k, set()):
+                cur.execute(
+                    "DELETE FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=? "
+                    "AND numero_controle=? AND COALESCE(numero_item,'')=?",
+                    (k[0], k[1], nc, ni),
+                )
+
+        novidades = 0
+        dados = []
+        for l in linhas:
+            k = (l["cnpj_orgao"], l["principio_ativo"])
+            ja_varrido = bool(conhecidos.get(k))
+            inedito = (l["numero_controle"], l["numero_item"]) not in conhecidos.get(k, set())
+            # Novidade só existe quando o alvo já tinha sido varrido antes.
+            e_novidade = ja_varrido and inedito
+            if e_novidade:
+                novidades += 1
+            dados.append([l[c] for c in colunas] + [0 if e_novidade else 1])
+        if dados:
+            cur.executemany(sql, dados)
+
+        # Alvo varrido sem nenhum achado vira uma linha-sentinela: é o que
+        # diferencia "ninguém está atuando" de "nunca foi verificado".
+        for a in sem_registro:
+            cur.execute(
+                "INSERT OR REPLACE INTO pncp_cruzamentos "
+                "(cnpj_orgao, principio_ativo, orgao_contrato, uf_cliente, "
+                " numero_controle, numero_item, status, data_referencia, "
+                " vigencia_nossa, posterior, visto) "
+                "VALUES (?,?,?,?,'','',?,?,?,0,1)",
+                (a["cnpj_orgao"], a["principio_ativo"], str(a.get("orgao") or ""),
+                 _norm(a.get("uf_cliente")), STATUS_SEM_REGISTRO,
+                 a.get("data_referencia", ""), a.get("vigencia_nossa", "")),
+            )
+        conn.commit()
+        invalidar_cache_flags()   # os olhos mudaram
+        # Marca a varredura de cada alvo no cursor do rodízio (T1.1). Só
+        # DEPOIS do commit — se a gravação dos achados falhar, o alvo não
+        # conta como varrido e será reprocessado na próxima rodada.
+        _registrar_varredura(db, alvos)
+        return {"gravados": len(linhas), "novidades": novidades}
+    finally:
+        conn.close()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 3. LEITURA — o que a interface consome
+# ═════════════════════════════════════════════════════════════════════════════
+
+def carregar_cruzamentos(
+    db,
+    uf: str | None = None,
+    status: str | None = None,
+    principio_ativo: str | None = None,
+    cliente: str | None = None,
+    tipo: str | None = None,
+    ufs_permitidas: list[str] | None = None,
+    limite: int = 5000,
+) -> pd.DataFrame:
+    """Achados gravados, prontos para a tabela da aba PNCP."""
+    where = ["numero_controle <> ''"]
+    params: list = []
+
+    if tipo:
+        where.append("UPPER(tipo) = ?")
+        params.append(_norm(tipo))
+
+    if uf:
+        where.append("uf_cliente = ?")
+        params.append(_norm(uf))
+    if status:
+        where.append("status = ?")
+        params.append(_norm(status))
+    if principio_ativo:
+        # Mesma convenção de `grupos_de_termos`: "," separa moléculas
+        # diferentes (OU); ";"/"+" junta os ativos de uma combinação num só
+        # termo (E) — "SACUBITRIL;VALSARTANA" busca o achado que tem os dois,
+        # não apenas um ou outro.
+        grupos = grupos_de_termos(principio_ativo)
+        if grupos:
+            ou_partes = []
+            for grupo in grupos:
+                e_partes = []
+                for t in grupo:
+                    e_partes.append("principio_ativo LIKE ?")
+                    params.append(f"%{t}%")
+                ou_partes.append("(" + " AND ".join(e_partes) + ")")
+            where.append("(" + " OR ".join(ou_partes) + ")")
+    if cliente:
+        # Nome, CNPJ ou UASG — e traz junto o par de clientes unificados.
+        frag, ps = _clausula_cliente(db, cliente)
+        where.append(frag)
+        params += ps
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf_cliente IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+
+    sql = f"""
+        SELECT * FROM pncp_cruzamentos
+        WHERE {' AND '.join(where)}
+        ORDER BY CASE status WHEN 'ABERTO' THEN 0 WHEN 'CONCORRENTE' THEN 1
+                             WHEN 'INDEFINIDO' THEN 2 ELSE 3 END,
+                 data_publicacao DESC
+        LIMIT ?
+    """
+    params.append(int(limite))
+
+    conn = db.get_connection()
+    try:
+        return pd.read_sql_query(sql, conn, params=params)
+    finally:
+        conn.close()
+
+
+def _resumo_item(r: dict) -> dict:
+    """Campos de um item do PNCP para exibição no modal."""
+    return {
+        "descricao": (r.get("descricao_item") or "")[:300],
+        "numero_item": r.get("numero_item") or "",
+        "status": r.get("status") or "",
+        "encerramento_proposta": r.get("encerramento_proposta") or "",
+        "fornecedor": r.get("fornecedor") or "",
+        "cnpj_fornecedor": r.get("cnpj_fornecedor") or "",
+        "preco_homologado": float(r.get("preco_homologado") or 0),
+        "qtd_homologada": float(r.get("qtd_homologada") or 0),
+        "data_publicacao": r.get("data_publicacao") or "",
+        "posterior": int(r.get("posterior") or 0),
+        "tipo": r.get("tipo") or "",
+        "modalidade": r.get("modalidade") or "",
+        "link": r.get("link") or "",
+        "numero_controle": r.get("numero_controle") or "",
+    }
+
+
+# Cache em processo das flags. A construção custa ~600 ms e o resultado só muda
+# quando a tabela muda, então guardamos a versão dos dados (última varredura +
+# nº de linhas) e reconstruímos apenas quando ela avança. Sem isto, `resumo` e
+# `/flags` recalculavam tudo a cada abertura de tela.
+_cache_flags: dict = {}
+_lock_flags = threading.Lock()
+
+
+def _versao_dados(db) -> tuple:
+    """Assinatura barata do estado da tabela — para saber se o cache venceu."""
+    conn = db.get_connection()
+    try:
+        return tuple(conn.execute(
+            "SELECT COUNT(*), COALESCE(MAX(data_varredura),''), "
+            "COALESCE(SUM(visto),0) FROM pncp_cruzamentos").fetchone())
+    except Exception:
+        return (0, "", 0)
+    finally:
+        conn.close()
+
+
+def invalidar_cache_flags() -> None:
+    with _lock_flags:
+        _cache_flags.clear()
+
+
+def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None) -> dict:
+    """`carregar_flags` com memória entre requisições."""
+    chave = (tuple(sorted(ufs_permitidas)) if ufs_permitidas else None,)
+    versao = _versao_dados(db)
+    with _lock_flags:
+        guardado = _cache_flags.get(chave)
+        if guardado and guardado[0] == versao:
+            return guardado[1]
+    flags = carregar_flags(db, ufs_permitidas)
+    with _lock_flags:
+        _cache_flags[chave] = (versao, flags)
+    return flags
+
+
+def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
+    """Mapa por APRESENTAÇÃO, para o olho de cada linha de contrato.
+
+    Duas chaves são devolvidas para o mesmo achado:
+
+        "<cnpj>|<PRINCIPIO ATIVO>|<DESCRICAO DO NOSSO CONTRATO>"   preferida
+        "<cnpj>|<PRINCIPIO ATIVO>"                                  agregada
+
+    A chave por descrição existe porque um princípio ativo não tem um dono só.
+    No edital da SES-PB, MESALAZINA 250 mg e 500 mg de uso retal foram para a
+    CM Hospitalar, a de 500 mg com liberação prolongada foi para a JASMED e o
+    enema de 1 g foi nosso. Um único status para "MESALAZINA" seria falso em
+    três das quatro linhas.
+
+    Todo o casamento (dose, forma, liberação) acontece aqui, no servidor. O
+    frontend só monta a chave com a descrição que já tem na linha — nada de
+    reimplementar o parser em JavaScript.
+
+    Regras que valem para as duas chaves:
+      · só achado POSTERIOR ao fim do nosso contrato define verde/vermelho;
+      · sem casamento seguro de apresentação, o status é amarelo.
+    """
+    where, params = [], []
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf_cliente IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+    clausula = f"WHERE {' AND '.join(where)}" if where else ""
+
+    ordem = ("""
+        ORDER BY
+            COALESCE(posterior, 0) DESC,
+            CASE status WHEN 'ABERTO' THEN 0 WHEN 'CONCORRENTE' THEN 1
+                        WHEN 'INDEFINIDO' THEN 2 WHEN 'NOSSO' THEN 3 ELSE 4 END,
+            data_publicacao DESC
+    """)
+
+    conn = db.get_connection()
+    try:
+        achados = pd.read_sql_query(
+            f"SELECT * FROM pncp_cruzamentos {clausula} {ordem}", conn, params=params)
+        # Descrições dos nossos contratos, para casar apresentação a
+        # apresentação — cada uma com a SUA vigência. O marco de sucessão é por
+        # apresentação, não por princípio ativo: o MESACOL 250 mg venceu em
+        # 2023 enquanto o enema PENTASA segue vigente até 2026. Usar a vigência
+        # agregada faria o edital de fevereiro parecer anterior a um contrato
+        # que, para aquela dosagem, já tinha acabado havia dois anos.
+        nossos = pd.read_sql_query("""
+            SELECT cnpj,
+                   UPPER(TRIM(principio_ativo))      AS pa,
+                   descricao,
+                   MAX(COALESCE(vigencia, ''))       AS vigencia,
+                   MAX(COALESCE(data_contrato, ''))  AS data_contrato
+            FROM contratos
+            WHERE TRIM(COALESCE(cnpj,'')) <> '' AND TRIM(COALESCE(descricao,'')) <> ''
+            GROUP BY cnpj, UPPER(TRIM(principio_ativo)), descricao
+        """, conn)
+    finally:
+        conn.close()
+
+    if achados.empty:
+        return {}
+
+    # Uma conversão só para todo o DataFrame e agrupamento em Python puro.
+    # Fazer `groupby().to_dict()` custava 9,7 s aqui: o `to_dict` do pandas tem
+    # um custo fixo alto por chamada, e eram 6.198 chamadas — uma por alvo.
+    achados = achados.where(pd.notna(achados), None)
+    registros = achados.to_dict(orient="records")
+    por_alvo: dict[str, list[dict]] = {}
+    for r in registros:
+        k = f"{r.get('cnpj_orgao') or ''}|{r.get('principio_ativo') or ''}"
+        por_alvo.setdefault(k, []).append(r)
+
+    # `_resumo_item` de cada alvo é o mesmo para todas as descrições daquele
+    # alvo; calcular uma vez por alvo evita refazer até 30 dicionários por
+    # linha de contrato.
+    resumo_por_alvo: dict[str, list[dict]] = {}
+    #: Apresentações dos itens do PNCP, analisadas uma vez por alvo.
+    candidatos_por_alvo: dict[str, list] = {}
+
+    def itens_resumidos(k: str, itens: list[dict]) -> list[dict]:
+        if k not in resumo_por_alvo:
+            resumo_por_alvo[k] = [_resumo_item(i) for i in itens
+                                  if i.get("numero_controle")][:30]
+        return resumo_por_alvo[k]
+
+    def montar(base: dict, itens: list[dict], casado: dict | None, nivel: str | None,
+               referencia: str | None = None, chave_alvo: str = "") -> dict:
+        """`referencia` sobrepõe o marco gravado, para a sucessão daquela
+        apresentação específica."""
+        def posterior_de(i: dict) -> int:
+            if referencia is None:
+                return int(i.get("posterior") or 0)
+            pub = str(i.get("data_publicacao") or "")[:10]
+            return 1 if (not referencia or (pub and pub > referencia)) else 0
+
+        posteriores = [i for i in itens if posterior_de(i)]
+        reais = [i for i in itens if i.get("numero_controle")]
+        tem_achado = bool(reais)
+
+        # Proposta aberta antes de tudo: é a única situação acionável, e perder
+        # o prazo custa mais que um alarme impreciso. Se a apresentação casada
+        # está aberta, é certeza; se não casou mas há disputa aberta do mesmo
+        # princípio ativo no órgão, mostramos assim mesmo e o texto avisa que a
+        # apresentação não foi confirmada.
+        aberto_casado = casado if (casado and proposta_aberta(
+            casado.get("encerramento_proposta"))) else None
+        aberto_alvo = next(
+            (i for i in reais if proposta_aberta(i.get("encerramento_proposta"))), None)
+
+        if aberto_casado or aberto_alvo:
+            venc = aberto_casado or aberto_alvo
+            status = STATUS_ABERTO
+        elif casado is not None and posterior_de(casado):
+            status = casado["status"]
+            venc = casado
+        else:
+            # Sem apresentação casada (ou casada em achado anterior ao nosso
+            # vencimento): não afirmamos vencedor.
+            if not tem_achado:
+                status = (STATUS_SEM_ITENS if aberto_alvo is None and
+                          any(i.get("status") == STATUS_SEM_ITENS for i in itens)
+                          else STATUS_SEM_REGISTRO)
+            else:
+                status = STATUS_INDEFINIDO
+            venc = {}
+
+        # Último achado — o registro mais recente daquele princípio ativo neste
+        # órgão, ainda que anterior ao marco de sucessão. Quando não há
+        # contrato novo, é o que dá contexto: mostra quem levou da última vez,
+        # em vez de deixar a tela num beco sem saída.
+        ultimo = {}
+        if not venc and reais:
+            preferidos = [casado] if casado is not None else []
+            candidatos = preferidos + sorted(
+                reais, key=lambda i: str(i.get("data_publicacao") or ""), reverse=True)
+            ultimo = candidatos[0] or {}
+
+        return {
+            "status": status,
+            "nivel_casamento": nivel or "",
+            "fornecedor": venc.get("fornecedor") or "",
+            "cnpj_fornecedor": venc.get("cnpj_fornecedor") or "",
+            "tipo": venc.get("tipo") or base.get("tipo") or "",
+            "modalidade": venc.get("modalidade") or base.get("modalidade") or "",
+            "preco_homologado": float(venc.get("preco_homologado") or 0),
+            "valor_homologado": float(venc.get("valor_homologado") or 0),
+            "qtd_homologada": float(venc.get("qtd_homologada") or 0),
+            "descricao_item": (venc.get("descricao_item") or "")[:300],
+            "numero_item": venc.get("numero_item") or "",
+            "data_publicacao": venc.get("data_publicacao") or base.get("data_publicacao") or "",
+            "fim_vigencia": venc.get("fim_vigencia") or "",
+            "data_referencia": referencia if referencia is not None else (base.get("data_referencia") or ""),
+            "vigencia_nossa": base.get("vigencia_nossa") or "",
+            "posterior": posterior_de(venc) if venc else 0,
+            "objeto": (venc.get("objeto") or base.get("objeto") or "")[:300],
+            "numero_controle": venc.get("numero_controle") or "",
+            "link": venc.get("link") or "",
+            "achados": len(reais),
+            "achados_posteriores": len([i for i in posteriores if i.get("numero_controle")]),
+            "abertura_proposta": venc.get("abertura_proposta") or "",
+            "encerramento_proposta": venc.get("encerramento_proposta") or "",
+            # Sinaliza que o azul veio do princípio ativo, não da apresentação.
+            "aberto_inferido": bool(aberto_alvo and not aberto_casado),
+            "abertos_no_alvo": sum(
+                1 for i in reais if proposta_aberta(i.get("encerramento_proposta"))),
+            # Último registro conhecido, quando não há sucessor identificado.
+            "ultimo_fornecedor": ultimo.get("fornecedor") or "",
+            "ultimo_status": ultimo.get("status") or "",
+            "ultimo_descricao": (ultimo.get("descricao_item") or "")[:200],
+            "ultimo_data": ultimo.get("data_publicacao") or "",
+            "ultimo_preco": float(ultimo.get("preco_homologado") or 0),
+            "ultimo_tipo": ultimo.get("tipo") or "",
+            "ultimo_modalidade": ultimo.get("modalidade") or "",
+            "ultimo_link": ultimo.get("link") or "",
+            "ultimo_numero_controle": ultimo.get("numero_controle") or "",
+            "data_varredura": base.get("data_varredura") or "",
+            # Todos os itens daquele princípio ativo naquele órgão — é o que o
+            # modal mostra quando não conseguimos casar a apresentação.
+            "itens": itens_resumidos(chave_alvo, itens),
+        }
+
+    flags: dict[str, dict] = {}
+
+    # 1) Chave agregada — o achado dominante do princípio ativo.
+    for k, itens in por_alvo.items():
+        dominante = next((i for i in itens if int(i.get("posterior") or 0)), None)
+        flags[k] = montar(itens[0], itens, dominante, None, chave_alvo=k)
+
+    # 2) Chave por apresentação — uma por descrição nossa.
+    if not nossos.empty:
+        hoje = date.today().isoformat()
+        # Também aqui: uma conversão só, e agrupamento em Python.
+        for linha in nossos.to_dict(orient="records"):
+            k = f"{_so_digitos(linha['cnpj'])}|{_norm(linha['pa'])}"
+            itens = por_alvo.get(k)
+            if not itens:
+                continue
+            if k not in candidatos_por_alvo:
+                candidatos_por_alvo[k] = [
+                    analisar_apresentacao(i.get("descricao_item")) for i in itens]
+
+            descricao = linha["descricao"]
+            vig = str(linha.get("vigencia") or "")[:10]
+            ini = str(linha.get("data_contrato") or "")[:10]
+            # Vigente → conta quem entrou desde o início; vencido → quem veio
+            # depois do fim. Sempre da PRÓPRIA apresentação.
+            referencia = ini if (vig and vig >= hoje) else vig
+
+            idx, nivel = casar_apresentacao(
+                analisar_apresentacao(descricao), candidatos_por_alvo[k])
+            casado = itens[idx] if idx is not None else None
+            flags[f"{k}|{_norm(descricao)}"] = montar(
+                itens[0], itens, casado, nivel, referencia=referencia, chave_alvo=k)
+
+    return flags
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 5. MONITOR DE NOVIDADES
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _filtro_setor(ufs_permitidas):
+    if not ufs_permitidas:
+        return "", []
+    marcas = ",".join("?" * len(ufs_permitidas))
+    return f" AND uf_cliente IN ({marcas})", [_norm(u) for u in ufs_permitidas]
+
+
+def contar_novidades(db, ufs_permitidas: list[str] | None = None) -> int:
+    """Quantos achados novos ainda não lidos — o número do sino."""
+    extra, params = _filtro_setor(ufs_permitidas)
+    conn = db.get_connection()
+    try:
+        cur = conn.execute(
+            f"SELECT COUNT(*) FROM pncp_cruzamentos "
+            f"WHERE visto = 0 AND numero_controle <> ''{extra}", params)
+        return int(cur.fetchone()[0] or 0)
+    except Exception:
+        return 0
+    finally:
+        conn.close()
+
+
+def listar_novidades(db, ufs_permitidas: list[str] | None = None,
+                     cliente: str | None = None, apenas_nao_lidas: bool = True,
+                     dias: int = 30, limite: int = 500) -> pd.DataFrame:
+    """Achados que surgiram depois de o alvo já ter sido varrido antes.
+
+    É a resposta a "ontem não estava, hoje está": um alvo varrido ontem sem
+    ZANUBRUTINIBE e varrido hoje com ele produz exatamente uma linha aqui.
+    """
+    where = ["numero_controle <> ''"]
+    params: list = []
+
+    if apenas_nao_lidas:
+        where.append("visto = 0")
+    else:
+        where.append("primeira_vez_em >= DATE('now', ?)")
+        params.append(f"-{int(dias)} days")
+
+    if cliente:
+        frag, ps = _clausula_cliente(db, cliente)
+        where.append(frag)
+        params += ps
+
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf_cliente IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+
+    params.append(int(limite))
+    conn = db.get_connection()
+    try:
+        return pd.read_sql_query(f"""
+            SELECT * FROM pncp_cruzamentos
+            WHERE {' AND '.join(where)}
+            ORDER BY primeira_vez_em DESC, data_publicacao DESC
+            LIMIT ?
+        """, conn, params=params)
+    finally:
+        conn.close()
+
+
+def marcar_novidades_lidas(db, ids: list | None = None,
+                           ufs_permitidas: list[str] | None = None) -> int:
+    """Marca novidades como lidas. Sem `ids`, marca todas as visíveis."""
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        if ids:
+            marcas = ",".join("?" * len(ids))
+            cur.execute(f"UPDATE pncp_cruzamentos SET visto=1 WHERE id IN ({marcas})",
+                        [int(i) for i in ids])
+        else:
+            extra, params = _filtro_setor(ufs_permitidas)
+            cur.execute(f"UPDATE pncp_cruzamentos SET visto=1 WHERE visto=0{extra}", params)
+        conn.commit()
+        invalidar_cache_flags()
+        return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    finally:
+        conn.close()
+
+
+def monitor_por_orgao(db, ufs_permitidas: list[str] | None = None,
+                      cliente: str | None = None, limite: int = 300) -> list[dict]:
+    """Um resumo por órgão: quantos itens monitorados e como estão.
+
+    É a visão "o que estou vigiando neste CNPJ" — conta alvos por status e
+    quantas novidades pendentes existem em cada um.
+    """
+    where = ["1=1"]
+    params: list = []
+    if cliente:
+        frag, ps = _clausula_cliente(db, cliente)
+        where.append(frag)
+        params += ps
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf_cliente IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+
+    conn = db.get_connection()
+    try:
+        df = pd.read_sql_query(f"""
+            SELECT cnpj_orgao,
+                   MIN(orgao_contrato)                                  AS orgao,
+                   MIN(uf_cliente)                                      AS uf,
+                   MAX(uasg)                                            AS uasg,
+                   COUNT(DISTINCT principio_ativo)                      AS principios,
+                   SUM(CASE WHEN numero_controle <> '' THEN 1 ELSE 0 END)     AS itens,
+                   SUM(CASE WHEN status='CONCORRENTE' THEN 1 ELSE 0 END)      AS concorrente,
+                   SUM(CASE WHEN status='NOSSO' THEN 1 ELSE 0 END)            AS nosso,
+                   SUM(CASE WHEN visto=0 AND numero_controle <> '' THEN 1 ELSE 0 END) AS novidades,
+                   MAX(data_varredura)                                  AS ultima_varredura
+            FROM pncp_cruzamentos
+            WHERE {' AND '.join(where)}
+            GROUP BY cnpj_orgao
+            ORDER BY novidades DESC, concorrente DESC, itens DESC
+            LIMIT ?
+        """, conn, params=params + [int(limite)])
+    finally:
+        conn.close()
+    return [] if df.empty else df.fillna("").to_dict(orient="records")
+
+
+# Duas naturezas bem diferentes de dado, e a distinção importa na hora de
+# apagar:
+#
+#   CACHE      resultado de varredura. Some e volta rodando a busca de novo.
+#   CONFIG     trabalho manual ou arquivo importado. Apagar significa
+#              recadastrar CNPJs ou reimportar planilhas e PDFs.
+#
+# A tela separa os dois para que ninguém perca a lista de produtos achando que
+# está só limpando resultado de busca.
+TABELAS_CACHE = {
+    "cruzamentos": "pncp_cruzamentos",
+    "oportunidades": "pncp_oportunidades",
+    "prospeccao": "pncp_prospeccao",
+    "pca": "pncp_pca",
+    "uasg": "pncp_uasg",
+}
+TABELAS_CONFIG = {
+    "vigilancia": "pncp_vigilancia",
+    "produtos": "produtos_prioritarios",
+    "reme": "reme_itens",
+}
+TABELAS_LIMPAVEIS = {**TABELAS_CACHE, **TABELAS_CONFIG}
+
+
+def contar_dados(db) -> dict:
+    """Quantas linhas há em cada tabela — a tela mostra antes de apagar."""
+    conn = db.get_connection()
+    try:
+        def _conta(sql, *p):
+            try:
+                return int(conn.execute(sql, p).fetchone()[0] or 0)
+            except Exception:
+                return 0
+
+        por_tabela = {}
+        for chave, tabela in TABELAS_LIMPAVEIS.items():
+            por_tabela[chave] = _conta(f"SELECT COUNT(*) FROM {tabela}")
+
+        return {
+            "por_tabela": por_tabela,
+            "cache": {k: v for k, v in por_tabela.items() if k in TABELAS_CACHE},
+            "config": {k: v for k, v in por_tabela.items() if k in TABELAS_CONFIG},
+            # Mantidos por compatibilidade com a versão anterior da tela.
+            "cruzamentos": _conta(
+                "SELECT COUNT(*) FROM pncp_cruzamentos WHERE numero_controle <> ''"),
+            "alvos": _conta("SELECT COUNT(DISTINCT cnpj_orgao || '|' || principio_ativo) "
+                            "FROM pncp_cruzamentos"),
+            "uasg": por_tabela.get("uasg", 0),
+            "ultima_varredura": (conn.execute(
+                "SELECT MAX(data_varredura) FROM pncp_cruzamentos").fetchone() or [""])[0] or "",
+        }
+    finally:
+        conn.close()
+
+
+def limpar_dados(db, uf: str | None = None, incluir_uasg: bool = False,
+                 alvos: list[str] | None = None) -> dict:
+    """Apaga dados do PNCP, por tabela.
+
+    `alvos` são chaves de `TABELAS_LIMPAVEIS`. Sem elas, mantém o
+    comportamento antigo: cruzamentos (opcionalmente por UF) e, se pedido, o
+    cache de UASG.
+
+    O filtro por UF só se aplica aos cruzamentos — as demais tabelas não têm
+    recorte de UF que faça sentido isolar.
+    """
+    if not alvos:
+        alvos = ["cruzamentos"] + (["uasg"] if incluir_uasg and not uf else [])
+    alvos = [a for a in alvos if a in TABELAS_LIMPAVEIS]
+    if not alvos:
+        return {"ok": False, "erro": "Nada a apagar.", "removidos": {}}
+
+    removidos: dict[str, int] = {}
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        for chave in alvos:
+            tabela = TABELAS_LIMPAVEIS[chave]
+            try:
+                if chave == "cruzamentos" and uf:
+                    cur.execute(f"DELETE FROM {tabela} WHERE uf_cliente=?", (_norm(uf),))
+                else:
+                    cur.execute(f"DELETE FROM {tabela}")
+                removidos[chave] = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+            except Exception as e:
+                logger.warning("Não foi possível limpar %s: %s", tabela, e)
+                removidos[chave] = 0
+        conn.commit()
+        invalidar_cache_flags()
+    finally:
+        conn.close()
+
+    return {
+        "ok": True,
+        "removidos": removidos,
+        "total": sum(removidos.values()),
+        # Compatibilidade com a resposta anterior.
+        "cruzamentos_removidos": removidos.get("cruzamentos", 0),
+        "uasg_removidas": removidos.get("uasg", 0),
+    }
+
+
+def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
+    """Contadores do cabeçalho da aba.
+
+    Conta pelo status EFETIVO do olho (o de `carregar_flags`, já com a regra de
+    sucessão), e não pelo status bruto das linhas — senão os cards diriam uma
+    coisa e os olhos mostrariam outra.
+    """
+    # Conta em SQL, sobre o ALVO (cnpj × princípio ativo). Antes isto chamava
+    # `carregar_flags` inteiro — 5 s para produzir quatro números, e a tela da
+    # aba PNCP pagava esse custo a cada abertura.
+    #
+    # A contagem é por alvo e não por apresentação: o status do alvo é o mais
+    # grave entre os achados posteriores ao nosso contrato, que é o mesmo
+    # critério do olho quando a apresentação não casa.
+    where, params = [], []
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf_cliente IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+    clausula = f"WHERE {' AND '.join(where)}" if where else ""
+
+    conn = db.get_connection()
+    try:
+        cur = conn.execute(f"SELECT MAX(data_varredura) FROM pncp_cruzamentos {clausula}", params)
+        ultima = cur.fetchone()[0] or ""
+        # Quantos achados de cada tipo de documento — o empenho é o sinal mais
+        # forte (dinheiro efetivamente comprometido) e merece contagem própria.
+        sep = " AND " if clausula else " WHERE "
+        por_tipo = dict(conn.execute(
+            f"SELECT tipo, COUNT(*) FROM pncp_cruzamentos {clausula}{sep}"
+            f"numero_controle <> '' GROUP BY tipo", params).fetchall())
+
+        # Status de cada alvo = o mais grave entre os achados POSTERIORES ao
+        # nosso contrato. MIN sobre a ordem de gravidade faz isso em SQL.
+    finally:
+        conn.close()
+
+    # Os cards contam pelas MESMAS flags que pintam os olhos — contar por alvo
+    # em SQL seria mais rápido, mas daria número diferente do que a tela mostra
+    # (um alvo fica vermelho se qualquer apresentação perdeu; o olho só fica
+    # vermelho na apresentação que perdeu). O cache resolve o custo.
+    flags = carregar_flags_cache(db, ufs_permitidas)
+    por_apresentacao = {k: v for k, v in flags.items() if k.count("|") >= 2}
+    considerar = por_apresentacao or flags
+
+    por_status: dict[str, int] = {}
+    for f in considerar.values():
+        por_status[f["status"]] = por_status.get(f["status"], 0) + 1
+    alvos = len(considerar)
+
+    return {
+        "por_tipo": {k: v for k, v in por_tipo.items() if k},
+        "empenhos": por_tipo.get("Empenho", 0),
+        "aberto": por_status.get(STATUS_ABERTO, 0),
+        "concorrente": por_status.get(STATUS_CONCORRENTE, 0),
+        "nosso": por_status.get(STATUS_NOSSO, 0),
+        "indefinido": por_status.get(STATUS_INDEFINIDO, 0),
+        "sem_registro": por_status.get(STATUS_SEM_REGISTRO, 0),
+        "sem_itens": por_status.get(STATUS_SEM_ITENS, 0),
+        "alvos_monitorados": alvos,
+        "ultima_varredura": ultima,
+        "disponivel": PNCP_DISPONIVEL,
+    }
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# 4. BUSCA DE UM ITEM — o botão dentro do contrato
+# ═════════════════════════════════════════════════════════════════════════════
+
+def varrer_item(db, cnpj: str, principio_ativo: str, dias: int = 730,
+                incluir_vencedor: bool = True, precisao: str = "amplo") -> dict:
+    """Busca no PNCP um único (órgão × princípio ativo) e grava o resultado.
+
+    É o caminho do botão "Buscar no PNCP" dentro de um contrato: um alvo só,
+    então roda de forma síncrona e devolve o status já pronto para pintar o olho.
+
+    A janela padrão é maior (2 anos) do que a da varredura em lote: aqui o custo
+    é de uma consulta só, e vale a pena enxergar mais para trás.
+    """
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": f"Cliente PNCP indisponível: {_IMPORT_ERRO}"}
+
+    cnpj_d = _so_digitos(cnpj)
+    pa = _norm(principio_ativo)
+    if not cnpj_d or not pa:
+        return {"ok": False, "erro": "Informe o CNPJ do órgão e o princípio ativo."}
+
+    # Marco de sucessão deste alvo (data de referência, contratos, vigência).
+    #
+    # O casamento do princípio ativo é feito em Python, não em SQL: o UPPER do
+    # SQLite não remove acentos, então 'ÁCIDO URSODESOXICÓLICO' no banco nunca
+    # bateria com o 'ACIDO URSODESOXICOLICO' normalizado — e o alvo apareceria
+    # como "sem contrato nosso", perdendo o marco de sucessão.
+    conn = db.get_connection()
+    try:
+        cand = pd.read_sql_query("""
+            SELECT cnpj AS cnpj_orgao, principio_ativo, orgao, uf_cliente,
+                   contrato, vl_total,
+                   COALESCE(vigencia, '')      AS vigencia,
+                   COALESCE(data_contrato, '') AS data_contrato
+            FROM contratos
+            WHERE REPLACE(REPLACE(REPLACE(cnpj,'.',''),'/',''),'-','') = ?
+        """, conn, params=[cnpj_d])
+    finally:
+        conn.close()
+
+    if not cand.empty:
+        cand = cand[cand["principio_ativo"].map(_norm) == pa]
+
+    if not cand.empty:
+        vigencia_max = str(cand["vigencia"].max() or "")
+        data_contrato_max = str(cand["data_contrato"].max() or "")
+        # Vigente → o marco é o início do contrato (quem entrou desde então).
+        # Vencido → o marco é o vencimento (quem nos sucedeu).
+        vigente = vigencia_max[:10] >= date.today().isoformat()
+        referencia = (data_contrato_max if vigente else vigencia_max)[:10]
+        alvo = pd.DataFrame([{
+            "cnpj_orgao": cand.iloc[0]["cnpj_orgao"],
+            "principio_ativo": pa,
+            "orgao": cand.iloc[0]["orgao"],
+            "uf_cliente": cand.iloc[0]["uf_cliente"],
+            "contratos": ",".join(sorted({str(c) for c in cand["contrato"] if c})),
+            "vigencia_max": vigencia_max,
+            "data_referencia": referencia,
+        }])
+    else:
+        alvo = pd.DataFrame()
+
+    if alvo.empty:
+        # Sem contrato nosso para este par: ainda assim dá para consultar o PNCP,
+        # só não existe marco de sucessão — tudo conta como posterior.
+        alvo = pd.DataFrame([{
+            "cnpj_orgao": cnpj, "principio_ativo": pa, "orgao": "", "uf_cliente": "",
+            "contratos": "", "vigencia_max": "", "data_referencia": "",
+        }])
+
+    resultado = varrer(db, alvo, dias=dias, incluir_vencedor=incluir_vencedor,
+                       precisao=precisao)
+    chave = f"{cnpj_d}|{pa}"
+    resultado["chave"] = chave
+    resultado["flag"] = carregar_flags(db).get(chave)
+    return resultado

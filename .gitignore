@@ -1,0 +1,118 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.so
+
+# Backups gerados pelo sistema
+*.bak
+*.bak_perf
+_old/
+
+# Logs de desenvolvimento
+debug_*.txt
+debug_*.log
+fatal_error.txt
+oncoprod_system.log
+*.log
+
+# Banco de dados local (não versionar — pesado e sensível)
+dados.db
+# Os WAL/shm/journal do SQLite NÃO são pegos pelo padrão `dados.db`.
+dados.db-wal
+dados.db-shm
+dados.db-journal
+web_users.db
+
+# Arquivos temporários de relatório (versionar apenas o mais recente se necessário)
+Arquivo/
+Temp/
+
+# Builds e distribuição
+build/
+dist/
+*.spec.bak
+
+# Node (frontend) — node_modules é pesado e específico de plataforma.
+# O package-lock.json CONTINUA versionado (é o que reproduz o build).
+node_modules/
+web/frontend/dist/
+web/frontend/build/
+.vite/
+# Lixo de build do Vite (timestamp gerado a cada hot-reload)
+web/frontend/vite.config.js.timestamp-*.mjs
+
+# Arquivo de ambiente (contem chaves e senhas)
+.env
+
+# Dados compilados ou extra (não versionar)
+Base_Dados_*.xlsx
+Auditoria_Revisada.xlsx
+Base_Consolidada.xlsx
+Pasta3.xlsx
+empenhos1612.xlsx
+
+# Planilhas e CSVs com dados de cliente / fornecedor (sensíveis)
+INADIMPLENCIA*.xlsx
+Cópia de INADIMPLENCIA*.xlsx
+RELATÓRIO CONTRATOS*.xlsx
+prospeccao_por_contrato_*.xlsx
+biocon.csv
+teva.csv
+boehringer.csv
+*_principios*.xlsx
+BEVACIZUMABE*.csv
+bevacizumabe*.xlsx
+contratos_info_extra_backup.json
+
+# Documentos jurídicos (ofício de suspensão, notificação extrajudicial —
+# contêm nome de contraparte)
+docs/*.pdf
+
+# Banco órfão da raiz do projeto antigo (RESERVA/)
+# O git enxerga o caminho Windows como um ARQUIVO LITERAL na raiz, com nome
+# 'C:Users...RESERVA/dados.db' (mostrado com escapes \357). O padrão abaixo
+# casa por NOME do arquivo em qualquer lugar — cobre o banco antigo.
+*dados.db
+*dados.db-journal
+*dados.db-wal
+*dados.db-shm
+
+# Config sensível (migrar para .env futuramente)
+# config.json  <- manter no repo mas sem credenciais reais
+
+# Backups automáticos (backup_auto.py) e relatório do audit gate
+Backups/
+audit_gate_ultimo.log
+
+# Reportes de erro do frontend (pilar 8)
+logs/erros_reporte.jsonl
+
+# Snapshot pré-mudanças (não versionar)
+_snapshot_pre_fase/
+
+# Ambiente virtual
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Lixo de filesystem (restos de arquivos deletados com processo aberto)
+.fuse_hidden*
+
+# Relatórios gerados (dados de venda — sensíveis)
+Onco+/
+
+# Cache do pytest
+.pytest_cache/

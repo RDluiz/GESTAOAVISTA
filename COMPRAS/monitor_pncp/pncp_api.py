@@ -1,0 +1,1253 @@
+"""
+pncp_api.py — Cliente para as APIs do PNCP (Portal Nacional de Contratações Públicas)
+======================================================================================
+
+Este módulo foi reescrito a partir de testes empíricos feitos direto contra a API
+do PNCP em 2026-07-27. As decisões de implementação abaixo NÃO são suposições —
+cada uma corrige um comportamento verificado da API:
+
+  1. `tipos_documento` repetido na querystring NÃO faz OR. A API honra apenas a
+     ÚLTIMA ocorrência. Enviar ["edital","ata","contrato"] retornava só contratos.
+     → Fazemos UMA requisição por tipo de documento.
+
+  2. NÃO existe filtro de data no lado do servidor. Todos os nomes de parâmetro
+     testados (data_publicacao_pncp_inicial, data_pub_inicial, dataInicial, ...)
+     são silenciosamente ignorados.
+     → `ordenacao=-data` ordena por publicação DESC, o que permite parar de
+       paginar assim que os resultados ficam mais antigos que `date_start`.
+
+  3. `tam_pagina` aceita até 1000 (o app antigo usava 50).
+     Paginação profunda é limitada a ~10.000 registros (pagina*tam_pagina).
+
+  4. Dispensas Eletrônicas JÁ VÊM dentro de `tipos_documento=edital`.
+     A antiga varredura via /consulta/v1/contratacoes/publicacao lia apenas a
+     página 1 de ~1.985 páginas (cobertura de 0,05%), com sleep de 2s por bloco.
+     → Removida por completo.
+
+  5. `tipos_documento` válidos: edital, ata, contrato. Os valores
+     "empenho", "pca", "dispensa" e "instrumentocobranca" retornam sempre 0.
+     ATENÇÃO: isso NÃO significa que empenhos não sejam pesquisáveis. Eles vêm
+     dentro de `tipos_documento=contrato`, identificados por
+     `tipo_contrato_nome == "Empenho"` (numa amostra de 500 contratos de
+     "medicamento", 205 eram empenhos).
+
+  8. Tipo de documento e modalidade são EIXOS INDEPENDENTES:
+       - `document_type`         → edital | ata | contrato
+       - `tipo_contrato_nome`    → Empenho | Contrato (termo inicial) | Outros
+       - `modalidade_licitacao_nome` → Pregão - Eletrônico | Dispensa |
+         Inexigibilidade | Credenciamento | Concorrência | Pregão - Presencial
+     Existe "Ata de um Pregão" e "Empenho de uma Dispensa", então filtrar os
+     dois numa lista única produziria resultado errado.
+
+  6. Identificador do órgão colocado no `q` funciona como filtro AND real:
+     CNPJ (com ou sem máscara), código UASG e nome do órgão. O casamento é
+     fuzzy, então aplicamos um pós-filtro estrito.
+
+  7. A busca do PNCP INDEXA OS ITENS (produtos) do edital, não apenas o texto
+     do objeto. Numa amostra de 200 resultados para "dipirona", apenas 2
+     citavam o medicamento na descrição — os outros 198 diziam coisas como
+     "Aquisição de medicamentos diversos", e a inspeção item a item confirmou
+     que todos continham dipirona na lista de produtos.
+     → Exigir a palavra-chave na descrição descartaria ~99% das oportunidades
+       reais. Por isso o modo padrão (`MatchMode.AMPLO`) confia na relevância
+       da API, e a confirmação item a item é opcional (`MatchMode.ITENS`).
+
+  9. O fornecedor vencedor e o preço homologado existem, mas em endpoints de
+     detalhe que a busca não devolve:
+       - `/itens/{n}/resultados` → CNPJ e razão social do vencedor, quantidade
+         homologada, valor unitário homologado, porte da empresa
+       - `/contratos/{ano}/{seq}` → fornecedor do contrato/empenho e vigência
+     Custam 1 a 2 requisições por resultado, então são opcionais.
+"""
+
+from __future__ import annotations
+
+import logging
+import json
+import re
+import threading
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from enum import Enum
+from typing import Any, Callable, Iterable, Literal, Sequence
+
+import pandas as pd
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+logger = logging.getLogger(__name__)
+
+# ── Constantes verificadas contra a API ──────────────────────────────────────
+DEFAULT_TIMEOUT = 30
+DEFAULT_MAX_RETRIES = 3
+
+#: Máximo aceito por `tam_pagina` na /api/search/.
+#: Verificado em 2026-08-28: HTTP 200 com 1000 itens de 240.305 totais
+#: (consulta q=medicamento, tipos_documento=edital). Metade das requisições
+#: de paginação em relação ao 500 que o app antigo usava.
+SEARCH_PAGE_SIZE = 1000
+#: A API rejeita (HTTP 400) offsets acima de ~10.000 registros.
+SEARCH_MAX_OFFSET = 10_000
+#: Máximo aceito por `tamanhoPagina` na /api/consulta/ (testado: 100 → 400).
+CONSULTA_PAGE_SIZE = 50
+
+#: Tipos de documento realmente suportados pela /api/search/.
+TIPOS_DOCUMENTO_VALIDOS = ("edital", "ata", "contrato")
+
+#: Categorias apresentadas ao usuário. "Empenho" não é um `tipos_documento`
+#: da API — é um contrato cujo `tipo_contrato_nome` é "Empenho".
+CATEGORIAS = ("Edital", "Ata", "Contrato", "Empenho")
+
+#: Modalidades observadas na API (eixo independente da categoria acima).
+MODALIDADES = (
+    "Pregão - Eletrônico",
+    "Pregão - Presencial",
+    "Dispensa",
+    "Inexigibilidade",
+    "Credenciamento",
+    "Concorrência - Eletrônica",
+    "Concorrência - Presencial",
+    "Manifestação de Interesse",
+    "Leilão - Eletrônico",
+    "Diálogo Competitivo",
+)
+
+TipoDocumento = Literal["edital", "ata", "contrato"]
+TipoIdentificador = Literal["cnpj", "uasg", "nome"]
+
+
+class MatchMode(str, Enum):
+    """Como decidir se um resultado realmente interessa.
+
+    AMPLO   Confia na relevância da API do PNCP, que indexa os itens (produtos)
+            do edital. Máxima cobertura — é o comportamento correto para
+            prospecção, porque a maioria dos editais de medicamento tem objeto
+            genérico ("aquisição de medicamentos diversos").
+
+    ITENS   Baixa a lista de itens de cada resultado e mantém só os que contêm
+            de fato a palavra-chave. Máxima precisão, e traz de brinde
+            quantidade, unidade e preço unitário estimado do produto.
+            Custa 1 requisição extra por resultado (paralelizadas).
+
+    TEXTO   Exige a palavra-chave no objeto/título. Rápido e restritivo demais
+            para prospecção; útil quando se procura um termo literal.
+    """
+
+    AMPLO = "amplo"
+    ITENS = "itens"
+    TEXTO = "texto"
+
+
+# ── Helpers de texto ─────────────────────────────────────────────────────────
+
+def strip_accents(text: str) -> str:
+    """Remove acentuação, preservando as letras base ('ÁCIDO' → 'ACIDO')."""
+    if not text:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in nfkd if not unicodedata.combining(c))
+
+
+def normalize(text: Any) -> str:
+    """Normaliza para comparação: sem acento, maiúsculo, espaços colapsados."""
+    if text is None:
+        return ""
+    return re.sub(r"\s+", " ", strip_accents(str(text)).upper()).strip()
+
+
+def only_digits(text: Any) -> str:
+    return re.sub(r"[^0-9]", "", str(text or ""))
+
+
+def _num(value: Any) -> float:
+    """Converte para float sem levantar exceção."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def categoria_do_item(item: dict) -> str:
+    """Categoria apresentável: Edital, Ata, Contrato ou Empenho.
+
+    Empenho é um contrato com `tipo_contrato_nome == "Empenho"` — a API não o
+    expõe como tipo de documento próprio.
+    """
+    tipo = (item.get("_tipo_documento") or item.get("document_type") or "").lower()
+    if tipo == "contrato":
+        rotulo = normalize(item.get("tipo_contrato_nome"))
+        if "EMPENHO" in rotulo:
+            return "Empenho"
+        return "Contrato"
+    return {"edital": "Edital", "ata": "Ata"}.get(tipo, tipo.capitalize() or "—")
+
+
+def format_cnpj(raw: Any) -> str:
+    """Formata como XX.XXX.XXX/XXXX-XX; devolve a entrada se não for CNPJ."""
+    d = only_digits(raw)
+    if len(d) != 14:
+        return str(raw or "")
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+
+
+def is_valid_cnpj(raw: Any) -> bool:
+    """Valida os dois dígitos verificadores do CNPJ (módulo 11)."""
+    d = only_digits(raw)
+    if len(d) != 14 or d == d[0] * 14:
+        return False
+
+    def check(digits: str, weights: Sequence[int]) -> int:
+        total = sum(int(n) * w for n, w in zip(digits, weights))
+        rest = total % 11
+        return 0 if rest < 2 else 11 - rest
+
+    w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    w2 = [6] + w1
+    return check(d[:12], w1) == int(d[12]) and check(d[:13], w2) == int(d[13])
+
+
+# ── Identificador do órgão ───────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class OrgIdentifier:
+    """Um jeito de identificar quem publicou a licitação.
+
+    O usuário pode informar CNPJ, código UASG ou o nome do órgão/unidade.
+    O tipo é detectado automaticamente por `parse`.
+    """
+
+    raw: str
+    kind: TipoIdentificador
+    value: str
+
+    @classmethod
+    def parse(cls, raw: str) -> "OrgIdentifier":
+        raw = (raw or "").strip()
+        digits = only_digits(raw)
+        # Só é CNPJ se a entrada for essencialmente numérica/mascarada.
+        somente_numerico = bool(re.fullmatch(r"[0-9./\- ]+", raw)) if raw else False
+
+        if somente_numerico and len(digits) == 14:
+            return cls(raw=raw, kind="cnpj", value=digits)
+        if somente_numerico and 4 <= len(digits) <= 9:
+            return cls(raw=raw, kind="uasg", value=digits)
+        return cls(raw=raw, kind="nome", value=normalize(raw))
+
+    @property
+    def query_term(self) -> str:
+        """Termo a ser injetado no parâmetro `q` da busca."""
+        if self.kind == "cnpj":
+            return format_cnpj(self.value)
+        return self.raw.strip()
+
+    @property
+    def label(self) -> str:
+        if self.kind == "cnpj":
+            return f"CNPJ {format_cnpj(self.value)}"
+        if self.kind == "uasg":
+            return f"UASG {self.value}"
+        return f'"{self.raw.strip()}"'
+
+    def matches(self, item: dict) -> bool:
+        """Pós-filtro estrito — a busca do PNCP é fuzzy e traz vizinhos."""
+        if self.kind == "cnpj":
+            return only_digits(item.get("orgao_cnpj")) == self.value
+        if self.kind == "uasg":
+            return only_digits(item.get("unidade_codigo")) == self.value
+        alvo = self.value
+        return any(
+            alvo in normalize(item.get(campo))
+            for campo in ("orgao_nome", "unidade_nome", "orgao_subrogado_nome")
+        )
+
+    def is_valid(self) -> tuple[bool, str]:
+        """Retorna (ok, mensagem_de_erro)."""
+        if not self.raw.strip():
+            return False, "Identificador vazio."
+        if self.kind == "cnpj" and not is_valid_cnpj(self.value):
+            return False, f"CNPJ {format_cnpj(self.value)} tem dígito verificador inválido."
+        if self.kind == "nome" and len(self.value) < 4:
+            return False, f'"{self.raw}" é curto demais para uma busca por nome.'
+        return True, ""
+
+
+# ── Configuração da busca ────────────────────────────────────────────────────
+
+@dataclass
+class SearchConfig:
+    """Parâmetros de uma sessão de busca."""
+
+    keywords: list[str] = field(default_factory=list)
+    identifiers: list[OrgIdentifier] = field(default_factory=list)
+    date_start: str = ""
+    date_end: str = ""
+    tipos_documento: tuple[TipoDocumento, ...] = ("edital",)
+    #: Ver `MatchMode`. AMPLO é o padrão correto para prospecção.
+    match_mode: MatchMode = MatchMode.AMPLO
+    #: Categorias a manter (Edital/Ata/Contrato/Empenho). Vazio = todas.
+    categorias: tuple[str, ...] = ()
+    #: Modalidades a manter (Pregão, Dispensa…). Vazio = todas.
+    modalidades: tuple[str, ...] = ()
+    #: Busca fornecedor vencedor e preço homologado (1-2 requisições por item).
+    incluir_vencedor: bool = False
+    incluir_empenhos: bool = False
+    ufs: list[str] = field(default_factory=list)
+    #: Teto de segurança de registros varridos por (keyword × identificador × tipo).
+    max_records: int = 5_000
+    #: Requisições HTTP simultâneas.
+    max_workers: int = 6
+
+    @classmethod
+    def from_defaults(cls) -> "SearchConfig":
+        hoje = date.today()
+        return cls(
+            date_start=hoje.replace(day=1).isoformat(),
+            date_end=hoje.isoformat(),
+        )
+
+    @classmethod
+    def parse_identifiers(cls, texto: str) -> list[OrgIdentifier]:
+        """Converte texto livre (um por linha, ou separado por ';') em identificadores."""
+        partes = re.split(r"[\n;]+", texto or "")
+        vistos: set[tuple[str, str]] = set()
+        saida: list[OrgIdentifier] = []
+        for p in partes:
+            p = p.strip()
+            if not p:
+                continue
+            ident = OrgIdentifier.parse(p)
+            chave = (ident.kind, ident.value)
+            if chave not in vistos:
+                vistos.add(chave)
+                saida.append(ident)
+        return saida
+
+    @staticmethod
+    def tipos_para_categorias(categorias: Sequence[str]) -> tuple[TipoDocumento, ...]:
+        """Traduz categorias da interface em `tipos_documento` da API.
+
+        'Empenho' e 'Contrato' compartilham o mesmo tipo (`contrato`); a
+        distinção entre eles acontece no pós-filtro, por `tipo_contrato_nome`.
+        """
+        mapa = {
+            "edital": "edital",
+            "ata": "ata",
+            "contrato": "contrato",
+            "empenho": "contrato",
+        }
+        tipos = {mapa[c.lower()] for c in categorias if c.lower() in mapa}
+        return tuple(t for t in TIPOS_DOCUMENTO_VALIDOS if t in tipos)
+
+    def date_start_dt(self) -> datetime:
+        return _to_dt(self.date_start) or datetime.min
+
+    def date_end_dt(self) -> datetime:
+        dt = _to_dt(self.date_end)
+        return dt.replace(hour=23, minute=59, second=59) if dt else datetime.max
+
+
+_DATE_FORMATS = (
+    "%Y-%m-%dT%H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d",
+    "%Y%m%d",
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y",
+)
+
+
+def _to_dt(value: Any) -> datetime | None:
+    """Converte str/date/datetime em datetime naive. Nunca levanta exceção."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=None)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
+
+    texto = str(value).strip()
+    if not texto:
+        return None
+
+    # Caminho rápido: ISO 8601, com ou sem timezone.
+    try:
+        return datetime.fromisoformat(texto.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        pass
+
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(texto, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+# ── Progresso ────────────────────────────────────────────────────────────────
+
+class ProgressReporter:
+    """Coleta progresso das threads e o entrega apenas na thread principal.
+
+    O callback normalmente desenha na interface (Streamlit), e frameworks de UI
+    não aceitam ser chamados de threads secundárias — o Streamlit reclama com
+    'missing ScriptRunContext!' a cada chamada. Por isso as workers apenas
+    empilham mensagens aqui, e quem as consome é o laço principal de `search`,
+    através de `drain()`.
+    """
+
+    def __init__(self, callback: Callable[[str, int, int], None] | None, total: int) -> None:
+        self._callback = callback
+        self._total = max(total, 1)
+        self._done = 0
+        self._found = 0
+        self._ultima_mensagem = ""
+        self._lock = threading.Lock()
+
+    def step(self, mensagem: str, novos: int = 0, concluiu_tarefa: bool = False) -> None:
+        """Chamado pelas workers. Nunca toca na interface."""
+        with self._lock:
+            if concluiu_tarefa:
+                self._done += 1
+            self._found += novos
+            self._ultima_mensagem = mensagem
+
+    def drain(self) -> None:
+        """Chamado só pela thread principal: repassa o estado atual à interface."""
+        if not self._callback:
+            return
+        with self._lock:
+            mensagem, done, total, found = (
+                self._ultima_mensagem, self._done, self._total, self._found
+            )
+        if not mensagem:
+            return
+        try:
+            self._callback(f"{mensagem} — {found} resultado(s)", done, total)
+        except Exception:  # nunca deixar a UI derrubar a busca
+            logger.debug("progress_callback falhou", exc_info=True)
+
+
+# ── Cliente ──────────────────────────────────────────────────────────────────
+
+class PNCPClient:
+    """Cliente HTTP para as APIs de Busca e de Consulta do PNCP.
+
+    Exemplo:
+
+        client = PNCPClient()
+        config = SearchConfig(
+            keywords=["DIPIRONA"],
+            identifiers=SearchConfig.parse_identifiers("26.989.715/0001-02"),
+            date_start="2026-01-01",
+            date_end="2026-07-27",
+            tipos_documento=("edital", "ata"),
+        )
+        itens = client.search(config)
+        df = client.to_dataframe(itens)
+    """
+
+    SEARCH_BASE = "https://pncp.gov.br/api/search"
+    CONSULTA_BASE = "https://pncp.gov.br/api/consulta/v1"
+    #: Itens (produtos) ficam sob /api/pncp/v1, não sob /api/consulta/v1.
+    PNCP_BASE = "https://pncp.gov.br/api/pncp/v1"
+    PORTAL_BASE = "https://pncp.gov.br"
+
+    def __init__(
+        self,
+        timeout: int = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        pool_size: int = 12,
+    ) -> None:
+        self.timeout = timeout
+        self.session = self._build_session(max_retries, pool_size)
+
+    # ── Sessão HTTP ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _build_session(retries: int, pool_size: int) -> requests.Session:
+        session = requests.Session()
+        session.headers.update({
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json",
+            "Accept-Language": "pt-BR,pt;q=0.9",
+            "Referer": "https://pncp.gov.br/app/editais",
+        })
+        retry = Retry(
+            total=retries,
+            connect=retries,
+            read=retries,
+            backoff_factor=0.8,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset(["GET"]),
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+        adapter = HTTPAdapter(
+            max_retries=retry,
+            pool_connections=pool_size,
+            pool_maxsize=pool_size,
+        )
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        return session
+
+    def close(self) -> None:
+        self.session.close()
+
+    def __enter__(self) -> "PNCPClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # ── API de Busca ─────────────────────────────────────────────────────
+
+    def search_page(
+        self,
+        q: str,
+        tipo_documento: TipoDocumento,
+        pagina: int = 1,
+        tam_pagina: int = SEARCH_PAGE_SIZE,
+        ufs: Sequence[str] | None = None,
+    ) -> dict:
+        """Uma página da /api/search/.
+
+        IMPORTANTE: `tipo_documento` é escalar de propósito. A API honra apenas
+        a última ocorrência do parâmetro quando repetido, então cada tipo exige
+        sua própria requisição.
+        """
+        params: dict[str, Any] = {
+            "q": q,
+            "tipos_documento": tipo_documento,
+            "ordenacao": "-data",          # publicação DESC → permite parar cedo
+            "pagina": pagina,
+            "tam_pagina": min(tam_pagina, 1000),
+        }
+        if ufs:
+            params["ufs"] = ",".join(ufs)
+
+        resp = self.session.get(f"{self.SEARCH_BASE}/", params=params, timeout=self.timeout)
+        resp.raise_for_status()
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            return {"items": [], "total": 0}
+        return payload
+
+    # ── Canário de contrato ─────────────────────────────────────────────
+
+    #: Campos que a /api/search/ precisa devolver — o contrato não documentado
+    #: que todo o cliente lê (`payload.get("items")` em todas as varreduras).
+    #: Verificado em 2026-08-28: consulta q=medicamento, tipos_documento=edital
+    #: → HTTP 200, total=240.305, todos os campos presentes no 1º item.
+    CAMPOS_CONTRATO_BUSCA = (
+        "items", "total",
+        "numero_controle_pncp", "data_publicacao_pncp", "orgao_cnpj",
+    )
+
+    def verificar_saude_busca(self) -> dict:
+        """Canário de contrato: uma consulta ampla e estável que TEM que responder.
+
+        A janela "últimos 7 dias" é implementada por `ordenacao=-data` (a API
+        não filtra data no servidor — nota 2 do cabeçalho): a página 1 é
+        sempre a mais recente, e qualquer item dela basta para validar a
+        estrutura. O critério é o CONTRATO, não os dados: `total > 0` e os
+        campos que o restante do cliente lê.
+
+        Devolve {ok, total, campos_ausentes, payload_truncado, erro,
+        verificada_em}. `payload_truncado` (só quando falha) existe para o
+        log/estado mostrarem o que a API devolveu sem estourar a memória.
+        """
+        erro = ""
+        try:
+            payload = self.search_page(
+                q="medicamento", tipo_documento="edital",
+                pagina=1, tam_pagina=50,
+            )
+        except requests.RequestException as exc:
+            return {"ok": False, "total": 0, "campos_ausentes": [],
+                    "payload_truncado": "", "erro": f"HTTP: {exc}",
+                    "verificada_em": datetime.now().isoformat(timespec="seconds")}
+
+        ausentes: list[str] = []
+        if not isinstance(payload, dict):
+            return {"ok": False, "total": 0, "campos_ausentes": ["(payload não é objeto)"],
+                    "payload_truncado": "", "erro": "Resposta da /api/search/ não é JSON.",
+                    "verificada_em": datetime.now().isoformat(timespec="seconds")}
+
+        itens = payload.get("items")
+        total = payload.get("total")
+        if not isinstance(itens, list):
+            ausentes.append("items")
+        if not isinstance(total, int) or total <= 0:
+            ausentes.append("total")
+        if isinstance(itens, list):
+            if not itens:
+                ausentes.append("items (vazia)")
+            else:
+                for campo in self.CAMPOS_CONTRATO_BUSCA[2:]:
+                    if campo not in itens[0]:
+                        ausentes.append(campo)
+
+        ok = not ausentes
+        truncado = ""
+        if not ok:
+            try:
+                truncado = json.dumps(payload, ensure_ascii=False)[:500]
+            except Exception:
+                truncado = str(payload)[:500]
+        return {"ok": ok, "total": total or 0, "campos_ausentes": ausentes,
+                "payload_truncado": truncado,
+                "erro": "" if ok else "Estrutura do contrato da /api/search/ mudou",
+                "verificada_em": datetime.now().isoformat(timespec="seconds")}
+
+    # ── Uma unidade de trabalho ──────────────────────────────────────────
+
+    def _run_query(
+        self,
+        keyword: str,
+        identifier: OrgIdentifier | None,
+        tipo: TipoDocumento,
+        config: SearchConfig,
+        reporter: ProgressReporter,
+    ) -> list[dict]:
+        """Varre as páginas de uma combinação (keyword × identificador × tipo).
+
+        Como os resultados vêm ordenados por data DESC, interrompemos assim que
+        uma página inteira cai abaixo de `date_start` — é isso que torna a
+        busca rápida mesmo em bases de dezenas de milhares de registros.
+        """
+        termos = [t for t in (identifier.query_term if identifier else "", keyword) if t]
+        q = " ".join(termos)
+        rotulo = f"{tipo} · {keyword}" + (f" · {identifier.label}" if identifier else "")
+
+        inicio = config.date_start_dt()
+        fim = config.date_end_dt()
+        coletados: list[dict] = []
+        pagina = 1
+
+        while True:
+            if (pagina - 1) * SEARCH_PAGE_SIZE >= min(config.max_records, SEARCH_MAX_OFFSET):
+                break
+            try:
+                payload = self.search_page(
+                    q=q, tipo_documento=tipo, pagina=pagina,
+                    tam_pagina=SEARCH_PAGE_SIZE, ufs=config.ufs,
+                )
+            except requests.RequestException as exc:
+                logger.warning("Falha em [%s] página %s: %s", rotulo, pagina, exc)
+                break
+
+            itens = payload.get("items") or []
+            if not itens:
+                break
+
+            todos_antigos = True
+            novos = 0
+            for item in itens:
+                publicado = _to_dt(item.get("data_publicacao_pncp"))
+                if publicado is not None and publicado >= inicio:
+                    todos_antigos = False
+                if not self._dentro_do_periodo(publicado, inicio, fim):
+                    continue
+                if identifier and not identifier.matches(item):
+                    continue
+                # No modo ITENS a confirmação acontece depois, em lote — aqui
+                # ela custaria uma requisição por item dentro do laço.
+                if config.match_mode is MatchMode.TEXTO and not self._contem_keyword(item, keyword):
+                    continue
+                item["_tipo_documento"] = tipo
+                # Empenho x Contrato só se distinguem depois de marcar o tipo.
+                if config.categorias and categoria_do_item(item) not in config.categorias:
+                    continue
+                if config.modalidades and item.get("modalidade_licitacao_nome") not in config.modalidades:
+                    continue
+                item["_keyword"] = keyword
+                coletados.append(item)
+                novos += 1
+
+            reporter.step(f"🔎 {rotulo} · pág. {pagina}", novos=novos)
+
+            # Ordenado DESC: se a página inteira ficou antes do início, acabou.
+            if todos_antigos:
+                break
+            total = int(payload.get("total") or 0)
+            if pagina * SEARCH_PAGE_SIZE >= total:
+                break
+            pagina += 1
+
+        reporter.step(f"✅ {rotulo}", concluiu_tarefa=True)
+        return coletados
+
+    @staticmethod
+    def _dentro_do_periodo(publicado: datetime | None, inicio: datetime, fim: datetime) -> bool:
+        """Sem data de publicação o registro é descartado (antes era aceito)."""
+        if publicado is None:
+            return False
+        return inicio <= publicado <= fim
+
+    @staticmethod
+    def _contem_keyword(item: dict, keyword: str) -> bool:
+        """Confirma a palavra-chave no texto — a busca do PNCP é fuzzy."""
+        alvo = normalize(keyword)
+        if not alvo:
+            return True
+        blob = normalize(
+            f"{item.get('title', '')} {item.get('description', '')} "
+            f"{item.get('objetoCompra', '')}"
+        )
+        # Todos os tokens precisam aparecer (permite "DIPIRONA SODICA").
+        return all(token in blob for token in alvo.split())
+
+    # ── Orquestração ─────────────────────────────────────────────────────
+
+    def search(
+        self,
+        config: SearchConfig,
+        progress_callback: Callable[[str, int, int], None] | None = None,
+    ) -> list[dict]:
+        """Executa a busca completa, em paralelo, e devolve itens deduplicados."""
+        keywords = [k.strip() for k in config.keywords if k and k.strip()] or [""]
+        identificadores: list[OrgIdentifier | None] = list(config.identifiers) or [None]
+        tipos = tuple(t for t in config.tipos_documento if t in TIPOS_DOCUMENTO_VALIDOS)
+        if not tipos:
+            tipos = ("edital",)
+
+        tarefas = [
+            (kw, ident, tipo)
+            for kw in keywords
+            for ident in identificadores
+            for tipo in tipos
+        ]
+        reporter = ProgressReporter(progress_callback, total=len(tarefas))
+
+        resultados: list[dict] = []
+        vistos: set[str] = set()
+
+        with ThreadPoolExecutor(max_workers=max(1, config.max_workers)) as pool:
+            futuros = {
+                pool.submit(self._run_query, kw, ident, tipo, config, reporter): (kw, ident, tipo)
+                for kw, ident, tipo in tarefas
+            }
+            pendentes = set(futuros)
+            while pendentes:
+                # Timeout curto: a interface é atualizada em ritmo constante,
+                # sempre a partir desta thread (a principal).
+                concluidos, pendentes = wait(pendentes, timeout=0.25)
+                reporter.drain()
+                for futuro in concluidos:
+                    try:
+                        itens = futuro.result()
+                    except Exception:
+                        logger.exception("Tarefa de busca falhou: %s", futuros[futuro])
+                        continue
+                    for item in itens:
+                        chave = self.build_item_id(item)
+                        if chave in vistos:
+                            continue
+                        vistos.add(chave)
+                        resultados.append(item)
+
+        if config.match_mode is MatchMode.ITENS:
+            resultados = self.enrich_with_itens(resultados, config, reporter)
+
+        if config.incluir_vencedor:
+            # Editais/atas precisam dos itens carregados para chegar ao vencedor.
+            precisa_itens = [
+                i for i in resultados
+                if categoria_do_item(i) not in ("Contrato", "Empenho") and "_itens" not in i
+            ]
+            if precisa_itens:
+                self.enrich_with_itens(precisa_itens, config, reporter)
+            self.enrich_with_vencedor(resultados, config, reporter)
+
+        if config.incluir_empenhos:
+            self.enrich_with_empenhos(resultados, reporter)
+
+        resultados.sort(
+            key=lambda i: _to_dt(i.get("data_publicacao_pncp")) or datetime.min,
+            reverse=True,
+        )
+        return resultados
+
+    # Alias de compatibilidade com a versão anterior.
+    search_comprehensive = search
+
+    @staticmethod
+    def build_item_id(item: dict) -> str:
+        """Chave de deduplicação estável entre os formatos de busca e consulta."""
+        controle = item.get("numero_controle_pncp") or item.get("numeroControlePNCP")
+        if controle:
+            return str(controle)
+        cnpj = only_digits(
+            item.get("orgao_cnpj") or (item.get("orgaoEntidade") or {}).get("cnpj")
+        )
+        ano = item.get("ano") or item.get("anoCompra") or ""
+        seq = (
+            item.get("numero_sequencial")
+            or item.get("sequencialCompra")
+            or item.get("numero")
+            or ""
+        )
+        tipo = item.get("_tipo_documento") or item.get("document_type") or ""
+        return f"{tipo}|{cnpj}|{ano}|{seq}"
+
+    # ── Itens (produtos) da contratação ──────────────────────────────────
+
+    def listar_itens(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+        """Itens (produtos) de uma contratação. Devolve [] em qualquer falha.
+
+        É este endpoint que revela o que de fato está sendo comprado: a busca
+        do PNCP indexa estas descrições, mas não as devolve no resultado.
+        """
+        cnpj_limpo = only_digits(cnpj)
+        if len(cnpj_limpo) != 14 or ano in (None, "") or sequencial in (None, ""):
+            return []
+        url = f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}/itens"
+        try:
+            resp = self.session.get(
+                url, params={"pagina": 1, "tamanhoPagina": 100}, timeout=self.timeout
+            )
+            if resp.status_code != 200:
+                return []
+            corpo = resp.json()
+        except (requests.RequestException, ValueError):
+            return []
+        if isinstance(corpo, list):
+            return corpo
+        if isinstance(corpo, dict):
+            return corpo.get("data") or []
+        return []
+
+    def listar_atas(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+        """Atas de Registro de Preço vinculadas a uma compra. [] em qualquer falha.
+
+        Um Edital não tem vigência própria — quem tem é a Ata que ele gera.
+        Este é o endpoint que devolve isso (`vigenciaInicio`/`vigenciaFim`,
+        por ata), a mesma aba "Atas de Registro de Preço" que aparece na
+        página da contratação no portal.
+        """
+        cnpj_limpo = only_digits(cnpj)
+        if len(cnpj_limpo) != 14 or ano in (None, "") or sequencial in (None, ""):
+            return []
+        url = f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}/atas"
+        try:
+            resp = self.session.get(
+                url, params={"pagina": 1, "tamanhoPagina": 100}, timeout=self.timeout
+            )
+            if resp.status_code != 200:
+                return []
+            corpo = resp.json()
+        except (requests.RequestException, ValueError):
+            return []
+        if isinstance(corpo, list):
+            return corpo
+        if isinstance(corpo, dict):
+            return corpo.get("data") or []
+        return []
+
+    def enrich_with_itens(
+        self,
+        itens: list[dict],
+        config: SearchConfig,
+        reporter: ProgressReporter,
+    ) -> list[dict]:
+        """Anexa os itens que casam com a palavra-chave.
+
+        No modo ITENS, resultados sem nenhum item correspondente são removidos.
+        """
+        if not itens:
+            return itens
+        reporter.step(f"🧪 Conferindo itens de {len(itens)} resultado(s)")
+        reporter.drain()
+
+        def _tarefa(item: dict) -> None:
+            produtos = self.listar_itens(
+                item.get("orgao_cnpj", ""), item.get("ano"), item.get("numero_sequencial")
+            )
+            alvo = normalize(item.get("_keyword") or "").split()
+            casados = [
+                p for p in produtos
+                if alvo and all(t in normalize(p.get("descricao")) for t in alvo)
+            ]
+            item["_itens_total"] = len(produtos)
+            item["_itens"] = casados
+
+        with ThreadPoolExecutor(max_workers=max(1, config.max_workers)) as pool:
+            list(pool.map(_tarefa, itens))
+
+        if config.match_mode is not MatchMode.ITENS:
+            return itens
+        # Mantém o resultado quando houve casamento OU quando não foi possível
+        # ler os itens (evita descartar por falha de rede).
+        return [i for i in itens if i.get("_itens") or not i.get("_itens_total")]
+
+    # ── Fornecedor vencedor e preço homologado ───────────────────────────
+
+    def listar_resultados_item(
+        self, cnpj: str, ano: Any, sequencial: Any, numero_item: Any
+    ) -> list[dict]:
+        """Resultado(s) de um item: quem venceu e por quanto.
+
+        É o mesmo bloco "RESULTADO(S)" que o portal mostra ao detalhar um item.
+        """
+        cnpj_limpo = only_digits(cnpj)
+        if len(cnpj_limpo) != 14 or not all([ano, sequencial, numero_item]):
+            return []
+        url = (
+            f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}"
+            f"/itens/{numero_item}/resultados"
+        )
+        try:
+            resp = self.session.get(url, timeout=self.timeout)
+            if resp.status_code != 200:
+                return []
+            corpo = resp.json()
+        except (requests.RequestException, ValueError):
+            return []
+        if isinstance(corpo, list):
+            return corpo
+        if isinstance(corpo, dict):
+            return corpo.get("data") or []
+        return []
+
+    def detalhar_contrato(self, cnpj: str, ano: Any, sequencial: Any) -> dict:
+        """Detalhe de um contrato/empenho: fornecedor, valor e vigência."""
+        cnpj_limpo = only_digits(cnpj)
+        if len(cnpj_limpo) != 14 or not ano or not sequencial:
+            return {}
+        url = f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/contratos/{ano}/{sequencial}"
+        try:
+            resp = self.session.get(url, timeout=self.timeout)
+            if resp.status_code != 200:
+                return {}
+            corpo = resp.json()
+        except (requests.RequestException, ValueError):
+            return {}
+        return corpo if isinstance(corpo, dict) else {}
+
+    def detalhar_compra(self, cnpj: str, ano: Any, sequencial: Any) -> dict:
+        """Detalhe de uma compra/edital: órgão, unidade, modalidade, datas.
+
+        Usada quando um documento não veio de uma busca por palavra-chave —
+        o objeto do edital raramente cita a molécula, então a busca nunca o
+        traz sozinho — mas o número de controle já é conhecido (veio do
+        `numeroControlePncpCompra` de um Empenho vinculado). Devolve o
+        payload de "Consultar Compra" descrito no manual do PNCP:
+        `orgaoEntidade`, `unidadeOrgao`, `modalidadeNome`,
+        `situacaoCompraNome`, `dataPublicacaoPncp`, `dataEncerramentoProposta`
+        etc.
+
+        Tenta as duas famílias de API do PNCP nessa ordem — `/consulta/v1`
+        (a pública, documentada no manual de integração, mesma base que
+        `listar_empenhos` já usa por CNPJ/ano/sequencial) e `/pncp/v1` (a
+        mesma de `detalhar_contrato`/`listar_itens`, que sabidamente funciona
+        para os outros detalhes desta classe). Sem confirmação de qual delas
+        expõe o detalhe da COMPRA em si (sem "/itens"), tentar as duas é mais
+        seguro do que apostar numa só e devolver tudo em branco se errar.
+        """
+        cnpj_limpo = only_digits(cnpj)
+        if len(cnpj_limpo) != 14 or not ano or not sequencial:
+            return {}
+        for base in (self.CONSULTA_BASE, self.PNCP_BASE):
+            url = f"{base}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}"
+            try:
+                resp = self.session.get(url, timeout=self.timeout)
+                if resp.status_code != 200:
+                    continue
+                corpo = resp.json()
+            except (requests.RequestException, ValueError):
+                continue
+            if isinstance(corpo, dict) and corpo:
+                return corpo
+        return {}
+
+    def enrich_with_vencedor(
+        self, itens: list[dict], config: SearchConfig, reporter: ProgressReporter
+    ) -> None:
+        """Anexa fornecedor vencedor e preço homologado.
+
+        Contratos e empenhos já trazem o fornecedor no próprio detalhe. Editais
+        e atas exigem descer até o resultado de um item, então esse caminho só
+        funciona quando os itens já foram carregados (modo ITENS).
+        """
+        if not itens:
+            return
+        reporter.step(f"🏆 Buscando vencedor de {len(itens)} resultado(s)")
+        reporter.drain()
+
+        def _tarefa(item: dict) -> None:
+            cnpj = item.get("orgao_cnpj", "")
+            ano = item.get("ano")
+            seq = item.get("numero_sequencial")
+
+            if categoria_do_item(item) in ("Contrato", "Empenho"):
+                detalhe = self.detalhar_contrato(cnpj, ano, seq)
+                if detalhe:
+                    item["_vencedor_ni"] = detalhe.get("niFornecedor") or ""
+                    item["_vencedor_nome"] = detalhe.get("nomeRazaoSocialFornecedor") or ""
+                    item["_valor_homologado"] = _num(
+                        detalhe.get("valorGlobal") or detalhe.get("valorInicial")
+                    )
+                    item["_contratacao_origem"] = detalhe.get("numeroControlePncpCompra") or ""
+                    # Início/fim de vigência do contrato — mesmo detalhe já
+                    # baixado acima, sem requisição extra nenhuma.
+                    item["_vigencia_inicio"] = detalhe.get("dataVigenciaInicio") or ""
+                    item["_vigencia_fim"] = detalhe.get("dataVigenciaFim") or ""
+                    # Reforço de órgão/unidade/UF/município: o hit de busca já
+                    # traz isso normalmente, então só preenche se vier vazio —
+                    # mesmo detalhe já baixado acima (RecuperarContratoDTO),
+                    # sem requisição extra. Campos confirmados no DTO oficial
+                    # (orgaoEntidade.razaoSocial, unidadeOrgao.*).
+                    if not item.get("orgao_nome"):
+                        orgao_entidade = detalhe.get("orgaoEntidade") or {}
+                        nome = orgao_entidade.get("razaoSocial")
+                        if nome:
+                            item["orgao_nome"] = nome
+                    unidade_orgao = detalhe.get("unidadeOrgao") or {}
+                    if not item.get("unidade_nome") and unidade_orgao.get("nomeUnidade"):
+                        item["unidade_nome"] = unidade_orgao.get("nomeUnidade")
+                    if not item.get("uf") and unidade_orgao.get("ufSigla"):
+                        item["uf"] = unidade_orgao.get("ufSigla")
+                    if not item.get("municipio_nome") and unidade_orgao.get("municipioNome"):
+                        item["municipio_nome"] = unidade_orgao.get("municipioNome")
+                return
+
+            # Edital/Ata: o vencedor está no resultado de cada item.
+            produtos = item.get("_itens") or []
+            for produto in produtos[:3]:
+                resultados = self.listar_resultados_item(
+                    cnpj, ano, seq, produto.get("numeroItem")
+                )
+                if not resultados:
+                    continue
+                vencedor = resultados[0]
+                item["_vencedor_ni"] = vencedor.get("niFornecedor") or ""
+                item["_vencedor_nome"] = vencedor.get("nomeRazaoSocialFornecedor") or ""
+                item["_qtd_homologada"] = _num(vencedor.get("quantidadeHomologada"))
+                item["_preco_homologado"] = _num(vencedor.get("valorUnitarioHomologado"))
+                item["_valor_homologado"] = _num(vencedor.get("valorTotalHomologado"))
+                break
+
+            # Vigência: fonte própria, as Atas de Registro de Preço vinculadas
+            # a esta compra (aba "Atas de Registro de Preço" da contratação no
+            # portal) — não o edital em si, que não tem vigência. Roda para
+            # Edital E Ata: um Edital mostra a vigência da(s) ata(s) que ele
+            # gerou; uma Ata (se vier como hit próprio) confirma a dela mesma.
+            # Com mais de uma ata na mesma compra, fica a da primeira — não
+            # há como saber qual o usuário quer sem um contexto que a busca
+            # não dá.
+            atas = self.listar_atas(cnpj, ano, seq)
+            if atas:
+                primeira = atas[0]
+                # CORRIGIDO: o campo aqui é `dataVigenciaInicio`/`dataVigenciaFim`
+                # (confirmado no DTO oficial da API `/orgaos/.../atas`, mesmo
+                # padrão do Contrato). `vigenciaInicio`/`vigenciaFim` (sem o
+                # "data") é de uma API PÚBLICA DIFERENTE do PNCP (a de consulta
+                # por período de vigência) — nome parecido, campo errado, por
+                # isso a vigência nunca vinha mesmo com a chamada funcionando.
+                item["_vigencia_inicio"] = primeira.get("dataVigenciaInicio") or ""
+                item["_vigencia_fim"] = primeira.get("dataVigenciaFim") or ""
+
+        with ThreadPoolExecutor(max_workers=max(1, config.max_workers)) as pool:
+            list(pool.map(_tarefa, itens))
+
+    # ── Empenhos (API de consulta) ───────────────────────────────────────
+
+    def listar_empenhos(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+        """Empenhos de um contrato. Devolve [] em qualquer falha."""
+        cnpj_limpo = only_digits(cnpj)
+        if len(cnpj_limpo) != 14 or not ano or not sequencial:
+            return []
+        url = (
+            f"{self.CONSULTA_BASE}/orgaos/{cnpj_limpo}/contratos/"
+            f"{ano}/{sequencial}/empenhos"
+        )
+        try:
+            resp = self.session.get(
+                url, params={"pagina": 1, "tamanhoPagina": CONSULTA_PAGE_SIZE},
+                timeout=self.timeout,
+            )
+            if resp.status_code != 200:
+                return []
+            corpo = resp.json()
+        except (requests.RequestException, ValueError):
+            return []
+        if isinstance(corpo, list):
+            return corpo
+        return corpo.get("data") or []
+
+    def enrich_with_empenhos(self, itens: list[dict], reporter: ProgressReporter) -> None:
+        """Anexa empenhos aos contratos encontrados.
+
+        'empenho' não é um `tipos_documento` válido na API de busca (retorna
+        sempre 0), então só é possível chegar neles a partir de um contrato.
+        """
+        contratos = [i for i in itens if i.get("_tipo_documento") == "contrato"]
+        if not contratos:
+            return
+        reporter.step(f"💰 Buscando empenhos de {len(contratos)} contrato(s)")
+        reporter.drain()
+
+        def _tarefa(item: dict) -> None:
+            empenhos = self.listar_empenhos(
+                item.get("orgao_cnpj", ""),
+                item.get("ano"),
+                item.get("numero_sequencial"),
+            )
+            item["_empenhos"] = empenhos
+            item["_empenhos_valor"] = sum(
+                float(e.get("valorEmpenhado") or 0) for e in empenhos
+            )
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(_tarefa, contratos))
+
+    # ── Normalização para DataFrame ──────────────────────────────────────
+
+    @classmethod
+    def parse_item(cls, item: dict) -> dict:
+        """Achata um item da API de busca em um dicionário legível."""
+        cnpj = only_digits(item.get("orgao_cnpj"))
+        ano = str(item.get("ano") or "")
+        seq = str(item.get("numero_sequencial") or "")
+        tipo = item.get("_tipo_documento") or item.get("document_type") or ""
+
+        item_url = str(item.get("item_url") or "")
+        if item_url.startswith("http"):
+            link = item_url
+        elif item_url.startswith("/"):
+            link = f"{cls.PORTAL_BASE}{item_url}"
+        elif cnpj and ano and seq:
+            rota = {"ata": "atas", "contrato": "contratos"}.get(tipo, "editais")
+            link = f"{cls.PORTAL_BASE}/app/{rota}/{cnpj}/{ano}/{seq}"
+        else:
+            link = ""
+
+        publicado = _to_dt(item.get("data_publicacao_pncp"))
+        atualizado = _to_dt(item.get("data_atualizacao_pncp"))
+        fim_vigencia = _to_dt(item.get("data_fim_vigencia"))
+
+        try:
+            valor = float(item.get("valor_global") or 0)
+        except (TypeError, ValueError):
+            valor = 0.0
+
+        # Itens que casaram com a palavra-chave (preenchidos no modo ITENS).
+        produtos = item.get("_itens") or []
+        descricoes = " | ".join(
+            str(p.get("descricao") or "").strip() for p in produtos[:5]
+        )
+        qtd_total = sum(_num(p.get("quantidade")) for p in produtos)
+        unitarios = [_num(p.get("valorUnitarioEstimado")) for p in produtos]
+        unitarios = [v for v in unitarios if v > 0]
+
+        return {
+            "Tipo": categoria_do_item(item),
+            "Nº Controle PNCP": item.get("numero_controle_pncp") or "",
+            "Ano": ano,
+            "Órgão": item.get("orgao_nome") or "",
+            "CNPJ Órgão": format_cnpj(cnpj) if cnpj else "",
+            "UASG": item.get("unidade_codigo") or "",
+            "Unidade": item.get("unidade_nome") or "",
+            "UF": item.get("uf") or "",
+            "Município": item.get("municipio_nome") or "",
+            "Objeto": item.get("description") or item.get("title") or "",
+            "Modalidade": item.get("modalidade_licitacao_nome") or "",
+            "Situação": item.get("situacao_nome") or "",
+            "Cancelado": bool(item.get("cancelado")),
+            "Data Publicação": publicado,
+            "Data Atualização": atualizado,
+            "Fim Vigência": fim_vigencia,
+            "Valor Estimado (R$)": valor,
+            "Itens Encontrados": len(produtos),
+            "Descrição do Item": descricoes,
+            "Qtd. Solicitada": qtd_total,
+            "Preço Unit. Médio (R$)": (sum(unitarios) / len(unitarios)) if unitarios else 0.0,
+            "Fornecedor Vencedor": item.get("_vencedor_nome") or "",
+            "CNPJ Vencedor": format_cnpj(item["_vencedor_ni"]) if item.get("_vencedor_ni") else "",
+            "Qtd. Homologada": _num(item.get("_qtd_homologada")),
+            "Preço Homologado (R$)": _num(item.get("_preco_homologado")),
+            "Valor Homologado (R$)": _num(item.get("_valor_homologado")),
+            "Contratação de Origem": item.get("_contratacao_origem") or "",
+            "Empenhado (R$)": float(item.get("_empenhos_valor") or 0),
+            "Qtd. Empenhos": len(item.get("_empenhos") or []),
+            "Palavra-chave": item.get("_keyword") or "",
+            "Link PNCP": link,
+        }
+
+    COLUNAS = (
+        "Tipo", "Modalidade", "Nº Controle PNCP", "Órgão", "UASG", "Unidade",
+        "UF", "Município", "Objeto",
+        "Descrição do Item", "Qtd. Solicitada", "Preço Unit. Médio (R$)",
+        "Fornecedor Vencedor", "CNPJ Vencedor", "Qtd. Homologada",
+        "Preço Homologado (R$)", "Valor Homologado (R$)",
+        "Itens Encontrados", "Situação", "Data Publicação", "Fim Vigência",
+        "Valor Estimado (R$)", "Empenhado (R$)", "Qtd. Empenhos",
+        "Contratação de Origem", "Palavra-chave", "CNPJ Órgão", "Ano",
+        "Data Atualização", "Cancelado", "Link PNCP",
+    )
+
+    #: Colunas numéricas — convertidas em bloco no DataFrame.
+    COLUNAS_NUMERICAS = (
+        "Valor Estimado (R$)", "Empenhado (R$)", "Qtd. Solicitada",
+        "Preço Unit. Médio (R$)", "Qtd. Homologada",
+        "Preço Homologado (R$)", "Valor Homologado (R$)",
+    )
+
+    @classmethod
+    def to_dataframe(cls, itens: Iterable[dict]) -> pd.DataFrame:
+        """Converte itens brutos em um DataFrame tipado e ordenado."""
+        registros = [cls.parse_item(i) for i in itens]
+        if not registros:
+            return pd.DataFrame(columns=list(cls.COLUNAS))
+
+        df = pd.DataFrame(registros)
+        for coluna in ("Data Publicação", "Data Atualização", "Fim Vigência"):
+            df[coluna] = pd.to_datetime(df[coluna], errors="coerce")
+        for coluna in cls.COLUNAS_NUMERICAS:
+            df[coluna] = pd.to_numeric(df[coluna], errors="coerce").fillna(0.0)
+
+        df = df[[c for c in cls.COLUNAS if c in df.columns]]
+        return df.sort_values("Data Publicação", ascending=False).reset_index(drop=True)
+
+
+# ── Demonstração via linha de comando ────────────────────────────────────────
+
+def cli_demo() -> pd.DataFrame:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
+    config = SearchConfig(
+        keywords=["DIPIRONA"],
+        identifiers=[],
+        date_start=(date.today() - timedelta(days=30)).isoformat(),
+        date_end=date.today().isoformat(),
+        tipos_documento=("edital",),
+    )
+
+    print("=" * 72)
+    print("  Monitor PNCP — demonstração")
+    print(f"  Palavras-chave : {', '.join(config.keywords)}")
+    print(f"  Período        : {config.date_start} → {config.date_end}")
+    print("=" * 72)
+
+    t0 = time.perf_counter()
+    with PNCPClient() as client:
+        itens = client.search(config, progress_callback=lambda m, c, t: print(f"  [{c}/{t}] {m}"))
+        df = client.to_dataframe(itens)
+    print(f"\n⏱️  {time.perf_counter() - t0:.1f}s · {len(df)} resultado(s)\n")
+
+    if not df.empty:
+        print(df[["Órgão", "UF", "Modalidade", "Data Publicação"]].head(15).to_string(index=False))
+    return df
+
+
+if __name__ == "__main__":
+    cli_demo()

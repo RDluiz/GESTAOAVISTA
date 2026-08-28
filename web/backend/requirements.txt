@@ -1,0 +1,48 @@
+# Versões com TETO (não só piso) desde 11/08/2026 — auditoria independente,
+# achado P1 ("gate reprova de verdade"/A2.3): sem teto, uma reinstalação
+# nova (máquina trocada, `pip install --upgrade`, ambiente limpo) podia
+# puxar uma versão do FastAPI/Starlette que muda a estrutura interna de
+# app.routes e quebra silenciosamente a introspecção usada por
+# audit_gate.py e tests/test_rbac_rotas.py — o gate passava a "aprovar"
+# mesmo com uma rota sem autenticação, porque não achava quase nenhuma
+# rota para checar. Essas faixas foram testadas de ponta a ponta (pytest
+# completo + audit_gate + bateria de curl) nesta revisão. Ao atualizar,
+# rode `python audit_gate.py` e `pytest tests/test_rbac_rotas.py -v`
+# antes de considerar a atualização segura, e amplie o teto só depois de
+# confirmar que a introspecção em rotas_reais()/`_rotas_reais()` ainda
+# encontra as ~145 rotas esperadas.
+fastapi>=0.111.0,<0.150.0
+uvicorn[standard]>=0.29.0,<1.0.0
+python-jose[cryptography]>=3.3.0,<4.0.0
+passlib[bcrypt]>=1.7.4,<2.0.0
+python-multipart>=0.0.9,<1.0.0
+pandas>=2.0.0,<3.0.0
+openpyxl>=3.1.0,<4.0.0
+
+slowapi>=0.1.9,<1.0.0
+
+# Cliente PNCP (COMPRAS/monitor_pncp/pncp_api.py) — só precisa de requests,
+# não do Streamlit da ferramenta de prospecção.
+requests>=2.31.0,<3.0.0
+
+# Leitura da tabela da REME em PDF (services/reme.py)
+pdfplumber>=0.11.0,<1.0.0
+
+# Extracao do MobileLink (script_mobilelink.py, usado por
+# POST /api/vendas/importar_mobilelink). O import e no topo do modulo, entao
+# sem este pacote a rota falha com ModuleNotFoundError.
+# Depois de instalar, baixe tambem o navegador:  playwright install chromium
+playwright>=1.44.0,<2.0.0
+
+# Geração da Notificação Extrajudicial em .docx (services/notificacao_service.py,
+# usado por POST /api/titulos/notificacao-extrajudicial/gerar). O import é
+# dentro da função (lazy), então sem este pacote só aquele endpoint falha —
+# o resto do sistema continua de pé.
+python-docx>=1.1.0,<2.0.0
+# Valor por extenso em português (ex.: "três mil reais") no corpo da notificação.
+num2words>=0.5.10,<1.0.0
+
+# Versões exatas testadas nesta revisão (11/08/2026) — ver
+# requirements-lock.txt na raiz do projeto para o `pip freeze` completo do
+# ambiente onde a suíte de testes e o audit_gate.py rodaram limpos.
+

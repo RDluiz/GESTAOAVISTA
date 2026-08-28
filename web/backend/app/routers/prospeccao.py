@@ -1,0 +1,303 @@
+"""Endpoints da Prospecção — quem compra a molécula nas UFs escolhidas.
+
+Router próprio, como o de oportunidades: nada aqui toca `pncp_cruzamentos`,
+então o olho da aba Contratos não muda de cor por causa desta tela.
+"""
+import logging
+import threading
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from app.deps import get_backend, get_current_user, get_user_ufs
+from app.erro_seguro import mensagem_erro_segura
+
+logger = logging.getLogger("oncoprod.prospeccao")
+
+router = APIRouter(prefix="/api/prospeccao", tags=["prospeccao"])
+
+_estado = {"rodando": False, "mensagem": "", "atual": 0, "total": 0,
+           "resultado": None, "erro": "", "cancelar": False,
+           "truncado": False}
+_lock = threading.Lock()
+
+
+def _svc():
+    from services import prospeccao_service
+    return prospeccao_service
+
+
+def _ufs_do_pedido(pedidas, permitidas):
+    """UFs efetivas: o consultor nunca varre fora do próprio setor."""
+    pedidas = [str(u).strip().upper() for u in (pedidas or []) if str(u).strip()]
+    if permitidas is None:
+        return pedidas
+    return [u for u in pedidas if u in permitidas] or list(permitidas)
+
+
+@router.get("/resumo")
+def resumo(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    return _svc().resumo(backend.db, get_user_ufs(current_user))
+
+
+@router.get("/")
+def listar(
+    principio_ativo: str = Query(None),
+    uf: str = Query(None),
+    ufs: str = Query(None, description="Várias UFs separadas por vírgula — sobrepõe `uf`"),
+    tipo: str = Query(None, description="Edital | Ata | Contrato | Empenho"),
+    apenas_novos: bool = Query(False),
+    excluir_carteira: bool = Query(False, description="Esconde onde já fornecemos"),
+    limite: int = Query(5000, ge=1, le=20000),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Achados de prospecção, do mais recente para o mais antigo."""
+    try:
+        ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
+        df = _svc().carregar(
+            backend.db, principio_ativo=principio_ativo, uf=uf, ufs=ufs_lista, tipo=tipo,
+            apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+            ufs_permitidas=get_user_ufs(current_user), limite=limite, anexar_capag=True)
+        if df.empty:
+            return {"total": 0, "achados": []}
+        return {"total": len(df), "achados": df.fillna("").to_dict(orient="records")}
+    except Exception as e:
+        logger.exception("Erro ao listar prospecção")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.get("/origem")
+def origem(
+    numero_controle: str = Query(..., description="Nº de controle PNCP da compra de origem"),
+    principio_ativo: str = Query(..., min_length=3),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Busca ao vivo no PNCP o item de uma compra que não está entre os
+    achados já varridos — o caso do edital com objeto genérico ("Registro de
+    Preço de MEDICAMENTOS") que nunca aparece sozinho numa busca por palavra-
+    chave, mas é a origem de um Empenho que sim apareceu. Alimenta o
+    relatório "por contrato" da Prospecção quando o CONTRATO não está na
+    tabela local.
+
+    `null` no lugar de `item` significa que a busca ao vivo não achou nada —
+    não é erro, é resposta válida (compra não existe, item não bate com a
+    molécula, ou o PNCP não respondeu).
+    """
+    try:
+        item = _svc().buscar_item_origem(principio_ativo, numero_controle)
+        return {"item": item}
+    except Exception as e:
+        logger.exception("Erro ao buscar item de origem")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.get("/por_orgao")
+def por_orgao(
+    principio_ativo: str = Query(..., min_length=3),
+    ufs: str = Query(None, description="Várias UFs separadas por vírgula"),
+    limite: int = Query(500, ge=1, le=5000),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Um resumo por órgão — a leitura que responde 'quem compra isto aqui'."""
+    try:
+        ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
+        df = _svc().por_orgao(backend.db, principio_ativo,
+                              ufs_permitidas=get_user_ufs(current_user),
+                              ufs=ufs_lista, limite=limite)
+        if df.empty:
+            return {"total": 0, "orgaos": []}
+        return {"total": len(df), "orgaos": df.fillna("").to_dict(orient="records")}
+    except Exception as e:
+        logger.exception("Erro em por_orgao")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+class VarrerRequest(BaseModel):
+    #: Moléculas digitadas. Vazio = usar a origem escolhida em `fonte`.
+    moleculas: list[str] | None = None
+    #: digitada | contratos | prioritarios | reme
+    fonte: str = "digitada"
+    #: Vazio = todas as UFs que o usuário pode ver.
+    ufs: list[str] | None = None
+    categorias: list[str] = ["Edital", "Ata", "Contrato", "Empenho"]
+    dias: int = 730
+    incluir_vencedor: bool = True
+    #: Confere a molécula item a item. Mais lento, bem menos ruído.
+    estrito: bool = False
+    #: Só o que ainda recebe proposta — o portal filtra, então é rápido mesmo
+    #  com centenas de moléculas.
+    apenas_abertos: bool = False
+    limite_moleculas: int = 60
+
+
+@router.get("/status")
+def status(current_user: dict = Depends(get_current_user)):
+    with _lock:
+        return dict(_estado)
+
+
+
+
+def _pediu_cancelar() -> bool:
+    """Lida pelo serviço entre um alvo e outro."""
+    with _lock:
+        return bool(_estado.get("cancelar"))
+
+
+
+def _executar(req: VarrerRequest, ufs_permitidas):
+    svc = _svc()
+    from app.deps import get_backend as _gb
+    backend = _gb()
+    try:
+        def progresso(msg, atual, total):
+            with _lock:
+                _estado.update({"mensagem": msg, "atual": atual, "total": total})
+
+        r = svc.varrer(backend.db, moleculas=req.moleculas,
+                       ufs=_ufs_do_pedido(req.ufs, ufs_permitidas),
+                       categorias=tuple(req.categorias), dias=req.dias,
+                       incluir_vencedor=req.incluir_vencedor,
+                       estrito=req.estrito, fonte=req.fonte,
+                       apenas_abertos=req.apenas_abertos,
+                       limite_moleculas=req.limite_moleculas,
+                       progresso=progresso,
+                       cancelado=_pediu_cancelar)
+        with _lock:
+            _estado["resultado"] = r
+            _estado["erro"] = r.get("erro", "") if not r.get("ok") else ""
+            if r.get("ok"):
+                _estado["truncado"] = bool(r.get("truncado"))
+    except Exception as e:
+        logger.exception("Varredura de prospecção falhou")
+        with _lock:
+            _estado["erro"] = str(e)
+    finally:
+        with _lock:
+            _estado["rodando"] = False
+            _estado["mensagem"] = "Concluída."
+
+
+@router.post("/varrer")
+def varrer(
+    req: VarrerRequest,
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    svc = _svc()
+    if not svc.PNCP_DISPONIVEL:
+        raise HTTPException(status_code=503, detail="Cliente PNCP indisponível.")
+    digitadas = [m for m in (req.moleculas or []) if str(m).strip()]
+    if not digitadas and req.fonte == svc.FONTE_DIGITADA:
+        raise HTTPException(
+            status_code=400,
+            detail="Informe um princípio ativo ou escolha uma origem (contratos, prioritários, REME).")
+    with _lock:
+        if _estado["rodando"]:
+            raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
+        _estado.update({"rodando": True, "mensagem": "Montando busca…", "atual": 0,
+                        "total": 0, "resultado": None, "erro": "", "cancelar": False,
+                        "truncado": False})
+    threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),
+                     daemon=True).start()
+    return {"ok": True, "mensagem": "Varredura iniciada."}
+
+
+
+
+@router.post("/cancelar")
+def cancelar(current_user: dict = Depends(get_current_user)):
+    """Pede para a varredura parar na próxima molécula/alvo.
+
+    Cooperativo de propósito: interromper uma requisição HTTP no meio deixaria
+    resposta pela metade. Aqui a thread termina o item corrente, grava o que já
+    achou e encerra — normalmente em poucos segundos.
+    """
+    with _lock:
+        if not _estado["rodando"]:
+            return {"ok": False, "mensagem": "Nenhuma varredura em andamento."}
+        _estado["cancelar"] = True
+        _estado["mensagem"] = "Cancelando… aguardando o item atual terminar."
+    return {"ok": True, "mensagem": "Cancelamento solicitado."}
+
+
+
+@router.delete("/")
+def limpar(
+    principio_ativo: str = Query(None, description="Limpa só esta molécula"),
+    uf: str = Query(None, description="Limpa só esta UF"),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Apaga os achados de prospecção — tudo, ou só o recorte informado.
+
+    Sem `require_admin` de propósito: a tabela é resultado de busca e se
+    reconstrói rodando a varredura de novo. O consultor fica limitado às UFs do
+    próprio setor, que é o que impede apagar o levantamento de outro.
+    """
+    with _lock:
+        if _estado["rodando"]:
+            raise HTTPException(
+                status_code=409,
+                detail="Há uma varredura em andamento — cancele ou aguarde antes de limpar.")
+    try:
+        return _svc().limpar(backend.db, principio_ativo=principio_ativo, uf=uf,
+                             ufs_permitidas=get_user_ufs(current_user))
+    except Exception as e:
+        logger.exception("Erro ao limpar prospecção")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+class LidosRequest(BaseModel):
+    ids: list[int] | None = None
+
+
+@router.post("/marcar_lidos")
+def marcar_lidos(
+    req: LidosRequest,
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    # Isolamento (10/08/2026): consultor só marca os achados das suas UFs —
+    # id de outra UF é ignorado silenciosamente.
+    return {"ok": True, "marcados": _svc().marcar_lidos(
+        backend.db, req.ids, ufs_permitidas=get_user_ufs(current_user))}
+
+
+@router.get("/fontes")
+def fontes(
+    ufs: str = Query(None, description="UFs separadas por vírgula"),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Quantas moléculas cada origem ofereceria — a tela mostra antes de varrer."""
+    try:
+        pedidas = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()]
+        efetivas = _ufs_do_pedido(pedidas, get_user_ufs(current_user))
+        return {"contagens": _svc().contar_moleculas(backend.db, efetivas),
+                "ufs": efetivas}
+    except Exception as e:
+        logger.exception("Erro em fontes")
+        return {"contagens": {}, "erro": str(e)}
+
+
+@router.get("/ufs")
+def ufs_disponiveis(current_user: dict = Depends(get_current_user),
+                    backend=Depends(get_backend)):
+    """UFs que o usuário pode varrer — alimenta o seletor múltiplo da tela."""
+    permitidas = get_user_ufs(current_user)
+    if permitidas:
+        return {"ufs": sorted(permitidas), "restrito": True}
+    conn = backend.db.get_connection()
+    try:
+        ufs = [r[0] for r in conn.execute(
+            "SELECT DISTINCT UPPER(TRIM(uf_cliente)) u FROM contratos "
+            "WHERE TRIM(COALESCE(uf_cliente,'')) <> '' ORDER BY u")]
+    except Exception:
+        ufs = []
+    finally:
+        conn.close()
+    return {"ufs": ufs, "restrito": False}

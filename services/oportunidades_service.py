@@ -1,0 +1,506 @@
+"""
+Oportunidades — disputas ABERTAS em âmbito nacional.
+
+A diferença para o cruzamento
+-----------------------------
+`pncp_service` responde "quem me sucedeu nos meus clientes": parte dos nossos
+contratos e só olha o CNPJ de cada órgão que já é nosso. Isso deixa de fora
+justamente a venda nova — um pregão de RITUXIMABE do Ministério da Saúde não
+aparece porque o contrato que temos está numa filial de CNPJ diferente.
+
+Aqui a lógica é invertida: parte do **princípio ativo** e varre o país inteiro,
+filtrando por `status=recebendo_proposta`. Não exige contrato prévio em lugar
+nenhum — o que importa é que a disputa esteja aberta e seja de algo que
+sabemos fornecer.
+
+Por que tabela separada
+-----------------------
+`pncp_cruzamentos` carrega a regra de sucessão (data de referência, contrato
+nosso, apresentação casada) e alimenta o olho. Enfiar aqui achados sem contrato
+correspondente quebraria esse cálculo. As duas convivem sem se tocar.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import date
+
+import pandas as pd
+
+from .pncp_service import (
+    PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, link_por_controle,
+    pa_ignorado, verificar_saude_busca,
+)
+
+logger = logging.getLogger("oncoprod.oportunidades")
+
+SEARCH_URL = "https://pncp.gov.br/api/search/"
+#: Filtro da própria busca do PNCP: só o que ainda recebe proposta.
+STATUS_ABERTO_API = "recebendo_proposta"
+
+
+def _cliente():
+    if not PNCP_DISPONIVEL:
+        raise RuntimeError("Cliente PNCP indisponível.")
+    from pncp_api import PNCPClient          # type: ignore
+    return PNCPClient()
+
+
+def buscar_abertos(client, keyword: str, ufs: list[str] | None = None,
+                   tam_pagina: int = 50, max_paginas: int = 4) -> list[dict]:
+    """Editais recebendo proposta para uma palavra-chave, em todo o país.
+
+    O parâmetro `status` não existe no cliente compartilhado; chamamos a busca
+    aqui para não alterar a ferramenta de prospecção.
+    """
+    achados: list[dict] = []
+    for pagina in range(1, max_paginas + 1):
+        params = {
+            "q": keyword,
+            "tipos_documento": "edital",
+            "status": STATUS_ABERTO_API,
+            "ordenacao": "-data",
+            "pagina": pagina,
+            "tam_pagina": tam_pagina,
+        }
+        if ufs:
+            params["ufs"] = ",".join(ufs)
+        try:
+            resp = client.session.get(SEARCH_URL, params=params, timeout=client.timeout)
+            if resp.status_code != 200:
+                break
+            payload = resp.json()
+        except Exception as e:
+            logger.warning("Busca de abertos falhou (%s): %s", keyword, e)
+            break
+        itens = (payload or {}).get("items") or []
+        if not itens:
+            break
+        achados.extend(itens)
+        if len(itens) < tam_pagina:
+            break
+    return achados
+
+
+#: Origens possíveis dos alvos, na ordem em que fazem sentido comercialmente.
+FONTE_PRIORITARIOS = "prioritarios"   # o catálogo do que a empresa trabalha
+FONTE_CARTEIRA = "carteira"           # o que já fornecemos
+FONTE_REME = "reme"                   # o que o SUS lista
+
+
+#: Termos genéricos demais para servirem de palavra-chave.
+#
+# `molecula_base` remove o sal, e em alguns medicamentos o sal É o princípio:
+# "CARBONATO DE CÁLCIO" vira "CÁLCIO", "GLICONATO DE POTÁSSIO" vira "POTÁSSIO".
+# Buscar por esses termos traz qualquer edital de saúde do país — foram eles
+# que produziram as maiores listas de ruído (CALCIO: 221 achados, nenhum útil).
+GENERICOS = {
+    "CALCIO", "POTASSIO", "SODIO", "MAGNESIO", "ZINCO", "FERRO", "GLICOSE",
+    "AGUA", "AGUA PARA INJETAVEIS", "BICARBONATO", "CLORETO", "FOSFATO",
+    "SULFATO", "OXIGENIO", "AR COMPRIMIDO", "SORO", "ALCOOL", "IODO",
+}
+
+
+def moleculas_alvo(db, apenas_vigentes: bool = False, limite: int = 2000,
+                   fonte: str = "auto") -> list[str]:
+    """Princípios ativos a vigiar.
+
+    Com a lista de produtos prioritários importada, ela manda — é o catálogo do
+    que a empresa realmente trabalha, e inclui o que ainda não vendemos em
+    lugar nenhum. Sem ela, cai para a carteira de contratos mais a REME, que
+    era o comportamento anterior.
+    """
+    conn = db.get_connection()
+    try:
+        prioritarios: set[str] = set()
+        if fonte in ("auto", FONTE_PRIORITARIOS):
+            try:
+                prioritarios = {_norm(r[0]) for r in conn.execute(
+                    "SELECT DISTINCT molecula FROM produtos_prioritarios "
+                    "WHERE monitorar = 1 AND molecula <> ''")}
+            except Exception:
+                prioritarios = set()
+        if prioritarios and fonte in ("auto", FONTE_PRIORITARIOS):
+            return _filtrar(prioritarios)[:limite]
+
+        where = "TRIM(COALESCE(principio_ativo,'')) <> ''"
+        if apenas_vigentes:
+            where += " AND DATE(COALESCE(vigencia,'')) >= DATE('now','-24 months')"
+        base = {_norm(r[0]) for r in conn.execute(
+            f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}")}
+        try:
+            base |= {_norm(r[0]) for r in conn.execute(
+                "SELECT DISTINCT dcb_base FROM reme_itens WHERE dcb_base <> ''")}
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    return _filtrar(base)[:limite]
+
+
+def _filtrar(moleculas) -> list[str]:
+    """Descarta o que não serve como palavra-chave.
+
+    Três motivos: curto demais, genérico demais (o sal virou o princípio), ou
+    não é medicamento — "MAT MED" é material médico, que não trabalhamos.
+    """
+    return sorted({m for m in moleculas
+                   if len(m) >= 5 and m not in GENERICOS and not pa_ignorado(m)})
+
+
+def fonte_dos_alvos(db) -> dict:
+    """De onde sairão os alvos e quantos são — para a tela explicar."""
+    conn = db.get_connection()
+    try:
+        try:
+            n = conn.execute(
+                "SELECT COUNT(DISTINCT molecula) FROM produtos_prioritarios "
+                "WHERE monitorar = 1 AND molecula <> ''").fetchone()[0] or 0
+        except Exception:
+            n = 0
+    finally:
+        conn.close()
+    if n:
+        return {"fonte": FONTE_PRIORITARIOS, "moleculas": n,
+                "descricao": "lista de produtos prioritários"}
+    return {"fonte": FONTE_CARTEIRA, "moleculas": len(moleculas_alvo(db)),
+            "descricao": "carteira de contratos + REME"}
+
+
+def _contexto_comercial(db) -> tuple[set, set]:
+    """(CNPJs onde já somos fornecedores, pares CNPJ+molécula que já fornecemos)."""
+    conn = db.get_connection()
+    try:
+        df = pd.read_sql_query("""
+            SELECT DISTINCT REPLACE(REPLACE(REPLACE(cnpj,'.',''),'/',''),'-','') AS c,
+                   UPPER(TRIM(principio_ativo)) AS pa
+            FROM contratos WHERE TRIM(COALESCE(cnpj,'')) <> ''
+        """, conn)
+    except Exception:
+        return set(), set()
+    finally:
+        conn.close()
+    if df.empty:
+        return set(), set()
+    clientes = set(df["c"])
+    pares = {(c, _norm(p)) for c, p in zip(df["c"], df["pa"])}
+    return clientes, pares
+
+
+def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_de,
+                                  progresso=None, max_workers: int = 8) -> dict:
+    """Mantém só os achados cuja molécula aparece nos ITENS do edital.
+
+    A busca do PNCP é por relevância difusa: procurando ABATACEPTE ela devolve
+    "aquisição de medicamentos diversos" e até credenciamento de serviços. Numa
+    medição sobre 12.326 achados, **99% não citavam o princípio ativo** no
+    título nem no objeto.
+
+    A lista de itens é o que resolve — e é ela que a busca indexa, então o
+    medicamento costuma estar lá mesmo quando o objeto é genérico. Baixamos os
+    itens **uma vez por edital** (1.838 requisições para aqueles 12.326 pares),
+    e conferimos todas as moléculas candidatas daquele edital de uma vez.
+
+    `edital_de` e `molecula_de` extraem essas duas informações da chave do
+    dicionário. Existem porque a Prospecção usa uma chave de três partes
+    (edital, molécula, órgão) e o resto da lógica é idêntico — duplicar isto
+    seria pedir para as duas telas divergirem com o tempo.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Um edital pode ter sido devolvido por várias moléculas; agrupa para não
+    # baixar os mesmos itens repetidas vezes.
+    por_edital: dict[str, list[tuple]] = {}
+    for chave, linha in candidatos.items():
+        por_edital.setdefault(edital_de(chave), []).append(
+            (molecula_de(chave), linha, chave))
+
+    total = len(por_edital)
+    feitos = [0]
+    trava = threading.Lock()
+
+    def _tarefa(par):
+        controle, pares = par
+        cnpj, ano, seq = _partes_do_controle(controle)
+        itens = []
+        if cnpj and ano and seq:
+            try:
+                itens = client.listar_itens(cnpj, ano, seq) or []
+            except Exception:
+                itens = []
+        descricoes = [_norm(i.get("descricao")) for i in itens]
+        # Oito threads incrementando o mesmo contador perdem atualizações sem
+        # a trava, e a barra de progresso trava num número menor que o real.
+        with trava:
+            feitos[0] += 1
+            atual = feitos[0]
+        if progresso and atual % 25 == 0:
+            progresso(f"Conferindo itens ({atual}/{total})", atual, total)
+
+        confirmados = []
+        for molecula, linha, chave in pares:
+            alvo = molecula.split()
+            achou = next((d for d in descricoes
+                          if alvo and all(t in d for t in alvo)), None)
+            if achou is not None:
+                linha["descricao_item"] = achou[:300]
+                confirmados.append((chave, linha))
+            elif not itens:
+                # Sem itens legíveis não dá para negar nem confirmar; manter
+                # seria repetir o ruído, então descartamos.
+                pass
+        return confirmados
+
+    saida: dict = {}
+    with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
+        for lote in pool.map(_tarefa, list(por_edital.items())):
+            for chave, linha in lote:
+                saida[chave] = linha
+    return saida
+
+
+def _confirmar_nos_itens(client, candidatos: dict, progresso=None,
+                         max_workers: int = 8) -> dict:
+    """Atalho para as chaves (edital, molécula) usadas nesta tela."""
+    return confirmar_moleculas_nos_itens(
+        client, candidatos, edital_de=lambda k: k[0], molecula_de=lambda k: k[1],
+        progresso=progresso, max_workers=max_workers)
+
+
+def _partes_do_controle(controle: str):
+    """'08778268000160-1-000322/2026' → (cnpj, ano, sequencial sem zeros)."""
+    import re
+    m = re.match(r"^(\d{14})-\d+-(\d+)/(\d{4})", str(controle or "").strip())
+    if not m:
+        return "", "", ""
+    return m.group(1), m.group(3), (m.group(2).lstrip("0") or "0")
+
+
+_COLS = ["numero_controle", "principio_ativo", "titulo", "objeto", "cnpj_orgao",
+         "orgao", "unidade", "uasg", "uf", "municipio", "modalidade", "situacao",
+         "abertura_proposta", "encerramento_proposta", "data_publicacao",
+         "valor_estimado", "link", "ja_cliente", "ja_fornecemos", "descricao_item"]
+
+
+def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
+           apenas_vigentes: bool = False, limite_moleculas: int = 400,
+           confirmar_itens: bool = True, progresso=None, cancelado=None) -> dict:
+    """Varre o país por disputas abertas das moléculas informadas.
+
+    Duas fases. A primeira faz uma requisição por molécula, com o filtro
+    `status=recebendo_proposta` aplicado pelo próprio PNCP. A segunda abre os
+    itens de cada edital encontrado e **confirma** que a molécula está lá —
+    sem isso, 99% do que a busca devolve é ruído de relevância.
+
+    `confirmar_itens=False` pula a conferência: mais rápido, muito mais sujo.
+
+    `cancelado` é consultada entre moléculas. O que já veio é gravado — parar
+    não deve custar as requisições que já foram pagas.
+    """
+    parar = cancelado if callable(cancelado) else (lambda: False)
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": "Cliente PNCP indisponível.", "achados": 0}
+
+    # Canário de contrato (T1.2): mudança silenciosa de estrutura na
+    # /api/search/ não pode devolver "0 achados" — falha ruidoso.
+    saude = verificar_saude_busca(db)
+    if not saude.get("ok"):
+        return {"ok": False, "erro": f"Canário do contrato PNCP falhou: {saude.get('erro', '')}",
+                "achados": 0, "canario": saude}
+
+    # Moléculas vindas da tela chegam como o usuário digitou; normaliza para
+    # que a conferência nos itens compare maçã com maçã.
+    alvos = [_norm(m) for m in (moleculas or moleculas_alvo(db, apenas_vigentes)) if m]
+    alvos = alvos[:limite_moleculas]
+    if not alvos:
+        return {"ok": True, "achados": 0, "moleculas": 0, "novas": 0}
+
+    clientes, pares = _contexto_comercial(db)
+    hoje = date.today().isoformat()
+    linhas: dict[tuple, dict] = {}
+    brutos = 0
+    interrompido = False
+
+    with _cliente() as client:
+        for i, m in enumerate(alvos, start=1):
+            if parar():
+                interrompido = True
+                if progresso:
+                    progresso(f"Cancelado em {i - 1}/{len(alvos)}", i - 1, len(alvos))
+                break
+            if progresso:
+                progresso(f"Buscando {m}", i, len(alvos))
+            for it in buscar_abertos(client, m, ufs):
+                controle = str(it.get("numero_controle_pncp") or "")
+                if not controle:
+                    continue
+                fim = _data_iso(it.get("data_fim_vigencia"))
+                # A API já filtra por status, mas conferimos a data: um edital
+                # com prazo vencido não é oportunidade.
+                if fim and fim < hoje:
+                    continue
+                cnpj = _so_digitos(it.get("orgao_cnpj"))
+                linhas[(controle, m)] = {
+                    "numero_controle": controle,
+                    "principio_ativo": m,
+                    "titulo": str(it.get("title") or "")[:300],
+                    "objeto": str(it.get("description") or "")[:1000],
+                    "cnpj_orgao": cnpj,
+                    "orgao": str(it.get("orgao_nome") or ""),
+                    "unidade": str(it.get("unidade_nome") or ""),
+                    "uasg": _so_digitos(it.get("unidade_codigo")),
+                    "uf": _norm(it.get("uf")),
+                    "municipio": str(it.get("municipio_nome") or ""),
+                    "modalidade": str(it.get("modalidade_licitacao_nome") or ""),
+                    "situacao": str(it.get("situacao_nome") or ""),
+                    "abertura_proposta": _data_iso(it.get("data_inicio_vigencia")),
+                    "encerramento_proposta": fim,
+                    "data_publicacao": _data_iso(it.get("data_publicacao_pncp")),
+                    "valor_estimado": float(it.get("valor_global") or 0),
+                    "link": link_por_controle(controle, "Edital"),
+                    "ja_cliente": 1 if cnpj in clientes else 0,
+                    "ja_fornecemos": 1 if (cnpj, m) in pares else 0,
+                    "descricao_item": "",
+                }
+
+        brutos = len(linhas)
+        if confirmar_itens and linhas and not interrompido:
+            if progresso:
+                progresso("Conferindo itens dos editais…", len(alvos), len(alvos))
+            linhas = _confirmar_nos_itens(client, linhas, progresso)
+
+    r = _persistir(db, list(linhas.values()), len(alvos))
+    r["brutos"] = brutos
+    r["descartados"] = brutos - len(linhas)
+    r["cancelado"] = interrompido
+    return r
+
+
+def _persistir(db, linhas: list[dict], qtd_moleculas: int) -> dict:
+    """Grava preservando `primeira_vez_em` e o que já foi lido."""
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        conhecidos = {(r[0], r[1]) for r in cur.execute(
+            "SELECT numero_controle, principio_ativo FROM pncp_oportunidades")}
+
+        # Some o que fechou o prazo — deixa a tela só com o acionável.
+        cur.execute("DELETE FROM pncp_oportunidades "
+                    "WHERE encerramento_proposta <> '' AND encerramento_proposta < DATE('now')")
+
+        novas = sum(1 for l in linhas
+                    if (l["numero_controle"], l["principio_ativo"]) not in conhecidos)
+        if linhas:
+            marcas = ", ".join("?" * len(_COLS))
+            atualiza = ", ".join(f"{c}=excluded.{c}" for c in _COLS
+                                 if c not in ("numero_controle", "principio_ativo"))
+            cur.executemany(
+                f"INSERT INTO pncp_oportunidades ({', '.join(_COLS)}) VALUES ({marcas}) "
+                f"ON CONFLICT(numero_controle, principio_ativo) DO UPDATE SET "
+                f"{atualiza}, data_varredura=CURRENT_TIMESTAMP",
+                [[l[c] for c in _COLS] for l in linhas])
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"ok": True, "achados": len(linhas), "novas": novas,
+            "moleculas": qtd_moleculas}
+
+
+# ── Leitura ─────────────────────────────────────────────────────────────────
+
+def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
+             apenas_clientes: bool = False, dias_max: int | None = None,
+             ufs_permitidas: list[str] | None = None, limite: int = 2000) -> pd.DataFrame:
+    where = ["(encerramento_proposta = '' OR encerramento_proposta >= DATE('now'))"]
+    params: list = []
+    if uf:
+        where.append("uf = ?")
+        params.append(_norm(uf))
+    if principio_ativo:
+        where.append("principio_ativo LIKE ?")
+        params.append(f"%{_norm(principio_ativo)}%")
+    if apenas_clientes:
+        where.append("ja_cliente = 1")
+    if dias_max:
+        where.append("encerramento_proposta <= DATE('now', ?)")
+        params.append(f"+{int(dias_max)} days")
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+    params.append(int(limite))
+
+    conn = db.get_connection()
+    try:
+        return pd.read_sql_query(f"""
+            SELECT * FROM pncp_oportunidades WHERE {' AND '.join(where)}
+            ORDER BY ja_fornecemos DESC, ja_cliente DESC, encerramento_proposta ASC
+            LIMIT ?
+        """, conn, params=params)
+    except Exception:
+        return pd.DataFrame()
+    finally:
+        conn.close()
+
+
+def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
+    where = ["(encerramento_proposta = '' OR encerramento_proposta >= DATE('now'))"]
+    params: list = []
+    if ufs_permitidas:
+        marcas = ",".join("?" * len(ufs_permitidas))
+        where.append(f"uf IN ({marcas})")
+        params += [_norm(u) for u in ufs_permitidas]
+    clausula = " AND ".join(where)
+
+    conn = db.get_connection()
+    try:
+        cur = conn.execute(f"""
+            SELECT COUNT(*), SUM(ja_cliente), SUM(ja_fornecemos),
+                   SUM(CASE WHEN encerramento_proposta <> ''
+                             AND encerramento_proposta <= DATE('now','+7 days')
+                        THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN visto = 0 THEN 1 ELSE 0 END),
+                   COALESCE(MAX(data_varredura),'')
+            FROM pncp_oportunidades WHERE {clausula}
+        """, params)
+        total, clientes, fornecemos, urgentes, novas, atualizado = cur.fetchone()
+    except Exception as e:
+        return {"erro": str(e), "total": 0, "clientes": 0, "fornecemos": 0,
+                "urgentes": 0, "novas": 0}
+    finally:
+        conn.close()
+
+    return {"total": total or 0, "clientes": clientes or 0,
+            "fornecemos": fornecemos or 0, "urgentes": urgentes or 0,
+            "novas": novas or 0, "atualizado_em": atualizado or "",
+            "disponivel": PNCP_DISPONIVEL}
+
+
+def marcar_lidas(db, ids: list | None = None,
+                 ufs_permitidas: list[str] | None = None) -> int:
+    """Marca oportunidades como lidas. Com ufs_permitidas, só marca as das
+    UFs permitidas (isolamento por setor — o id de outra UF é ignorado)."""
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        restricao_uf = ""
+        params: list = []
+        if ufs_permitidas:
+            restricao_uf = f" AND uf IN ({','.join('?' * len(ufs_permitidas))})"
+            params.extend(ufs_permitidas)
+        if ids:
+            marcas = ",".join("?" * len(ids))
+            params = [int(i) for i in ids] + params
+            cur.execute(
+                f"UPDATE pncp_oportunidades SET visto=1 "
+                f"WHERE id IN ({marcas}){restricao_uf}",
+                params)
+        else:
+            cur.execute(
+                f"UPDATE pncp_oportunidades SET visto=1 WHERE visto=0{restricao_uf}",
+                params)
+        conn.commit()
+        return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+    finally:
+        conn.close()

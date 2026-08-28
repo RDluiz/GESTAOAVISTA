@@ -1,0 +1,115 @@
+"""
+Configuração compartilhada dos testes do GESTÃO A VISTA.
+
+FILOSOFIA DESTA SUÍTE — leia antes de escrever teste novo.
+
+Estes são "testes de caracterização", não testes de especificação. A diferença
+importa: eles NÃO afirmam qual é o comportamento *correto* do sistema — eles
+travam o comportamento *atual*, que hoje está em produção e funciona.
+
+Por que assim: o sistema tem ~36 mil linhas escritas ao longo de meses, sem
+especificação escrita. Tentar decidir agora "qual deveria ser o resultado certo"
+de cada função é uma discussão sem fim que trava o trabalho. Travar o que o
+sistema já faz é rápido, e resolve o problema real: hoje NADA avisa quando uma
+alteração muda silenciosamente um resultado.
+
+Consequência prática: se um teste daqui quebrar, isso não significa
+automaticamente que você errou. Significa "você mudou um comportamento —
+foi de propósito?". Se foi, atualize o teste no mesmo commit e escreva no
+comentário por quê. Se não foi, você acabou de evitar um bug em produção.
+
+Os valores esperados aqui foram obtidos EXECUTANDO as funções contra o código
+atual, nunca escritos de cabeça. Se você adicionar casos, faça o mesmo.
+"""
+import sys
+import warnings
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+# A raiz do projeto precisa estar no sys.path para `from services import utils`
+# funcionar independentemente de onde o pytest foi chamado.
+RAIZ = Path(__file__).resolve().parents[1]
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
+# O cliente PNCP vive fora da raiz (COMPRAS/monitor_pncp) — os testes de
+# contrato (test_pncp_api.py) importam `pncp_api` de lá, como o
+# `services/pncp_service.py` faz em runtime.
+_MONITOR = RAIZ / "COMPRAS" / "monitor_pncp"
+if str(_MONITOR) not in sys.path:
+    sys.path.insert(0, str(_MONITOR))
+
+# O backend FastAPI (web/backend) também fica fora da raiz — o teste de
+# integração do rodízio importa `app.routers.pncp` (iniciar_varredura_automatica).
+_BACKEND = RAIZ / "web" / "backend"
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+warnings.filterwarnings("ignore")
+
+
+@pytest.fixture(scope="session")
+def utils():
+    """Módulo services.utils, importado uma vez por sessão."""
+    from services import utils as u
+    return u
+
+
+@pytest.fixture
+def db_vazio(tmp_path, monkeypatch):
+    """Um DatabaseManager novo, em banco temporário, com schema criado.
+
+    Usa `tmp_path` do pytest — cada teste ganha a sua pasta, apagada no fim.
+    NUNCA aponte teste para o dados.db real: além do risco de escrita, o
+    resultado passaria a depender do estado da produção.
+    """
+    # Impede que ONCOPROD_DB do .env sequestre o caminho durante o teste.
+    monkeypatch.delenv("ONCOPROD_DB", raising=False)
+    import database
+    return database.DatabaseManager(str(tmp_path / "teste.db"))
+
+
+@pytest.fixture
+def vendas_exemplo():
+    """Cinco vendas sintéticas cobrindo os casos que a busca precisa achar."""
+    return [
+        # (empenho,        numero_nf, contrato,  observacoes,                     arquivo_origem)
+        ("2026NE000123",   "1001",    "55/2026", "EMPENHO: 2026NE000123",         "vendas_jan.xlsx"),
+        ("2026NE000124",   "1002",    "55/2026", "CONTRATO: 55/2026 PREGAO",      "vendas_jan.xlsx"),
+        ("2025NE009999",   "2001",    "12/2025", "licitação municipal",           "vendas_fev.xlsx"),
+        ("",               "3001",    "",        "compra direta sem empenho",     "vendas_fev.xlsx"),
+        ("2026NE000125",   "1003",    "78/2024", "LICITAÇÃO estadual",            "vendas_mar.xlsx"),
+    ]
+
+
+@pytest.fixture
+def reservas_exemplo():
+    """DataFrame mínimo de reservas com as colunas de identidade que importam.
+
+    `recalcular_reservas` só considera as colunas de COLUNAS_ESTAVEIS_RESERVA
+    na identidade; as demais entram no DataFrame mas não afetam a deduplicação.
+    """
+    def linha(data, empenho, produto, qtd, status):
+        return {
+            "DATA_REF_OUTLOOK": data,
+            "RESERVA ATUAL": "NÃO",
+            "CD": "12",
+            "PEDIDO DE VENDA": "PV001",
+            "EMPENHO": empenho,
+            "CONTRATO": "55/2026",
+            "MODALIDADE": "PREGAO",
+            "CNPJ CONTRATO": "11222333000144",
+            "CLIENTE CONTRATO": "HOSPITAL X",
+            "UF CONTRATO": "SP",
+            "CNPJ FATURAMENTO": "11222333000144",
+            "CLIENTE FATURAMENTO": "HOSPITAL X",
+            "UF FATURAMENTO": "SP",
+            "PRODUTO": produto,
+            "INDUSTRIA": "LAB Y",
+            # colunas FORA da identidade — podem variar sem criar reserva nova
+            "QTD": qtd,
+            "STATUS": status,
+        }
+    return linha
