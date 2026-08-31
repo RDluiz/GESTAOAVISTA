@@ -77,23 +77,67 @@ A troca é 8 dias a mais para a cauda em troca de vigilância diária do que
 fatura. Implementado como DUAS chamadas a `listar_alvos` com deduplicação
 (`listar_alvos_hibrido`), não como um terceiro modo de ordenação.
 
-**Correção estrutural:** ver 2.2.
+**Correção estrutural:** ver 2.2 — testada ao vivo em 31/08/2026 e
+**rejeitada** (achado negativo: o modo por órgão é mais caro, não menos). O
+rodízio híbrido acima é a correção definitiva da cobertura.
 
-### 2.2 O eixo da consulta está errado: 4.793 buscas onde bastariam 684
-**Impacto: alto. Esforço: médio.**
+### 2.2 Inverter o eixo da consulta (por órgão em vez de por par) — TESTADO E REJEITADO
+**ACHADO NEGATIVO (31/08/2026). Premissa original: impacto alto, esforço médio.**
 
-Hoje cada par órgão × molécula é uma busca. Mas a `/api/search/` aceita o
-identificador do órgão sozinho no `q` (o código já suporta: `keywords` vazio
-vira `[""]`), e o pós-filtro estrito de `OrgIdentifier.matches` continua
-valendo. Uma busca por órgão devolve **tudo** que aquele órgão publicou na
-janela; o casamento com as 617 moléculas da carteira passa a ser local, em cima
-dos itens que já baixamos.
+A premissa deste item era: o gargalo são as ~14.400 buscas (4.793 pares × 3
+tipos) e uma busca por órgão (684 × 3 ≈ 2.052) reduziria ~7×. **A premissa
+estava errada** — o gargalo real é o download de itens, já resolvido pela T2.1
+(2.3). O que os dois spikes provaram ao vivo, com evidência versionada em
+`scripts/`:
 
-- Hoje: 4.793 alvos × 3 `tipos_documento` = ~14.400 buscas para cobrir a carteira.
-- Invertido: 684 órgãos × 3 = ~2.052 buscas para cobrir **100%** da carteira.
+**(a) `q` com várias moléculas é AND estrito — lote de moléculas inviável.**
+`scripts/teste_semantica_q.py` (31/08/2026, API real, janela 365d,
+`tipos_documento=edital`, 2 órgãos da carteira com ≥4 moléculas, ~16 chamadas):
 
-É uma redução de ~7× que transforma "varredura completa" de inviável em rotina
-diária. E resolve 2.1 por construção, em vez de por rodízio.
+| Busca | Órgão 1 (Paraíba) | Órgão 2 (Bahia) |
+|---|---|---|
+| individuais `a`–`d` (`q = "<CNPJ> <molécula>"`) | 0, 1, 0, 0 controles | 5, 4, 1, 2 controles |
+| **lote 4** (`q` com as 4 moléculas juntas) | **0** | **0** |
+| lote 10 / 20 / 30 | 0 / 0 / 0 | 0 / 0 / 0 |
+
+Recall médio do lote: **0%**. O casamento fuzzy (nota 6 do cabeçalho do
+`pncp_api.py`) vale por termo; termos múltiplos viram **AND estrito** — nada
+que não contenha TODAS as moléculas passa. Lote de moléculas como desenho:
+inviável.
+
+**(b) `q` só-CNPJ: volume inviável para o casamento local.**
+`scripts/spike_t22.py` (31/08/2026, API real, 5 órgãos da carteira por porte,
+~33 chamadas). "Editais na janela" conta os publicados nos últimos 365 dias
+(parada antecipada por data); "Contratos (total)" e "Soma" são totais sem
+filtro de janela:
+
+| Órgão | Editais na janela 365d | Contratos (total) | Soma (3 tipos) | Teto de offset |
+|---|---|---|---|---|
+| Sec. Planej. (SE) | 197 | 15.042 | 15.501 | **estourado** |
+| Sec. Adm. (SP) | 755 | 144 | 2.405 | — |
+| Sec. Saúde (PE) | 268 | 0 | 760 | — |
+| Fundo Mun. Mineiros (GO) | 810 | 7.053 | 9.654 | perto |
+| Mun. Caxias do Sul (RS) | 792 | 14.196 | 16.987 | **estourado** |
+
+A busca só-CNPJ devolve 197–810 **editais** por órgão na janela — na maioria
+asfalto, merenda, combustível e material de escritório, não medicamento — e
+**14.196–15.042 contratos** nos grandes, estourando o teto de offset
+(~10.000) e perdendo resultado exatamente onde mais há. Como cada edital
+precisaria ser aberto uma vez para se descobrir que não serve, o custo seria
+~684 órgãos × ~400 editais/ano ≈ **270 mil downloads de itens por ano só para
+descobrir irrelevância**, contra ~24 mil hoje. A inversão de eixo é **MAIS
+cara, não menos**: tirar a molécula do `q` transfere para o nosso lado, a ~10×
+o custo, o trabalho que o índice de itens do PNCP faz de graça. A molécula no
+`q` não é ineficiência a corrigir — é a alavanca do sistema.
+
+**Anomalia aberta:** `tipos_documento=ata` com `q` só-CNPJ devolveu **0** nos
+5 órgãos, com `q` validado (edital e contrato retornam milhares). Pode ser
+mudança de contrato da API ou interação do tipo com o filtro — investigar com
+chamada manual antes de confiar em leitura de ata via `q` puro.
+
+**Consequência:** T2.2 **CANCELADA** (decisão de 31/08/2026). A varredura
+segue no eixo par órgão × molécula — o cache da T2.1 já elimina a repetição do
+mesmo edital (2.3). O valor de escala da Onda 2 está na T2.3 (2.8).
 
 ### 2.3 A mesma lista de itens é baixada várias vezes
 **Impacto: alto. Esforço: médio.**
@@ -123,8 +167,9 @@ de mudança cobre os 4 caminhos que baixam itens (`enrich_with_itens`,
 `confirmar_moleculas_nos_itens`, `_detalhar_itens`, `buscar_item_origem`).
 **Verificado R11** (28/08/2026, cópia do banco real, limite=30): rodada 1
 `rede_imutaveis=20`; rodada 2 `rede_imutaveis=0`, `hits=28` → `RESUMO: OK`.
-Isso torna a inversão do 2.2 barata: o custo de item vira função de contratações
-**novas**, não de alvos.
+O custo de item vira função de contratações **novas**, não de alvos. (A
+inversão de eixo do 2.2, que este cache tornaria barata, foi testada ao vivo e
+**rejeitada** em 31/08/2026 — ver achado negativo em 2.2.)
 
 ### 2.4 Filtros que o servidor sabe fazer estão sendo feitos no cliente
 **Impacto: médio. Esforço: muito baixo.**
@@ -297,8 +342,11 @@ vazio), então o critério de aceite correto é:
   mascarado → todo alvo parecia nunca-varrido. Normalizado nos dois lados.
 
 ### Onda 2 — semanas, é onde está o ganho de escala
-5. `pncp_itens_cache` com TTL por estado do documento (2.3).
-6. Inverter o eixo da varredura de cruzamentos para **por órgão** (2.2).
+5. ✅ `pncp_itens_cache` com TTL por estado do documento (2.3) — verificado
+   R11 (28/08/2026).
+6. ~~Inverter o eixo da varredura de cruzamentos para **por órgão** (2.2).~~
+   **CANCELADA** (31/08/2026 — achado negativo, ver 2.2: o modo por órgão é
+   mais caro, não menos, e a premissa do gargalo de buscas estava errada).
 7. Ingestão incremental diária pela `/consulta/v1/contratacoes/publicacao`, com
    paginação correta (2.8).
 
@@ -320,8 +368,9 @@ e anotar a data da validação no código, como o `pncp_api.py` já faz:
 
 - `tam_pagina=1000` na `/api/search/` (o comentário diz que sim; reconfirmar).
 - `modalidades` e `status` como parâmetros de servidor na `/api/search/`.
-- Busca com `q` contendo **só** o CNPJ do órgão: volume de retorno e se o teto
-  de offset (~10.000) é atingido para órgão grande em janela de 365 dias.
+- ✅ Busca com `q` contendo **só** o CNPJ do órgão: volume de retorno e teto de
+  offset (~10.000) — **validado em 31/08/2026**; resultado no achado negativo
+  do 2.2 (evidência em `scripts/spike_t22.py`).
 - Presença de código de catálogo (CATMAT) no payload de
   `/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens`.
 - Contratos e limites de paginação dos módulos do Compras.gov.br (Swagger é
