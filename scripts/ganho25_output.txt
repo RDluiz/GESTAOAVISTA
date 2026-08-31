@@ -1,0 +1,59 @@
+2026-08-31 18:00:58,514 | INFO     | Oncoprod - Sistema de Logging Inicializado.
+BANCO RESOLVIDO: C:\Users\PICHAU\t25.db
+vocabulario (apos exclusao dos 15): 1307 | corpus: 55048 itens (1210 documentos)
+
+descricoes SEM marcador farmaceutico (sinal positivo): 26692 (48.5%)
+
+pares (documento, molecula) no corpus:
+  atual         22433
+  nova           3767
+  relacionada     325
+  componente     6822
+
+amostra 20 de NOVAS (seed 20260831):
+  CLORIDRATO DE PROXIMETACAINA                       | Proximetacaína Cloridrato dosagem: 0,5%, indicação: colírio Referente ao item 72
+  DIPIRONA MONOIDRATADA                              | Escopolamina butilbrometo + dipirona - composto -  10mg + 250mg
+  FOSFATO SODICO DE PREDNISOLONA                     | PREDNISOLONA,  3mg/ml, solução oral, demais especificações inseridas
+  ROSUVASTATINA CÁLCICA                              | AÇÃO JUDICIAL: CRESTOR 10MG (ROSUVASTATINA 10MG) Marca obrigatória: Astrazeneca
+  BESILATO DE ANLODIPINO                             | ANLODIPINO, BESILATO 10MG - COMP
+  CLORIDRATO DE MIDAZOLAM                            | Midazolam dosagem: 1, aplicação: injetável Em caso de divergência entre disposiç
+  CLORIDRATO DE CLORPROMAZINA                        | CLORPROMAZINA CLORIDRATO 25MG COMPRIMIDO REVESTIDO
+  CLORIDRATO DE MOXIFLOXACINO                        | ACAO JUDICIAL (EXCLUSIVO ALMOX.450/495) ACAO JUDICIAL (EXCLUSIVO ALMOX.450/495) 
+  IMUNOGLOBULINA ANTI-RHO(D)                         | IMUNOGLOBULINA ANTI RH 300 MCG/2 ML , SOLUCAO INJ. AMP 2 ML, :
+  CITRATO DE FENTANILA                               | Fentanila apresentação: sal citrato, dosagem: 0,05, indicação: solução injetável
+  HEPARINA SODICA SUINA                              | HEPARINA 5.000UI
+  ACIDO SALICILICO (FN)                              | ÁCIDO ACETIL SALICÍLICO 100MG
+  CITRATO DE FENTANILA                               | Fentanila apresentação: sal citrato, dosagem: 0,05, indicação: solução injetável
+  LISDEXANFETAMINA DIMES DE                          | LISDEXANFETAMINA 30 MG
+  SUCCINATO SODICO DE METILPREDNISOLONA              | METILPREDNISOLONA SUCCINATO 125MG, PÓ IOFILIZADO PARA SOLUÇÃO INJETÁVEL, FRASCO 
+  CARBONATO DE LITIO                                 | Carbonato De Cálcio Carbonato De Cálcio, Dosagem:500mg De Cálcio
+  OMEPRAZOL MAGNESICO                                | OMEPRAZOL DOSAGEM/CONCENTRAÇÃO 40MG/ML USO INJETÁVEL; FRASCO 30ML.
+  SULFATO DE ATROPINA                                | ATROPINA, USO: SOLUÇÃO INJETÁVEL, DOSAGEM/CONCENTRAÇÃO: 0,25 MG/ML - AMPOLA 1,00
+  CLORIDRATO DE MIDAZOLAM                            | Midazolam. Dosagem: 5 MG/ML; Aplicação: Injetável; Forma Farmacêutica: Solução I
+  AZITROMICINA DI-HIDRATADA                          | AZITROMICINA 200MG/5ML
+
+amostra 10 de RELACIONADA:
+  DIPIRONA MONOIDRATADA                              | DIPIRONA SÓDICA 500 MG/ML SOLUÇÃO ORAL FRASCO COM 20 ML CATMAT 267205
+  ESOMEPRAZOL SODICO                                 | ESOMEPRAZOL - PRINCIPIO ATIVO: ESOMEPRAZOL MAGNESICO TRI-HIDRATADO; CONCENTRACAO
+  CLORIDRATO DE METFORMINA                           | FOSFATO DE SITAGLIPTINA E A METFORMINA 50/1000 MG.:
+  ANFOTERICINA B (DESOXICOLATO)                      | ANFOTERICINA, B lipossomal, 50mg, pó liofilizado para solução injetável, frasco 
+  DIPIRONA MONOIDRATADA                              | Dipirona Sódica, Dosagem: 500 MG
+  AMOXICILINA TRI-HIDRATADA                          | AMOXICILINA TRIHIDRATADA + CLAVULANATO DE POTASSIO 250MG/5ML + 62,7MG/5ML  (FRAS
+  DIPIRONA MONOIDRATADA                              | DIPIRONA 500 MG (SÓDICA), COMPRIMIDO, BLÍSTER DE 10 CP, EMBALAGEM COM NO MÁXIMO 
+  ESTRADIOL HEMI-HIDRATADO                           | ACETATO DE MEDROXIPROGESTERONA + CIPIONATO DE ESTRADIOL  
+25 mg/0,5 mL + 5 mg/ 0
+  SUCCINATO SODICO DE METILPREDNISOLONA              | Metilprednisolona princípio ativo: sal acetato, dosagem: 40, forma farmacêutica:
+  DIPIRONA MONOIDRATADA                              | DIPIRONA SÓDICA APRESENTAÇÃO: SOLUÇÃO ORAL (GOTAS), DOSAGEM: 500
+
+amostra 10 de COMPONENTE:
+  LIDOCAINA + GLICOSE                                | "Lidocaína cloridrato 2% - 30g geleia
+  POLIMIXINA B + SULFATO DE NEOMICINA + FLUOCINOLO   | LIDOCAINA 2% + EPINEFRINA 1:200000 INJETAVEL 20 ML COM VASO.
+  CLORIDRATO DE OXICODONA;CLORIDRATO DE NALOXONA     | Naloxona 0,4mg/ml - Produto de ação antagonista de opióides a base de naloxona, 
+  ETINILESTRADIOL + LEVONORGESTREL                   | LOTE 04 - LEVONORGESTREL + ESTINILESTRADIOL 0,15MG+0,03MG
+CARTELA C/21 COMPRIMI
+  BESILATO DE ANLODIPINO;OLMESARTANA MEDOXOMILA      | Anlodipino 5 mg
+  BESILATO DE ANLODIPINO;TELMISARTANA                | LOSARTANA + ASSOCIACOES - PRINCIPIO ATIVO (1): LOSARTANA POTASSICA; PRINCIPIO AT
+  BESILATO DE ANLODIPINO;TELMISARTANA                | ANLODIPINO, BESILATO 5MG
+  MALEATO ACIDO DE TIMOLOL;CLORIDRATO DE DORZOLAMI   | DORZOLAMIDA, cloridrato de, 2 % + timolol maleato de 0,5%, solucao oftalmica, fr
+  LEVODOPA + CARBIDOPA                               | LEVODOPA + BENSERAZIDA,  100mg + 25mg, cápsula de liberação prolongada embalado
+  DEXAMETASONA;TOBRAMICINA                           | BR0267643 DEXAMETASONA, DOSAGEM/CONCENTRAÇÃO: 0,1%, APRESENTACAO: CREME
