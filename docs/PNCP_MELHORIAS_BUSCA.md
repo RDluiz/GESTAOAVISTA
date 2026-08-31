@@ -214,8 +214,92 @@ em três frentes:
    Compras.gov.br devolve CATMAT direto. Casar por código é exato e imune a
    grafia; hoje o projeto não lê esse campo em lugar nenhum
    (`grep -i catmat` = 0 resultados).
+   **Validado em 31/08/2026** sobre os itens reais do cache (T2.1): o campo
+   `catalogoCodigoItem` vem preenchido em apenas **0,4%** dos 55.048 itens —
+   casar por código de catálogo pelo caminho do PNCP é **inviável**. O CATMAT
+   continua valendo, mas só via **§2.6** (módulo ARP do Compras.gov.br, que traz
+   o código no item) — dependência registrada.
+   **Esquemas confirmados na medição:** `reme_itens` usa `dcb_base`/`dcb`
+   (não existe `descricao`); `produtos_prioritarios` usa
+   `principio_ativo`/`molecula`/`nome` (não `descricao`).
 3. **Substring sem fronteira de palavra** — token curto casa dentro de outra
    palavra. Ruído baixo, mas real.
+
+**Medição de recall (31/08/2026) — aprovada.** Comparação entre o matcher de
+hoje (`bate_algum_grupo`, estrito) e um gerador RELAXADO de candidatos, sobre
+o corpus de itens reais do cache da T2.1 (55.048 descrições) e o vocabulário
+curado (1.323: 624 contratos + 628 REME + 647 prioritários). Evolução do
+gerador — cada correção derrubou o ruído:
+
+- v0 (palavra exata): 197.065 candidatos.
+- v1 (sal removido nos DOIS lados; sal nunca decide — D1): 103.986. O ruído do
+  "SODICA liga tudo" (clavulanato×fenitoína, tazobactam×levotiroxina) sumiu.
+- v2 (D1 + exclusão de diagnóstico, D2): **65.389** (−2/3 vs v0), com 12.465
+  descrições de exame/diagnóstico excluídas do corpus. SAL subiu de 4.589 →
+  6.223 (casos agora classificados onde pertencem).
+
+Rotulagem humana da 1ª amostra: 3 verdadeiros (LEVOTIROXINA SÓDICA×LEVOTIROXINA,
+CLORIDRATO DE SERTRALINA×SERTRALINA, ISOFLAVONA-DE-SOJA×ISOFLAVONA DE SOJA), 3
+fronteira, 24 falsos. 2ª amostra: 4 acertos limpos de sal (MESILATO DE
+DOXAZOSINA×DOXAZOSINA MESILATO — ordem trocada; SULFATO DE SALBUTAMOL×salbutamol;
+OMEPRAZOL SÓDICO×OMEPRAZOL; CLORIDRATO DE DONEPEZILA×DONEPEZILA CLORIDRATO) sem
+o ruído do sal comum.
+
+**Desenho decidido (Luiz, 31/08/2026) — adotar SÓ o que a evidência sustenta:**
+
+- **ADOTAR** como regra de produção: normalização de SAL/ÉSTER/CONTRAÍON nos
+  DOIS lados, insensível à ordem (MESILATO DE DOXAZOSINA = DOXAZOSINA MESILATO),
+  com o sal NUNCA decidindo o casamento; normalização de pontuação/grafia
+  (hífen/espaço; variação de terminação VALSARTAN/VALSARTANA é família própria,
+  a medir separado); exclusão de diagnóstico (D2).
+- **NÃO ADOTAR** como regra de produção: COMBINACAO (0 acertos em 8), PARCIAL,
+  RAIZ8 — ficam só no gerador de candidatos. Deixar escrito no código, senão
+  alguém promove uma delas depois.
+- **FAIXA SEPARADA:** variante de produto (sal/éster diferente, combinação ×
+  isolada) entra como **"MOLÉCULA RELACIONADA"** — selo visual próprio, filtro
+  para ligar/desligar, nunca misturada com casamento exato.
+
+**Pendências:** (a) D3 — limpeza de cadastro do vocabulário (entradas que não
+são princípio ativo; "SOLUCAO RINGER + LACTATO" → categoria própria); (b) o
+portão final de ganho em linhas novas nas tabelas reais (a medir).
+
+**Boa notícia sobre a descrição vazia (31/08/2026):** as 1.166 linhas de
+`pncp_cruzamentos` sem `descricao_item` NÃO são bug — são 1.000 `SEM_REGISTRO`
+(alvo varrido sem achado, não tem item por definição) + 166 Empenho/Contrato
+(item-less por definição). **Editais com descrição vazia: ZERO, de 588.** Não
+existe "caminho que não preenche o campo" — não há fantasma a caçar.
+
+**Sinal positivo como DESEMPATE, não como exigência dura (31/08/2026):** o
+sinal positivo como filtro único trocaria o lugar do falso negativo, não o
+eliminaria ("Clobazam dosagem: 10", "SOLUCAO P/ INFUSAO"). O desenho é o
+desempate com a blocklist, que se corrigem mutuamente:
+- molécula casa + **marcador farmacêutico** → **ACHADO**;
+- molécula casa + marcador de DIAGNÓSTICO e NÃO farmacêutico → **EXCLUÍDO**
+  (exame — "Antibiograma", "IGE - DOSAGEM");
+- molécula casa + nenhum dos dois → **ACHADO** (mantém — "Clobazam dosagem:
+  10", "SOLUCAO P/ INFUSAO" sobrevivem).
+O marcador farmacêutico também RESGATA descrição que a blocklist pegaria
+errado (DEXAMETASONA/"EXAME"). Marcadores a ampliar com o que a medição mostrou
+faltando: formas (SOLUCAO P/ INFUSAO, SOL INJ, PO LIOFILIZADO, SUSPENSAO,
+EMULSAO, COLIRIO, SERINGA PREENCHIDA, FRASCO-AMPOLA, BOLSA, GOTAS, SACHE) e
+dose sem unidade quando precedida de "DOSAGEM:"/"CONCENTRACAO:" (a re-medir).
+
+**Regra de exclusão medida (Q2b, 31/08/2026):** o conjunto que a regra
+realmente remove é "diag E não-farm" — 9.230 descrições no corpus (16,8%),
+**0** em `pncp_cruzamentos` (não-vazias) e 30 em `pncp_prospeccao` (5,1%).
+Amostra 20 de cada: **todas exames legítimos, nenhum medicamento derrubado**.
+Padrão de método adotado: toda regra que REMOVE exige amostra do removido, não
+só do adicionado.
+
+**Faixa COMPONENTE — TAREFA FUTURA (descartada da §2.5 em 31/08/2026):**
+"componente de combinação" mediu **7.829 pares** (4.158 com o 1º ativo) —
+quase o dobro de "nova", mas com ruído não homogêneo: FATOR/PROTEÍNA/
+COAGULAÇÃO (moléculas de serviço) saem por exclusão, MAS o caso
+CARBIDOPA;ENTACAPONA;LEVODOPA × "BENSERAZIDA 50MG + LEVODOPA 200MG" é
+equivalência de PRODUTO (combinação legítima e diferente da nossa) — exige
+desenho e validação próprios. **Hipótese já escrita:** excluir moléculas de
+serviço + exigir que a descrição não declare outra combinação. A §2.5 entrega
+**NOVA (4.451)** e **RELACIONADA (339)**, que estão limpas.
 
 **Correção:** tabela `moleculas_sinonimos` (DCB + sal + nome comercial + erros
 de grafia recorrentes), alimentada a partir do que a REME e o catálogo de
