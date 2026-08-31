@@ -451,7 +451,14 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
 
     `apenas_abertos` troca a busca completa pelo filtro `recebendo_proposta` do
     próprio portal — muito mais rápido, e o único caminho viável quando a lista
-    de moléculas tem centenas de itens.
+    de moléculas tem centenas de itens. Nesse modo `dias` e `categorias` são
+    IGNORADOS (buscar_em_aberto só usa `status=recebendo_proposta` e
+    `tipos_documento="edital"`); a tela desabilita o seletor de período (U1).
+
+    `limite_moleculas` corta a lista de moléculas em ordem ALFABÉTICA
+    (`sorted(limpo)[:limite]` em `moleculas_de`). Com limite menor que o total,
+    só o início do alfabeto é varrido — não é rodízio (U4, ponto fixo
+    conhecido).
 
     `estrito` liga a conferência item a item: mais lento, mas descarta o edital
     que a busca trouxe por relevância difusa sem citar a molécula em item algum.

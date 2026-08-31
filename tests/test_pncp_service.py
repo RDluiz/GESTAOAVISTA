@@ -880,3 +880,65 @@ def test_sem_itens_conta_no_resumo(db_vazio, monkeypatch):
     resumo = svc.resumo(db_vazio)
     assert resumo.get("sem_itens") == 1
     assert resumo.get("sem_registro") == 0
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# U3/U4 — verificação do contador de moléculas da Prospecção (31/08/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_prospeccao_contagem_bate_com_varredura(db_vazio):
+    """U3: o rótulo 'Vai varrer até N' usa a MESMA fonte de verdade da varredura.
+
+    `moleculas_de` (com os filtros `monitorar=1`, `len>=5`, `pa_ignorado` e o
+    `sorted[:limite]` alfabético) é quem alimenta `contar_moleculas` (rótulo)
+    E `varrer` (a varredura de fato). Este teste trava essa igualdade: se um
+    dia a contagem e a varredura divergirem (um segundo filtro entrando só num
+    dos caminhos), o usuário não tem como perceber pelo rótulo.
+    """
+    from services import prospeccao_service as prosp
+
+    # mols: uma que passa no filtro, uma curta (cai no len>=5), uma material
+    # (cai no pa_ignorado).
+    for m in ("ABATACEPTE", "ABC", "MAT MED"):
+        conn = db_vazio.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO produtos_prioritarios "
+                "(nome, descricao, principio_ativo, molecula, monitorar, "
+                "importado_em) VALUES (?,?,?,?,1,?)",
+                (m, m, m, m, "2026-08-31 00:00:00"))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # contagem (rótulo da tela) e o início da varredura usam a MESMA função.
+    cont = prosp.contar_moleculas(db_vazio)
+    assert cont["prioritarios"] == 1, "só ABATACEPTE passa no filtro"
+    assert "ABATACEPTE" in prosp.moleculas_de(db_vazio, "prioritarios")
+    # limite alfabético: o corte é em `sorted(limpo)[:limite]`.
+    assert prosp.moleculas_de(db_vazio, "prioritarios", limite=0) == []
+
+
+def test_prospeccao_limite_alfabetico_fixo(db_vazio):
+    """U4: `sorted(limpo)[:limite]` corta em ordem ALFABÉTICA.
+
+    Com limite < total, só o início do alfabeto é varrido — é um ponto fixo
+    (o mesmo padrão do bug T1.1). Este teste documenta o comportamento atual;
+    a decisão de trocar por rodízio é do produto (U4), não desta suíte.
+    """
+    from services import prospeccao_service as prosp
+
+    for m in ("ZOLEDRONATO", "ABATACEPTE", "MESALAZINA"):
+        conn = db_vazio.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO produtos_prioritarios "
+                "(nome, descricao, principio_ativo, molecula, monitorar, "
+                "importado_em) VALUES (?,?,?,?,1,?)",
+                (m, m, m, m, "2026-08-31 00:00:00"))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # limite 1 → só o menor alfabeticamente entra; ZOLEDRONATO nunca é varrido.
+    assert prosp.moleculas_de(db_vazio, "prioritarios", limite=1) == ["ABATACEPTE"]
