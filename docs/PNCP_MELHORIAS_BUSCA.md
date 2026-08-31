@@ -12,6 +12,16 @@ documentada com medição (99% dos achados não citam o princípio ativo no obje
 O que este documento ataca é **cobertura**, **custo por achado** e **fragilidade
 de contrato**, nessa ordem.
 
+> **PRINCÍPIO — o índice de itens da `/api/search/` é o ativo central do
+> sistema.** Ele faz o casamento por molécula do lado do PNCP, contra o
+> conteúdo dos **itens** — que é onde o medicamento está (99% dos editais não
+> citam a molécula no objeto; nota 7 do `pncp_api.py`). Todo desenho que tira a
+> molécula do `q` transfere esse trabalho para o nosso lado e custa uma ordem
+> de grandeza mais. Verificado três vezes em 31/08/2026: lote de moléculas
+> (AND estrito, recall 0% — 2.2a), busca por órgão (200–800 editais/órgão, ~90%
+> fora do ramo — 2.2b), ingestão nacional por data (mesmo custo, escala maior —
+> 2.8). **Antes de propor qualquer mudança no eixo da busca, releia isto.**
+
 ---
 
 ## 1. Como a busca funciona hoje
@@ -137,7 +147,9 @@ chamada manual antes de confiar em leitura de ata via `q` puro.
 
 **Consequência:** T2.2 **CANCELADA** (decisão de 31/08/2026). A varredura
 segue no eixo par órgão × molécula — o cache da T2.1 já elimina a repetição do
-mesmo edital (2.3). O valor de escala da Onda 2 está na T2.3 (2.8).
+mesmo edital (2.3). O ganho de escala da Onda 2 já está entregue: a T2.1
+(2.3). (A T2.3, candidata a "segundo eixo", também foi medida e rejeitada —
+ver 2.8.)
 
 ### 2.3 A mesma lista de itens é baixada várias vezes
 **Impacto: alto. Esforço: médio.**
@@ -261,21 +273,49 @@ ficou meses invisível.
 4. Registrar no código a **data da última validação ao vivo** de cada contrato —
    o cabeçalho do `pncp_api.py` já faz isso (2026-07-27) e é o padrão a manter.
 
-### 2.8 Janela de data: sem filtro no servidor, `dias=730` baixa tudo
-**Impacto: médio. Esforço: médio.**
+### 2.8 Ingestão incremental diária pela `/consulta/v1/contratacoes/publicacao` — TESTADO E REJEITADO
+**ACHADO NEGATIVO (31/08/2026). Premissa original: impacto médio, esforço médio.**
 
-A `/api/search/` não filtra por data (documentado no cabeçalho do módulo); o
-código compensa com `ordenacao=-data` e parada antecipada, o que resolve bem
-para janelas que terminam **hoje**. Para janela histórica (`date_end` no
-passado) todas as páginas mais novas são baixadas e descartadas.
+A premissa deste item era: a `/api/search/` "desperdiça" em janela histórica
+(`date_end` no passado), então a `/consulta/v1` — que tem filtro real de data —
+seria a peça de uma ingestão incremental diária. **A premissa estava errada**;
+é o terceiro erro da mesma família nesta onda (com o 2.2 e o "gargalo de
+buscas").
 
-A `/consulta/v1/contratacoes/publicacao` **tem** filtro real de data
-(`dataInicial`/`dataFinal` sem separador, `codigoModalidadeContratacao`
-obrigatório, resposta no campo `data`). Ela foi removida deste projeto (nota 4
-do cabeçalho) porque a implementação antiga lia só a página 1 de ~1.985 — mas o
-defeito era a paginação, não o endpoint. Ela é a peça certa para **ingestão
-incremental diária**: baixar a janela do dia uma vez, indexar local, e deixar a
-`/search/` só para busca por palavra-chave sob demanda.
+**A constatação verificável:** toda janela do sistema termina **hoje**:
+
+| Chamada | `date_start` | `date_end` |
+|---|---|---|
+| `pncp_service.varrer(dias=365)` | `hoje - 365d` | **`hoje`** |
+| `prospeccao_service.varrer(dias=730)` | `hoje - 730d` | **`hoje`** |
+| `varrer_item(dias=730)` | `hoje - 730d` | **`hoje`** |
+| `buscar_em_aberto` | `hoje - 30d` | **`hoje`** |
+
+(Únicos `date_end` no passado: exemplos e fixtures de teste.) Para janela que
+termina hoje, `ordenacao=-data` + parada antecipada — exatamente o que
+`_run_query` faz — já resolve sem baixar nada além da janela. O desperdício
+descrito só ocorre com `date_end` no passado, e o sistema nunca faz isso. **A
+T2.3 consertaria um problema inexistente.**
+
+Há ainda duas objeções de desenho independentes:
+
+- **Q1 — "índice local via cache T2.1" é a T2.2 em escala nacional.** Baixar as
+  publicações de D-1 do Brasil inteiro e abrir `listar_itens` de cada
+  contratação nova são milhares de downloads por dia, de todos os órgãos do
+  país, quase todos fora do nosso ramo — o mesmo erro de contornar o índice de
+  itens da API, agora sem nem o recorte de órgão.
+- **Q2 — uma tabela de metadados de publicação não responde pergunta nenhuma.**
+  Sem os itens, o índice não sabe quais contratações contêm nossas moléculas; a
+  varredura continua dirigida pelas buscas órgão × molécula na `/search/`, que
+  já trazem o que precisam. Schema novo + código de manutenção para zero ganho.
+
+**Situação da `/consulta/v1`:** continua documentada como contrato válido (R5:
+camelCase, datas sem separador, `codigoModalidadeContratacao` obrigatório,
+resposta no campo `data`) e **pode ser útil no futuro como failover** da
+`/search/`. Mas hoje não resolve problema nenhum que exista.
+
+**Consequência:** T2.3 **CANCELADA** (31/08/2026). A `/api/search/` é o eixo —
+ver o PRINCÍPIO no topo deste documento.
 
 ### 2.9 Qualidade de dado: achados sem número de controle
 **Impacto: baixo. Esforço: baixo.**
@@ -347,8 +387,10 @@ vazio), então o critério de aceite correto é:
 6. ~~Inverter o eixo da varredura de cruzamentos para **por órgão** (2.2).~~
    **CANCELADA** (31/08/2026 — achado negativo, ver 2.2: o modo por órgão é
    mais caro, não menos, e a premissa do gargalo de buscas estava errada).
-7. Ingestão incremental diária pela `/consulta/v1/contratacoes/publicacao`, com
-   paginação correta (2.8).
+7. ~~Ingestão incremental diária pela `/consulta/v1/contratacoes/publicacao`,
+   com paginação correta (2.8).~~ **CANCELADA** (31/08/2026 — achado negativo,
+   ver 2.8: toda janela do sistema termina hoje; o problema descrito não
+   existe).
 
 ### Onda 3 — recall e resiliência
 8. Segunda fonte Compras.gov.br: contratações (failover + Dispensa real), ARP e
