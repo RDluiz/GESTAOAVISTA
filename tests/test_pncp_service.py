@@ -74,12 +74,12 @@ def test_rodizio_varre_tudo_antes_de_repetir(db_vazio):
     """Rodízio de limite=3 sobre 7 alvos: a união cresce até esgotar a
     carteira (rodada 2 = 6 de 7), e a repetição só começa DEPOIS — nunca
     enquanto há alvo não-varrido (o critério do aceite T1.1)."""
-    pares = [(f"{i:014d}", f"MEDICAMENTO {i}", float(i)) for i in range(1, 8)]
+    pares = [(f"{i:014d}", f"PRODUTO {i}", float(i)) for i in range(1, 8)]
     _montar_contratos(db_vazio, pares)
 
     vistos: set = set()
     limite = 3
-    todos = {(f"{i:014d}", f"MEDICAMENTO {i}") for i in range(1, 8)}
+    todos = {(f"{i:014d}", f"PRODUTO {i}") for i in range(1, 8)}
     for dia in range(1, 4):
         df = svc.listar_alvos(db_vazio, escopo="todos", limite=limite, ordem="rodizio")
         assert len(df) == limite
@@ -148,7 +148,7 @@ def test_hibrido_valor_diario_e_cauda_rotativa(db_vazio):
       (b) os alvos da CAUDA (rodízio) NÃO se repetem entre rodadas;
       (c) nenhum alvo duplicado DENTRO da mesma rodada.
     """
-    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"PRODUTO {i}", float(i))
                                  for i in range(1, 9)])   # vl 1..8
     limite, fatia = 5, 2
     rodadas = []
@@ -165,15 +165,15 @@ def test_hibrido_valor_diario_e_cauda_rotativa(db_vazio):
 
     # (a) os 2 de maior valor (8 e 7) estão em TODAS as rodadas.
     for dia, atuais in enumerate(rodadas, start=1):
-        assert ("00000000000008", "MEDICAMENTO 8") in atuais, f"rodada {dia}"
-        assert ("00000000000007", "MEDICAMENTO 7") in atuais, f"rodada {dia}"
+        assert ("00000000000008", "PRODUTO 8") in atuais, f"rodada {dia}"
+        assert ("00000000000007", "PRODUTO 7") in atuais, f"rodada {dia}"
 
     # (b) a cauda (1..6) não repete entre rodadas — em 3 rodadas, 6 distintos.
     cauda_vista = set()
     for atuais in rodadas:
         cauda_vista |= {par for par in atuais
-                        if par not in {("00000000000008", "MEDICAMENTO 8"),
-                                       ("00000000000007", "MEDICAMENTO 7")}}
+                        if par not in {("00000000000008", "PRODUTO 8"),
+                                       ("00000000000007", "PRODUTO 7")}}
     assert len(cauda_vista) == 6, f"cauda repetiu: {cauda_vista}"
 
 
@@ -184,7 +184,7 @@ def test_hibrido_overlap_nao_encolhe_orcamento(db_vazio):
     por nunca-varrido primeiro). A dedup não pode deixar vaga vazia — o total
     devolvido tem que ser EXATAMENTE `limite`, sem duplicado intra-rodada.
     """
-    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"PRODUTO {i}", float(i))
                                  for i in range(1, 9)])   # vl 1..8
     limite, fatia = 5, 2
     # Rodada 1: 8 e 7 (top valor) nunca-varridos → o rodízio também os
@@ -201,7 +201,7 @@ def test_hibrido_overlap_nao_encolhe_orcamento(db_vazio):
 def test_hibrido_fatia_valor_maior_que_limite(db_vazio):
     """A1.2 (aceite): fatia_valor > limite nunca produz head(-N) do pandas
     (que devolve 'tudo menos os últimos N') — o total é exatamente `limite`."""
-    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"PRODUTO {i}", float(i))
                                  for i in range(1, 4)])
     df = svc.listar_alvos_hibrido(db_vazio, escopo="todos",
                                   limite=2, fatia_valor=10)
@@ -942,3 +942,69 @@ def test_prospeccao_limite_alfabetico_fixo(db_vazio):
 
     # limite 1 → só o menor alfabeticamente entra; ZOLEDRONATO nunca é varrido.
     assert prosp.moleculas_de(db_vazio, "prioritarios", limite=1) == ["ABATACEPTE"]
+
+
+def test_vocabulario_excluidos_remove_das_origens(db_vazio):
+    """D3: as entradas excluídas do vocabulário somem das três origens.
+
+    Remoção por LISTA DE EXCLUSÃO (estilo NAO_MEDICAMENTOS, com app_meta) —
+    nunca DELETE nos dados ("MEDICAMENTO n" são vendas reais; só o campo é
+    inútil). Aplica em `moleculas_de` (prospecção) e `listar_alvos` (PNCP).
+    """
+    from services import prospeccao_service as prosp
+
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO produtos_prioritarios "
+            "(nome, descricao, principio_ativo, molecula, monitorar, "
+            "importado_em) VALUES (?,?,?,?,1,?)",
+            ("MEDICAMENTO 4", "MEDICAMENTO 4", "MEDICAMENTO 4",
+             "MEDICAMENTO 4", "2026-08-31 00:00:00"))
+        conn.commit()
+    finally:
+        conn.close()
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO contratos (cnpj, principio_ativo, orgao, uf_cliente, "
+            "contrato, descricao, vl_total, vigencia, data_contrato) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("22222222222222", "MEDICAMENTO 4", "ORGÃO X", "PB",
+             "CT-1", "COMPRA", 1.0, "2026-12-31", "2026-01-01"))
+        conn.commit()
+    finally:
+        conn.close()
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO reme_itens (dcb_base, importado_em) VALUES (?, ?)",
+            ("AGULHA PARA CANETA APLICADORA DE INSULINA", "2026-08-31 00:00:00"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # some de prospeccao (moleculas_de -> contar_moleculas)
+    assert "MEDICAMENTO 4" not in prosp.moleculas_de(db_vazio, "contratos")
+    assert "MEDICAMENTO 4" not in prosp.moleculas_de(db_vazio, "prioritarios")
+    assert "AGULHA PARA CANETA APLICADORA DE INSULINA" not in \
+        prosp.moleculas_de(db_vazio, "reme")
+
+    # some de listar_alvos (varredura do PNCP) e dos NOSSOS (termos)
+    assert "MEDICAMENTO 4" not in list(svc.tokens_nossos(db_vazio))
+    # um contrato DENTRO do escopo + um excluído: o excluído some do df.
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO contratos (cnpj, principio_ativo, orgao, uf_cliente, "
+            "contrato, descricao, vl_total, vigencia, data_contrato) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("33333333333333", "DIPIRONA", "ORGÃO Y", "PB",
+             "CT-2", "COMPRA", 1.0, "2026-12-31", "2026-01-01"))
+        conn.commit()
+    finally:
+        conn.close()
+    df = svc.listar_alvos(db_vazio, escopo="todos", limite=100)
+    assert not df.empty
+    assert "DIPIRONA" in set(df["principio_ativo"])
+    assert (df["principio_ativo"] == "MEDICAMENTO 4").sum() == 0

@@ -146,6 +146,57 @@ def pa_ignorado(principio_ativo, db=None, lista: frozenset | None = None) -> boo
         return True
     return ident in (lista if lista is not None else _nao_medicamentos(db))
 
+
+#: Entradas do vocabulário curado que NÃO são princípio ativo (decisão
+#: 31/08/2026, D3). "MEDICAMENTO n" e "NC" vêm de contratos.principio_ativo
+#: (vendas REAIS — só o campo é inútil) e os demais são material/dispositivo.
+#: Remoção por LISTA DE EXCLUSÃO, nunca DELETE nos dados. LITIO, MAGNESIO,
+#: SODIO, BICARBONATO, AGUA PARA INJETAVEIS e RINGER+LACTATO NÃO estão aqui:
+#: são medicamentos de verdade — o problema é a palavra solta, e o remédio é
+#: regra de casamento (forma salina completa), que vai com a §2.5.
+VOCABULARIO_EXCLUIDOS = (
+    "MEDICAMENTO 1", "MEDICAMENTO 2", "MEDICAMENTO 3", "MEDICAMENTO 4",
+    "MEDICAMENTO 5", "MEDICAMENTO 6", "MEDICAMENTO 7", "NC",
+    "AGULHA PARA CANETA APLICADORA DE INSULINA",
+    "CANETA PARA APLICACAO DE INSULINA",
+    "GEL LUBRIFICANTE",
+    "LANCETAS PARA PUNCAO DIGITAL",
+    "PRESERVATIVO EXTERNO", "PRESERVATIVO INTERNO",
+    "SERINGAS COM AGULHA ACOPLADA PARA APLICACAO DE INSULINA",
+    "TIRAS REAGENTES DE MEDIDA DE GLICEMIA CAPILAR",
+)
+
+#: Termos extras via app_meta, separados por ";".
+META_VOCABULARIO_EXCLUIDOS = "pncp_vocabulario_excluidos"
+
+
+def _vocabulario_excluidos(db=None) -> frozenset:
+    """Conjunto de identificadores excluídos do vocabulário (D3)."""
+    termos = list(VOCABULARIO_EXCLUIDOS)
+    if db is not None:
+        try:
+            conn = db.get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT valor FROM app_meta WHERE chave=?",
+                    (META_VOCABULARIO_EXCLUIDOS,)).fetchone()
+            finally:
+                conn.close()
+            if row and row[0]:
+                termos += re.split(r"[;,\n]+", str(row[0]))
+        except Exception:
+            pass
+    return frozenset(t for t in (_ident(x) for x in termos) if t)
+
+
+def vocab_ignorado(principio_ativo, db=None,
+                   lista: frozenset | None = None) -> bool:
+    """O princípio ativo é uma entrada excluída do vocabulário (D3)?"""
+    ident = _ident(principio_ativo)
+    if not ident:
+        return False
+    return ident in (lista if lista is not None else _vocabulario_excluidos(db))
+
 STATUS_ABERTO = "ABERTO"               # 🔵 proposta em aberto — dá para disputar
 STATUS_NOSSO = "NOSSO"                 # 🟢 o contrato novo ficou conosco
 STATUS_CONCORRENTE = "CONCORRENTE"     # 🔴 o contrato novo ficou com outro
@@ -621,6 +672,9 @@ def listar_alvos(
     # Material médico não é medicamento: descartado antes de virar consulta.
     ignorados = _nao_medicamentos(db)
     df = df[~df["principio_ativo"].map(lambda p: pa_ignorado(p, lista=ignorados))]
+    # Entradas excluídas do vocabulário (D3): "MEDICAMENTO n", NC, material.
+    excluidos = _vocabulario_excluidos(db)
+    df = df[~df["principio_ativo"].map(lambda p: vocab_ignorado(p, lista=excluidos))]
 
     if principio_ativo:
         grupos = grupos_de_termos(principio_ativo)

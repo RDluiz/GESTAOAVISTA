@@ -35,7 +35,8 @@ import pandas as pd
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, _formatar_cnpj,
     classificar_fornecedor, tokens_nossos, raizes_nossas, link_por_controle,
-    pa_ignorado, grupos_de_termos, bate_algum_grupo, verificar_saude_busca,
+    pa_ignorado, vocab_ignorado, grupos_de_termos, bate_algum_grupo,
+    verificar_saude_busca,
 )
 
 logger = logging.getLogger("oncoprod.prospeccao")
@@ -92,9 +93,9 @@ def moleculas_de(db, fonte: str, ufs: list[str] | None = None,
         conn.close()
 
     # Mesmo descarte das outras varreduras: material médico e termos curtos
-    # demais não servem como palavra-chave.
+    # demais não servem como palavra-chave. Vocabulário excluído (D3) idem.
     limpo = {m for m in (_norm(x) for x in bruto)
-             if len(m) >= 5 and not pa_ignorado(m)}
+             if len(m) >= 5 and not pa_ignorado(m) and not vocab_ignorado(m)}
     return sorted(limpo)[:int(limite)]
 
 
