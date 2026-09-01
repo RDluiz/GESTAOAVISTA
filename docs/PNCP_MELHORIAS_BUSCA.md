@@ -298,14 +298,18 @@ mesmo gerador relaxado:
 | COMPONENTE | 7.829 | 12.419 | +59% (1º ativo 4.158) |
 
 **Veredito:** a hipótese da §2.10 se confirma — os números de 31/08 estavam
-subestimados; o corpus real é 2,68× maior. O desenho adotado (SAL/ÉSTER nos
-dois lados + D2 + faixa RELACIONADA) **continua sustentado** pela evidência
-nova: **NOVA e RELACIONADA CRESCERAM (+80% e +49%)** — o desenho entregaria
-mais, não menos. A queda de "atual" (−11%) vem da mudança de distribuição
-do corpus (antes: muitos itens repetidos de 100-truncadas; agora: listas
-reais, mais diversas) — o matcher atual acha MENOS do que se achava, o que
-reforça o valor do gerador. Os números de 31/08 ficam como "medição sobre
-corpus truncado"; **os valores finais do portão de ganho são os de 01/09**.
+subestimados. **O corpus BRUTO do cache cresceu de 63.288 → 147.968
+(×2,34), e o corpus pós-exclusão D2 de 55.048 → 117.964 (×2,14)** — são
+dois denominadores, e cada um com o seu ANTES/DEPOIS (o "×2,68" da primeira
+versão misturava os dois e está descartado). O desenho adotado (SAL/ÉSTER
+nos dois lados + D2 + faixa RELACIONADA) **continua sustentado** pela
+evidência nova: **NOVA e RELACIONADA CRESCERAM (+80% e +49%)** — o desenho
+entregaria mais, não menos. A queda de "atual" (−11%) vem da mudança de
+distribuição do corpus (antes: muitos itens repetidos de 100-truncadas;
+agora: listas reais, mais diversas) — o matcher atual acha MENOS do que se
+achava, o que reforça o valor do gerador. Os números de 31/08 ficam como
+"medição sobre corpus truncado"; **os valores finais do portão de ganho são
+os de 01/09**.
 
 **Boa notícia sobre a descrição vazia (31/08/2026):** as 1.166 linhas de
 `pncp_cruzamentos` sem `descricao_item` NÃO são bug — são 1.000 `SEM_REGISTRO`
@@ -334,6 +338,13 @@ realmente remove é "diag E não-farm" — 9.230 descrições no corpus (16,8%),
 Amostra 20 de cada: **todas exames legítimos, nenhum medicamento derrubado**.
 Padrão de método adotado: toda regra que REMOVE exige amostra do removido, não
 só do adicionado.
+
+**Q2b re-medida sobre o corpus corrigido (01/09/2026, T2.5.4):** 21.391
+removidas (14,5% dos 147.968 — volume absoluto maior, proporção menor).
+Amostra 20: **todas exames legítimos (DOSAGEM DE..., PESQUISA DE ANTICORPOS,
+EXAME...), nenhum medicamento derrubado**. `pncp_cruzamentos` (não-vazias):
+0 removidas; `pncp_prospeccao`: 34 (3,3% — só itens "sem itens"). A regra de
+exclusão **segue segura** — o padrão da amostra do removido foi mantido.
 
 **Faixa COMPONENTE — TAREFA FUTURA (descartada da §2.5 em 31/08/2026):**
 "componente de combinação" mediu **7.829 pares** (4.158 com o 1º ativo) —
