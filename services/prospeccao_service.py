@@ -35,7 +35,8 @@ import pandas as pd
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, _formatar_cnpj,
     classificar_fornecedor, tokens_nossos, raizes_nossas, link_por_controle,
-    pa_ignorado, grupos_de_termos, bate_algum_grupo, verificar_saude_busca,
+    pa_ignorado, vocab_ignorado, grupos_de_termos, bate_algum_grupo,
+    verificar_saude_busca,
 )
 
 logger = logging.getLogger("oncoprod.prospeccao")
@@ -92,9 +93,9 @@ def moleculas_de(db, fonte: str, ufs: list[str] | None = None,
         conn.close()
 
     # Mesmo descarte das outras varreduras: material médico e termos curtos
-    # demais não servem como palavra-chave.
+    # demais não servem como palavra-chave. Vocabulário excluído (D3) idem.
     limpo = {m for m in (_norm(x) for x in bruto)
-             if len(m) >= 5 and not pa_ignorado(m)}
+             if len(m) >= 5 and not pa_ignorado(m) and not vocab_ignorado(m)}
     return sorted(limpo)[:int(limite)]
 
 
@@ -104,9 +105,15 @@ def contar_moleculas(db, ufs: list[str] | None = None) -> dict:
             for f in (FONTE_CONTRATOS, FONTE_PRIORITARIOS, FONTE_REME)}
 
 
-def _cliente():
+def _cliente(db=None):
     if not PNCP_DISPONIVEL:
         raise RuntimeError("Cliente PNCP indisponível.")
+    if db is not None:
+        # Com banco, injeta o provider de cache de itens (T2.1) — a
+        # prospecção baixa itens no confirmar_moleculas_nos_itens e no
+        # buscar_item_origem.
+        from .pncp_service import _cliente_com_cache
+        return _cliente_com_cache(db)
     from pncp_api import PNCPClient          # type: ignore
     return PNCPClient()
 
@@ -120,9 +127,14 @@ def _cliente():
 _TIMEOUT_INTERATIVO = 8
 
 
-def _cliente_rapido():
+def _cliente_rapido(db=None):
     if not PNCP_DISPONIVEL:
         raise RuntimeError("Cliente PNCP indisponível.")
+    if db is not None:
+        # Com banco, injeta o provider de cache de itens (T2.1) — o
+        # buscar_item_origem baixa itens sob demanda.
+        from .pncp_service import _cliente_com_cache
+        return _cliente_com_cache(db)
     from pncp_api import PNCPClient          # type: ignore
     return PNCPClient(timeout=_TIMEOUT_INTERATIVO)
 
@@ -239,7 +251,8 @@ def _linha(item: dict, molecula: str, clientes: set, pares: set,
 _RE_CONTROLE = re.compile(r"^(\d{14})-\d+-(\d+)/(\d{4})")
 
 
-def buscar_item_origem(molecula: str, numero_controle: str) -> dict | None:
+def buscar_item_origem(molecula: str, numero_controle: str,
+                       db=None) -> dict | None:
     """Busca ao vivo, no PNCP, o item de uma compra que NÃO está entre os
     achados já varridos.
 
@@ -268,7 +281,7 @@ def buscar_item_origem(molecula: str, numero_controle: str) -> dict | None:
         return None
 
     try:
-        with _cliente_rapido() as client:
+        with _cliente_rapido(db) as client:
             produtos = client.listar_itens(cnpj, ano, sequencial)
             if not produtos:
                 return None
@@ -439,7 +452,14 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
 
     `apenas_abertos` troca a busca completa pelo filtro `recebendo_proposta` do
     próprio portal — muito mais rápido, e o único caminho viável quando a lista
-    de moléculas tem centenas de itens.
+    de moléculas tem centenas de itens. Nesse modo `dias` e `categorias` são
+    IGNORADOS (buscar_em_aberto só usa `status=recebendo_proposta` e
+    `tipos_documento="edital"`); a tela desabilita o seletor de período (U1).
+
+    `limite_moleculas` corta a lista de moléculas em ordem ALFABÉTICA
+    (`sorted(limpo)[:limite]` em `moleculas_de`). Com limite menor que o total,
+    só o início do alfabeto é varrido — não é rodízio (U4, ponto fixo
+    conhecido).
 
     `estrito` liga a conferência item a item: mais lento, mas descarta o edital
     que a busca trouxe por relevância difusa sem citar a molécula em item algum.
@@ -482,7 +502,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     # que o atalho é usado, e não fica escondida numa caixa opcional.
     confere_depois = bool(apenas_abertos)
 
-    with _cliente() as client:
+    with _cliente(db) as client:
         for i, mol in enumerate(alvos, start=1):
             if parar():
                 interrompido = True

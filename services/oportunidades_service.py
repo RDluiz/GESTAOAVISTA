@@ -39,9 +39,14 @@ SEARCH_URL = "https://pncp.gov.br/api/search/"
 STATUS_ABERTO_API = "recebendo_proposta"
 
 
-def _cliente():
+def _cliente(db=None):
     if not PNCP_DISPONIVEL:
         raise RuntimeError("Cliente PNCP indisponível.")
+    if db is not None:
+        # Com banco, injeta o provider de cache de itens (T2.1) — o
+        # confirmar_moleculas_nos_itens baixa itens por edital.
+        from .pncp_service import _cliente_com_cache
+        return _cliente_com_cache(db)
     from pncp_api import PNCPClient          # type: ignore
     return PNCPClient()
 
@@ -321,7 +326,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     brutos = 0
     interrompido = False
 
-    with _cliente() as client:
+    with _cliente(db) as client:
         for i, m in enumerate(alvos, start=1):
             if parar():
                 interrompido = True

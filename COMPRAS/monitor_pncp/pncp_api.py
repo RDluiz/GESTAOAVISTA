@@ -58,6 +58,21 @@ cada uma corrige um comportamento verificado da API:
          homologada, valor unitário homologado, porte da empresa
        - `/contratos/{ano}/{seq}` → fornecedor do contrato/empenho e vigência
      Custam 1 a 2 requisições por resultado, então são opcionais.
+
+ 10. Paginação de `/orgaos/{cnpj}/compras/{ano}/{seq}/itens` e `/atas`
+     (validado ao vivo em 2026-09-01, chave 05461142000170-2026-52):
+       - `/itens` devolve uma LISTA PURA — sem `totalRegistros`/`totalPaginas`.
+         `pagina=2` funciona (página 1 com 100 → página 2 com 45). O servidor
+         aceita `tamanhoPagina` até 5000, mas devolve no máximo o total real
+         da contratação (145 idênticos em 200/500/1000/2000/5000) — não existe
+         teto de servidor observável; listas longas precisam do laço.
+       - `/atas` devolve um DICT com `data`, `totalRegistros` e
+         `totalPaginas`; `pagina` fora do total responde HTTP 400 (fora do
+         range NÃO é erro — é sinal de fim da coleção).
+       - A condição de parada, então, é POR TOTAL nas atas e POR PÁGINA
+         MENOR que a pedida nos itens (ver `coletar_paginado`). O tamanho de
+         página padrão é 500 (conservador; 5000 validado) — o anti-padrão
+         era pedir 100 SEM laço, não o tamanho em si.
 """
 
 from __future__ import annotations
@@ -94,6 +109,17 @@ SEARCH_PAGE_SIZE = 1000
 SEARCH_MAX_OFFSET = 10_000
 #: Máximo aceito por `tamanhoPagina` na /api/consulta/ (testado: 100 → 400).
 CONSULTA_PAGE_SIZE = 50
+
+#: Tamanho de página das listas de itens/atas (`tamanhoPagina`).
+#: Validado ao vivo em 2026-09-01: 5000 aceito pelo servidor. 500 é escolha
+#: conservadora (a maioria das contratações resolve em 1 requisição; o laço
+#: cobre as que passam) — não é limite da API, e o laço+guarda continuam
+#: obrigatórios para qualquer valor.
+ITENS_PAGE_SIZE = 500
+#: Teto de páginas por coleção (defesa contra fonte de terceiro com bug de
+#: paginação — nunca laço infinito). 10 × 500 = 5.000 itens por contratação.
+#: Ao atingir, `coletar_paginado` sinaliza `truncado=True` (log + flag).
+ITENS_MAX_PAGINAS = 10
 
 #: Tipos de documento realmente suportados pela /api/search/.
 TIPOS_DOCUMENTO_VALIDOS = ("edital", "ata", "contrato")
@@ -434,6 +460,82 @@ class ProgressReporter:
 
 # ── Cliente ──────────────────────────────────────────────────────────────────
 
+#: Chamada de página única de uma coleção paginada do PNCP. Devolve
+#: `(pagina, total)` — `pagina` como o cliente monta (dict DTO ou lista);
+#: `total` como a API informa (int) ou -1 quando a resposta NÃO traz total.
+PaginaCall = Callable[[int, int], tuple[Any, int]]
+
+
+def coletar_paginado(
+    chamar: PaginaCall,
+    url: str,
+    tamanho_pagina: int = ITENS_PAGE_SIZE,
+    max_paginas: int = ITENS_MAX_PAGINAS,
+) -> tuple[list[dict], bool]:
+    """GUARDA DE MÉTODO — toda coleção paginada passa por aqui (T2.5.1).
+
+    A regra que fica é maior que o bug do teto de 100: **uma coleção cujo
+    tamanho é exatamente igual ao `tamanhoPagina` pedido JAMAIS é tratada
+    como completa** (a assinatura estatística do truncamento: distribuição
+    natural não tem teto exato).
+
+    Regras de parada, conforme o contrato real validado em 2026-09-01
+    (nota 10 do cabeçalho):
+
+      · `total >= 0` (dict com totalRegistros/totalPaginas — /atas): páginas
+        até o total informado. A guarda também vale aqui: se a última página
+        vier cheia e o total disser que acabou, o total vence, mas um
+        `len == tamanho_pagina` na última página sinaliza truncado (defesa
+        em profundidade contra total mentiroso).
+      · `total < 0` (lista pura — /itens): para quando uma página vier
+        MENOR que a pedida. Página cheia ⇒ há mais (a guarda).
+        Um HTTP 400 fora do range NÃO é erro — é fim de coleção: devolve o
+        que já foi acumulado (o servidor rejeita página além do total).
+      · Teto de páginas (`max_paginas`): nunca laço infinito contra fonte de
+        terceiro. Ao bater, `logger.warning` + `truncado=True` — o chamador
+        decide o destino da flag; nunca parada silenciosa.
+
+    Devolve `(lista_acumulada, truncado)`. Em falha de rede/HTTP na página 1
+    (≠ 400 fora do range), devolve `([], False)` — o mesmo "[] em qualquer
+    falha" que `listar_itens` sempre teve.
+    """
+    acumulado: list[dict] = []
+    for pagina in range(1, max_paginas + 1):
+        try:
+            corpo, total = chamar(pagina, tamanho_pagina)
+        except Exception as e:
+            if not acumulado:
+                return [], False
+            logger.warning("Página %s de %s falhou (%s) — devolvendo %s itens "
+                           "acumulados (T2.5.1).", pagina, url, e, len(acumulado))
+            return acumulado, True
+        if corpo is None:
+            # HTTP ≠ 200 (exceto 400 fora do range, tratado dentro de chamar).
+            if not acumulado:
+                return [], False
+            logger.warning("Fim de %s: página %s veio sem corpo após %s itens "
+                           "acumulados (T2.5.1).", url, pagina, len(acumulado))
+            return acumulado, True
+        if total < 0:
+            # Lista pura (itens): página cheia ⇒ há mais; menor ⇒ acabou.
+            if len(corpo) < tamanho_pagina:
+                return acumulado + corpo, False
+        else:
+            # Dict com total (atas): para assim que o acumulado cobre o total.
+            acumulado += corpo
+            if len(acumulado) >= total:
+                return acumulado, len(corpo) >= tamanho_pagina
+            continue
+        acumulado += corpo
+        if len(acumulado) >= max_paginas * tamanho_pagina:
+            break
+    # Bateu no teto de páginas com a última página cheia — há mais e não
+    # fomos buscar. NUNCA silencioso.
+    logger.warning("Coleção %s TRUNCADA no teto de %s páginas: %s itens "
+                   "acumulados (T2.5.1).", url, max_paginas, len(acumulado))
+    return acumulado, True
+
+
 class PNCPClient:
     """Cliente HTTP para as APIs de Busca e de Consulta do PNCP.
 
@@ -462,9 +564,16 @@ class PNCPClient:
         timeout: int = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         pool_size: int = 12,
+        itens_provider: Callable[[str, Any, Any, dict | None], list[dict]] | None = None,
     ) -> None:
         self.timeout = timeout
         self.session = self._build_session(max_retries, pool_size)
+        #: Gancho opcional para `listar_itens` (ex.: cache com banco). O
+        #: cliente continua SEM dependência de banco — só chama um callable.
+        #: Assinatura: (cnpj, ano, sequencial, contexto=None) -> list[dict].
+        #: `contexto` é o item da busca quando disponível (o provider com
+        #: cache usa para decidir a política de TTL).
+        self._itens_provider = itens_provider
 
     # ── Sessão HTTP ──────────────────────────────────────────────────────
 
@@ -801,30 +910,71 @@ class PNCPClient:
 
     # ── Itens (produtos) da contratação ──────────────────────────────────
 
-    def listar_itens(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+    def listar_itens(self, cnpj: str, ano: Any, sequencial: Any,
+                     contexto: dict | None = None) -> list[dict]:
         """Itens (produtos) de uma contratação. Devolve [] em qualquer falha.
 
         É este endpoint que revela o que de fato está sendo comprado: a busca
         do PNCP indexa estas descrições, mas não as devolve no resultado.
+
+        Com `itens_provider` injetado (cache persistente — T2.1), a decisão
+        passa para ele; o cliente continua sem banco, só chama um callable.
+        `contexto` é o item da busca quando disponível — o provider usa para
+        a política de TTL (encerramento de proposta).
+        """
+        if self._itens_provider is not None:
+            try:
+                return self._itens_provider(cnpj, ano, sequencial, contexto) or []
+            except Exception:
+                return []
+        return self._listar_itens_http(cnpj, ano, sequencial)
+
+    def _listar_itens_http(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
+        """Caminho HTTP puro de `listar_itens` — o fallback do provider.
+
+        Existe separado para o provider com cache poder chamar a rede SEM
+        passar de novo pelo gancho (evita recursão).
+
+        T2.5.1: paginação real. A API devolve LISTA PURA sem totais (nota 10
+        do cabeçalho), então a parada é por página menor que a pedida, via
+        `coletar_paginado`. Nenhuma contratação pode voltar truncada sem o
+        sistema saber. A flag de truncamento fica na variante
+        `_listar_itens_http_com_flag` (o provider usa); esta mantém o
+        contrato antigo de devolver só a lista.
+        """
+        return self._listar_itens_http_com_flag(cnpj, ano, sequencial)[0]
+
+    def _listar_itens_http_com_flag(
+        self, cnpj: str, ano: Any, sequencial: Any,
+        tamanho: int = ITENS_PAGE_SIZE, max_paginas: int = ITENS_MAX_PAGINAS,
+    ) -> tuple[list[dict], bool]:
+        """`_listar_itens_http` com a flag de truncamento (T2.5.1).
+
+        Devolve `(itens, truncado)` — `truncado=True` quando a coleção bateu
+        no teto de páginas (nunca parada silenciosa). É o que o provider de
+        cache precisa para marcar `suspeita_truncagem` (T2.5.2).
         """
         cnpj_limpo = only_digits(cnpj)
         if len(cnpj_limpo) != 14 or ano in (None, "") or sequencial in (None, ""):
-            return []
+            return [], False
         url = f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}/itens"
-        try:
-            resp = self.session.get(
-                url, params={"pagina": 1, "tamanhoPagina": 100}, timeout=self.timeout
-            )
-            if resp.status_code != 200:
-                return []
-            corpo = resp.json()
-        except (requests.RequestException, ValueError):
-            return []
-        if isinstance(corpo, list):
-            return corpo
-        if isinstance(corpo, dict):
-            return corpo.get("data") or []
-        return []
+
+        def _pagina(pagina: int, tamanho_p: int) -> tuple[list[dict], int]:
+            try:
+                resp = self.session.get(
+                    url, params={"pagina": pagina, "tamanhoPagina": tamanho_p},
+                    timeout=self.timeout,
+                )
+                corpo = resp.json() if resp.status_code == 200 else None
+            except (requests.RequestException, ValueError):
+                corpo = None
+            if corpo is None:
+                return [], -1
+            if isinstance(corpo, dict):
+                return corpo.get("data") or [], -1
+            return corpo or [], -1
+
+        return coletar_paginado(_pagina, url, tamanho, max_paginas)
 
     def listar_atas(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
         """Atas de Registro de Preço vinculadas a uma compra. [] em qualquer falha.
@@ -838,20 +988,36 @@ class PNCPClient:
         if len(cnpj_limpo) != 14 or ano in (None, "") or sequencial in (None, ""):
             return []
         url = f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}/atas"
-        try:
-            resp = self.session.get(
-                url, params={"pagina": 1, "tamanhoPagina": 100}, timeout=self.timeout
-            )
+
+        def _pagina(pagina: int, tamanho: int) -> tuple[list[dict], int]:
+            try:
+                resp = self.session.get(
+                    url, params={"pagina": pagina, "tamanhoPagina": tamanho},
+                    timeout=self.timeout,
+                )
+            except requests.RequestException as e:
+                logger.warning("Página %s de %s falhou (%s) — devolvendo o "
+                               "acumulado (T2.5.1).", pagina, url, e)
+                return [], -1
+            # HTTP 400 = página fora do total (nota 10): a API sinaliza fim
+            # de coleção com 400, não com página vazia. Não é erro.
+            if resp.status_code == 400:
+                return [], 0
             if resp.status_code != 200:
-                return []
-            corpo = resp.json()
-        except (requests.RequestException, ValueError):
-            return []
-        if isinstance(corpo, list):
-            return corpo
-        if isinstance(corpo, dict):
-            return corpo.get("data") or []
-        return []
+                return None, 0
+            try:
+                corpo = resp.json()
+            except ValueError:
+                return None, 0
+            if isinstance(corpo, list):
+                return corpo, -1
+            if isinstance(corpo, dict):
+                data = corpo.get("data") or []
+                total = int(corpo.get("totalRegistros") or len(data))
+                return data, total
+            return None, 0
+
+        return coletar_paginado(_pagina, url)[0]
 
     def enrich_with_itens(
         self,
@@ -870,8 +1036,9 @@ class PNCPClient:
 
         def _tarefa(item: dict) -> None:
             produtos = self.listar_itens(
-                item.get("orgao_cnpj", ""), item.get("ano"), item.get("numero_sequencial")
-            )
+                item.get("orgao_cnpj", ""), item.get("ano"), item.get("numero_sequencial"),
+                contexto=item)
+
             alvo = normalize(item.get("_keyword") or "").split()
             casados = [
                 p for p in produtos

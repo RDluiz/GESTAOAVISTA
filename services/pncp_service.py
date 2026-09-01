@@ -58,6 +58,7 @@ try:
         sys.path.insert(0, str(_MONITOR))
     from concurrent.futures import ThreadPoolExecutor
     from pncp_api import (  # type: ignore
+        ITENS_PAGE_SIZE,
         MatchMode,
         OrgIdentifier,
         PNCPClient,
@@ -145,6 +146,57 @@ def pa_ignorado(principio_ativo, db=None, lista: frozenset | None = None) -> boo
     if not ident:
         return True
     return ident in (lista if lista is not None else _nao_medicamentos(db))
+
+
+#: Entradas do vocabulário curado que NÃO são princípio ativo (decisão
+#: 31/08/2026, D3). "MEDICAMENTO n" e "NC" vêm de contratos.principio_ativo
+#: (vendas REAIS — só o campo é inútil) e os demais são material/dispositivo.
+#: Remoção por LISTA DE EXCLUSÃO, nunca DELETE nos dados. LITIO, MAGNESIO,
+#: SODIO, BICARBONATO, AGUA PARA INJETAVEIS e RINGER+LACTATO NÃO estão aqui:
+#: são medicamentos de verdade — o problema é a palavra solta, e o remédio é
+#: regra de casamento (forma salina completa), que vai com a §2.5.
+VOCABULARIO_EXCLUIDOS = (
+    "MEDICAMENTO 1", "MEDICAMENTO 2", "MEDICAMENTO 3", "MEDICAMENTO 4",
+    "MEDICAMENTO 5", "MEDICAMENTO 6", "MEDICAMENTO 7", "NC",
+    "AGULHA PARA CANETA APLICADORA DE INSULINA",
+    "CANETA PARA APLICACAO DE INSULINA",
+    "GEL LUBRIFICANTE",
+    "LANCETAS PARA PUNCAO DIGITAL",
+    "PRESERVATIVO EXTERNO", "PRESERVATIVO INTERNO",
+    "SERINGAS COM AGULHA ACOPLADA PARA APLICACAO DE INSULINA",
+    "TIRAS REAGENTES DE MEDIDA DE GLICEMIA CAPILAR",
+)
+
+#: Termos extras via app_meta, separados por ";".
+META_VOCABULARIO_EXCLUIDOS = "pncp_vocabulario_excluidos"
+
+
+def _vocabulario_excluidos(db=None) -> frozenset:
+    """Conjunto de identificadores excluídos do vocabulário (D3)."""
+    termos = list(VOCABULARIO_EXCLUIDOS)
+    if db is not None:
+        try:
+            conn = db.get_connection()
+            try:
+                row = conn.execute(
+                    "SELECT valor FROM app_meta WHERE chave=?",
+                    (META_VOCABULARIO_EXCLUIDOS,)).fetchone()
+            finally:
+                conn.close()
+            if row and row[0]:
+                termos += re.split(r"[;,\n]+", str(row[0]))
+        except Exception:
+            pass
+    return frozenset(t for t in (_ident(x) for x in termos) if t)
+
+
+def vocab_ignorado(principio_ativo, db=None,
+                   lista: frozenset | None = None) -> bool:
+    """O princípio ativo é uma entrada excluída do vocabulário (D3)?"""
+    ident = _ident(principio_ativo)
+    if not ident:
+        return False
+    return ident in (lista if lista is not None else _vocabulario_excluidos(db))
 
 STATUS_ABERTO = "ABERTO"               # 🔵 proposta em aberto — dá para disputar
 STATUS_NOSSO = "NOSSO"                 # 🟢 o contrato novo ficou conosco
@@ -621,6 +673,9 @@ def listar_alvos(
     # Material médico não é medicamento: descartado antes de virar consulta.
     ignorados = _nao_medicamentos(db)
     df = df[~df["principio_ativo"].map(lambda p: pa_ignorado(p, lista=ignorados))]
+    # Entradas excluídas do vocabulário (D3): "MEDICAMENTO n", NC, material.
+    excluidos = _vocabulario_excluidos(db)
+    df = df[~df["principio_ativo"].map(lambda p: vocab_ignorado(p, lista=excluidos))]
 
     if principio_ativo:
         grupos = grupos_de_termos(principio_ativo)
@@ -768,18 +823,25 @@ def listar_alvos_hibrido(
     if limite == 0:
         return pd.DataFrame()
 
+    cota_valor = min(fatia_valor, limite)
     valor = listar_alvos(db, uf=uf, principio_ativo=principio_ativo,
                          cliente=cliente, escopo=escopo,
                          meses_retroativos=meses_retroativos,
-                         limite=min(fatia_valor, limite), ordem="valor")
+                         limite=cota_valor, ordem="valor")
     if fatia_valor >= limite:
         return valor
+
+    # A1.1: o rodízio pode devolver alvos que já vieram na fatia de valor
+    # (nunca-varrido de alto valor é escolhido pelos dois). Pedimos MARGEM
+    # (3× a cota) e cortamos para o tamanho certo DEPOIS do dedup — senão o
+    # overlap encolhe a rodada para menos que `limite`.
+    # A1.2: `max(0, ...)` — com fatia_valor > limite o cálculo viraria
+    # negativo e `head(-N)` do pandas devolve "tudo menos os últimos N".
+    cota_rodizio = max(0, limite - cota_valor)
     rodizio = listar_alvos(db, uf=uf, principio_ativo=principio_ativo,
                            cliente=cliente, escopo=escopo,
                            meses_retroativos=meses_retroativos,
-                           limite=limite - fatia_valor, ordem="rodizio")
-    if valor.empty:
-        return rodizio
+                           limite=cota_rodizio * 3, ordem="rodizio")
     if rodizio.empty:
         return valor
     # Deduplicação entre as fatias — chave canônica em dígito puro (B9).
@@ -787,6 +849,7 @@ def listar_alvos_hibrido(
                     for c, p in zip(valor["cnpj_orgao"], valor["principio_ativo"])}
     rodizio = rodizio[[(_so_digitos(c), _norm(p)) not in chaves_valor
                        for c, p in zip(rodizio["cnpj_orgao"], rodizio["principio_ativo"])]]
+    rodizio = rodizio.head(cota_rodizio).reset_index(drop=True)
     return pd.concat([valor, rodizio], ignore_index=True)
 
 
@@ -1041,10 +1104,432 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
 #: Chave em app_meta com o último estado do canário (JSON).
 META_CANARIO = "pncp_canario_estado"
 
+# ── Cache persistente de itens (T2.1) ────────────────────────────────────────
+
+#: TTL para edital com proposta em ABERTO. 6h de propósito: a lista de itens
+#: de um edital aberto muda pouco, mas muda (aditamento, inclusão de item).
+TTL_ITENS_ABERTO_HORAS = 6
+
+#: Lista de itens devolvida VAZIA NÃO é imutável: listar_itens devolvendo []
+#: é mais provavelmente falha transitória da API do que fato sobre o
+#: documento — e depois da T1.5 a lista vazia decide STATUS_SEM_ITENS.
+#: Cachear [] como imutável marcaria o edital como sem-itens para sempre.
+TTL_ITENS_VAZIO_MINUTOS = 60
+
+class _ContadorCacheItens:
+    """Contador de requisições do cache de itens (T2.1), POR EXECUÇÃO.
+
+    V2: nada de global de módulo — uma varredura automática concorrente
+    corromperia o contador da manual. É passado como objeto de contexto da
+    rodada (como o reporter já é). O incremento roda no ThreadPoolExecutor
+    de _detalhar_itens (6 workers), então é protegido por lock — sem ele,
+    incremento de dict perde atualização e o número que a T2.1 existe para
+    provar some (o projeto já aprendeu isso em confirmar_moleculas_nos_itens).
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.requisicoes = 0          # consultas ao provider (cache + rede)
+        self.economizadas = 0         # vieram do cache
+        # V3: separado por estado — o critério de aceite é ZERO chamada à
+        # REDE na 2ª rodada para IMUTÁVEIS (edital aberto pode revalidar e
+        # não pode mascarar). `rede_imutaveis` conta só o que baixou da rede.
+        self.rede_imutaveis = 0
+        # T2.5.3: canário de completude — listas baixadas da REDE na rodada
+        # e quantas vieram com tamanho exatamente igual ao `tamanhoPagina`
+        # pedido (a assinatura do truncamento).
+        self.listas_rede = 0
+        self.listas_rede_no_teto = 0
+
+    def registrar(self, economizou: bool, imutavel: bool) -> None:
+        with self._lock:
+            self.requisicoes += 1
+            if economizou:
+                self.economizadas += 1
+            elif imutavel:
+                self.rede_imutaveis += 1
+
+    def registrar_rede(self, imutavel: bool, n_itens: int,
+                       no_teto: bool) -> None:
+        """Lista baixada da REDE (T2.5.3): alimenta o canário de completude.
+
+        `no_teto` = tamanho exatamente igual ao `tamanhoPagina` pedido —
+        nunca é prova de truncamento sozinho, mas a distribuição da rodada
+        inteira decide (ver `verificar_completude_itens`).
+        """
+        with self._lock:
+            self.requisicoes += 1
+            if imutavel:
+                self.rede_imutaveis += 1
+            self.listas_rede += 1
+            if no_teto:
+                self.listas_rede_no_teto += 1
+
+
+def chave_cache_itens(cnpj, ano, seq) -> str:
+    """Chave canônica do cache de itens: '{cnpj dígito puro}-{ano}-{seq}'.
+
+    ÚNICA forma de chave (B2/B9): é a assinatura de `listar_itens`, presente
+    em TODOS os pontos de chamada. O nº de controle NÃO é usado como chave —
+    não está disponível em todos os caminhos (buscar_item_origem, por ex.).
+
+    `ano` e `seq` são normalizados como INTEIRO: '2026'/'000001' (extraídos
+    do nº de controle, string) e 2026/1 (da busca, int) TÊM que gerar a
+    mesma chave — a assimetria de formato entre caminhos é a família B2/B9.
+    """
+    try:
+        ano_n = int(ano)
+    except (TypeError, ValueError):
+        ano_n = str(ano or "")
+    try:
+        seq_n = int(seq)
+    except (TypeError, ValueError):
+        seq_n = str(seq or "")
+    return f"{_so_digitos(cnpj)}-{ano_n}-{seq_n}"
+
+
+def _ler_cache_itens(db, chave: str):
+    """Linha do cache de itens, ou None. Nunca levanta."""
+    try:
+        conn = db.get_connection()
+        try:
+            linha = conn.execute(
+                "SELECT itens, coletado_em, encerramento_proposta, "
+                "COALESCE(suspeita_truncagem, 0) "
+                "FROM pncp_itens_cache WHERE chave=?", (chave,)).fetchone()
+            if not linha:
+                return None
+            return {"itens": linha[0], "coletado_em": linha[1],
+                    "encerramento_proposta": linha[2],
+                    "suspeita_truncagem": bool(linha[3])}
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Cache de itens indisponível (%s) — segue sem cache.", e)
+        return None
+
+
+def _gravar_cache_itens(db, chave: str, itens: list, encerramento: str = "",
+                        numero_controle: str = "",
+                        suspeita_truncagem: int = 0) -> None:
+    """Grava/atualiza a linha do cache. Falha não derruba a varredura.
+
+    `suspeita_truncagem` (T2.5.2): 1 quando a lista veio com o tamanho no
+    teto do `tamanhoPagina` pedido (possível truncamento) — linha marcada
+    deixa de ser imutável e revalida até ser recoletada com sucesso (0).
+    Marcação, nunca DELETE (R6).
+    """
+    try:
+        conn = db.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO pncp_itens_cache (chave, itens, coletado_em, "
+                "encerramento_proposta, numero_controle_pncp, "
+                "suspeita_truncagem) "
+                "VALUES (?,?,CURRENT_TIMESTAMP,?,?,?) "
+                "ON CONFLICT(chave) DO UPDATE SET "
+                "itens=excluded.itens, coletado_em=CURRENT_TIMESTAMP, "
+                "encerramento_proposta=excluded.encerramento_proposta, "
+                "numero_controle_pncp=excluded.numero_controle_pncp, "
+                "suspeita_truncagem=excluded.suspeita_truncagem",
+                (chave, json.dumps(itens, ensure_ascii=False),
+                 str(encerramento or "")[:10], str(numero_controle or ""),
+                 1 if suspeita_truncagem else 0))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Cache de itens não gravado (%s): %s", chave, e)
+
+
+def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) -> Callable:
+    """Provider de `listar_itens` com cache persistente (T2.1).
+
+    O `PNCPClient` é injetado com este callable via `itens_provider` — um
+    ponto de mudança cobre os QUATRO caminhos que baixam itens
+    (enrich_with_itens, confirmar_moleculas_nos_itens, _detalhar_itens,
+    buscar_item_origem). O cliente continua sem banco; ele só chama o
+    callable. `cliente` é o próprio PNCPClient (para o fallback HTTP).
+
+    `contador` (V2) é o objeto de contexto da rodada — passado pelo chamador
+    (varrer), nunca global de módulo. Sem contador, o provider segue
+    funcionando (só não mede).
+
+    TTL avaliado NA LEITURA (não confia no estado gravado): o documento diz
+    `encerramento_proposta` e a decisão imutável/aberto é derivada na hora
+    por `proposta_aberta()` — um edital aberto hoje encerra amanhã e vira
+    imutável sozinho. Lista vazia tem TTL curto (falha transitória).
+
+    T2.5.2: linha marcada `suspeita_truncagem` (lista do tamanho exato do
+    pedido — assinatura estatística de truncamento) PERDE a imutabilidade:
+    revalida até ser recoletada com sucesso, quando a marca sai. A lista
+    completa nunca pode ser "imutável" por engano.
+    """
+    def _prover(cnpj, ano, seq, contexto=None) -> list:
+        chave = chave_cache_itens(cnpj, ano, seq)
+        # Encerramento de proposta: do contexto da busca quando disponível,
+        # senão da linha do cache (avaliado na leitura).
+        encerramento = ""
+        if isinstance(contexto, dict):
+            encerramento = _data_iso(contexto.get("data_fim_vigencia"))
+        imutavel = not proposta_aberta(encerramento)
+
+        cache = _ler_cache_itens(db, chave)
+        if cache:
+            suspeita = cache.get("suspeita_truncagem")
+            if imutavel and not suspeita and cache["itens"] != "[]":
+                # Imutável (ata/contrato/edital encerrado) NUNCA revalida —
+                # e lista vazia não é imutável (pode ser falha transitória).
+                # Suspeita de truncagem (T2.5.2) também não é imutável.
+                if contador:
+                    contador.registrar(economizou=True, imutavel=True)
+                try:
+                    return json.loads(cache["itens"])
+                except (TypeError, ValueError):
+                    pass
+            if not imutavel and not suspeita:
+                # Edital aberto: revalida se o cache passou do TTL.
+                # `coletado_em` vem do SQLite em UTC (CURRENT_TIMESTAMP) —
+                # comparar com datetime.utcnow(), não com a hora local.
+                try:
+                    coletado = datetime.fromisoformat(str(cache["coletado_em"]))
+                    fresco = (datetime.utcnow() - coletado) < timedelta(
+                        hours=TTL_ITENS_ABERTO_HORAS)
+                except (ValueError, TypeError):
+                    fresco = False
+                if fresco and cache["itens"] != "[]":
+                    if contador:
+                        contador.registrar(economizou=True, imutavel=False)
+                    try:
+                        return json.loads(cache["itens"])
+                    except (TypeError, ValueError):
+                        pass
+                # Cache vazio ou velho: cai para a rede abaixo.
+            # Imutável com itens "[]" gravado: cai para a rede (não confia).
+            # Suspeita: cai para a rede (T2.5.2).
+
+        itens, truncado = cliente._listar_itens_http_com_flag(cnpj, ano, seq)
+        if contador:
+            # T2.5.3: alimenta o canário de completude — a lista no teto do
+            # tamanho pedido é a assinatura de truncamento.
+            contador.registrar_rede(
+                imutavel=imutavel, n_itens=len(itens),
+                no_teto=(len(itens) == ITENS_PAGE_SIZE))
+        if itens:
+            _gravar_cache_itens(
+                db, chave, itens,
+                encerramento=encerramento,
+                numero_controle=((contexto or {}).get(
+                    "numero_controle_pncp") or ""),
+                # 1 quando a lista veio exatamente no tamanho pedido — pode
+                # ser truncamento (T2.5.2). 0 quando menor (lista completa).
+                suspeita_truncagem=1 if truncado or (
+                    len(itens) == ITENS_PAGE_SIZE) else 0)
+        return itens
+
+    return _prover
+
+
+def _cliente_com_cache(db, contador: _ContadorCacheItens | None = None):
+    """PNCPClient com o provider de cache de itens (T2.1).
+
+    `contador` é o objeto de contexto da rodada (V2) — varrer cria um e o
+    injeta; sem ele, o cliente funciona sem medir.
+    """
+    from pncp_api import PNCPClient        # type: ignore
+    cliente = PNCPClient()
+    cliente._itens_provider = _provedor_itens(db, cliente, contador)
+    return cliente
+
+
+#: Flag padrão da recoleta de truncadas (T2.5.2). Vem de app_meta
+#: (`pncp_recoleta_truncados_ativa` = "1") ou da variável de ambiente — a
+#: rotina é um reparo de uma vez só e fica desligada até ser pedida.
+RECOLETA_TRUNCADOS_ATIVA = False
+
+
+def _recoleta_ativa(db) -> bool:
+    """A recoleta está ligada? app_meta manda; envvar é o fallback."""
+    try:
+        meta = str(db.get_meta("pncp_recoleta_truncados_ativa", "") or "")
+    except Exception:
+        meta = ""
+    if meta.strip():
+        return meta.strip() in ("1", "true", "True", "sim")
+    return bool(os.environ.get("RECOLETA_TRUNCADOS_ATIVA"))
+
+
+def recoletar_itens_truncados(
+    db,
+    limite: int = 100,
+    ativo: bool | None = None,
+) -> dict:
+    """Recoleta em lote as chaves marcadas `suspeita_truncagem` (T2.5.2).
+
+    A correção do cliente (T2.5.1) não conserta o passado: as 403 listas
+    truncadas com `encerramento_proposta` vazio seriam imutáveis para
+    sempre. Esta rotina refaz o download COM paginação e regrava; a linha
+    só é tratada como confiável depois disso.
+
+    Por segurança (R7):
+      · roda atrás de flag (`ativo=True` ou `_recoleta_ativa`); o default é
+        NÃO recoletar;
+      · `limite` configura o tamanho do lote (custo de API sob controle —
+        403 de uma vez multiplicaria requisições e arriscaria 429/500);
+      · aproveita a sessão com Retry/backoff do PNCPClient (nada de sessão
+        nova); progresso lento e por lote;
+      · cancelamento cooperativo: conferido ENTRE chaves (nunca no meio de
+        uma requisição); o que já foi baixado fica gravado.
+
+    `suspeita_truncagem` é MARCAÇÃO, nunca DELETE (R6): a linha antiga fica
+    no banco e a auditoria do que foi invalidado é possível.
+
+    Devolve {ok, marcadas, total, recoletadas, falhas, cancelado}. Nunca
+    levanta. `marcadas` = quantas estavam marcadas no banco; `total` = o
+    tamanho do lote processado (min(limite, marcadas)).
+    """
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": f"Cliente PNCP indisponível: {_IMPORT_ERRO}",
+                "marcadas": 0, "total": 0, "recoletadas": 0, "falhas": 0,
+                "cancelado": False}
+    if ativo is None:
+        ativo = _recoleta_ativa(db)
+    if not ativo:
+        return {"ok": False,
+                "erro": "Recoleta desligada (flag RECOLETA_TRUNCADOS_ATIVA).",
+                "marcadas": 0, "total": 0, "recoletadas": 0, "falhas": 0,
+                "cancelado": False}
+    limite = max(1, int(limite or 100))
+
+    # O lote: só as marcadas (a auditoria fica no banco — R6).
+    try:
+        conn = db.get_connection()
+        try:
+            marcadas = conn.execute(
+                "SELECT COUNT(*) FROM pncp_itens_cache "
+                "WHERE suspeita_truncagem = 1").fetchone()[0]
+            linhas = conn.execute(
+                "SELECT chave, encerramento_proposta FROM pncp_itens_cache "
+                "WHERE suspeita_truncagem = 1 ORDER BY coletado_em LIMIT ?",
+                (limite,)).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Recoleta: não conseguiu listar marcadas: %s", e)
+        return {"ok": False, "erro": str(e), "marcadas": 0, "total": 0,
+                "recoletadas": 0, "falhas": 0, "cancelado": False}
+
+    total = len(linhas)
+    if not total:
+        return {"ok": True, "marcadas": marcadas, "total": 0,
+                "recoletadas": 0, "falhas": 0, "cancelado": False}
+
+    recoletadas = 0
+    falhas = 0
+    with PNCPClient() as cliente:
+        for i, (chave, encerramento) in enumerate(linhas, start=1):
+            cnpj, ano, seq = _partes_chave(chave)
+            if not cnpj or not ano or not seq:
+                logger.warning("Recoleta: chave malformada %s", chave)
+                continue
+            try:
+                itens, truncado = cliente._listar_itens_http_com_flag(
+                    cnpj, ano, seq)
+                if truncado:
+                    logger.warning(
+                        "Recoleta: %s AINDA truncada no teto (%s itens).",
+                        chave, len(itens))
+                _gravar_cache_itens(
+                    db, chave, itens,
+                    encerramento=str(encerramento or ""),
+                    suspeita_truncagem=1 if truncado else 0)
+                recoletadas += 1
+            except Exception as e:
+                logger.warning("Recoleta: %s falhou: %s", chave, e)
+                falhas += 1
+    return {"ok": True, "marcadas": marcadas, "total": total,
+            "recoletadas": recoletadas, "falhas": falhas, "cancelado": False}
+
+
+def _partes_chave(chave: str) -> tuple[str, str, str]:
+    """'0145...-2026-52' → (cnpj, ano, seq). Sempre 3 partes; senão vazio."""
+    partes = str(chave or "").split("-")
+    if len(partes) == 3:
+        return partes[0], partes[1], partes[2]
+    return "", "", ""
+
 #: Quanto tempo o estado fica em cache sem nova verificação (30 min). O canário
 #: é um alarme de CONTRATO, não um monitor de disponibilidade — a varredura
 #: diária já confere; a tela só precisa de algo recente, não contínuo.
 CANARIO_CACHE_MINUTOS = 30
+
+
+# ── Canário de completude (T2.5.3) ───────────────────────────────────────────
+#
+# O canário da §2.7 prova que a BUSCA devolve resultado; NÃO prova que a
+# LISTA DE ITENS está completa. São dois contratos diferentes — e o não
+# vigiado é o que quebrou (teto de 100, §2.10). Este vigia o segundo:
+#
+#   Por RODADA: se mais de 5% das listas de itens baixadas da REDE vierem
+#   com tamanho exatamente igual ao `tamanhoPagina` pedido, é a assinatura
+#   estatística do truncamento (distribuição natural não tem teto exato) —
+#   `logger.error` explícito + estado gravado em app_meta + badge na tela.
+#   Uma lista isolada no teto pode ser legítima; a RODADA inteira decide.
+#
+#   Falha transitória NÃO fica cacheada (mesma lição do bug B5): o estado
+#   só é gravado com `ok=True` ou com a falha real; nada de "falhou" preso
+#   por 30 minutos bloqueando as varreduras.
+META_COMPLETUDE = "pncp_completude_estado"
+COMPLETUDE_LIMITE_FRACAO = 0.05   # 5% das listas no teto = alerta (T2.5.3)
+
+
+def verificar_completude_itens(db, contador: _ContadorCacheItens) -> dict:
+    """Canário de completude (T2.5.3) — roda no fim de cada varredura.
+
+    Avalia as listas baixadas da REDE na rodada (as do cache não contam: já
+    vieram de outra rodada). Grava em app_meta (ao lado de `canario_estado`)
+    e devolve o estado; `ok=False` quando mais de 5% vieram no teto.
+    """
+    estado = {
+        "ok": True, "verificada_em": datetime.now().isoformat(timespec="seconds"),
+        "listas": contador.listas_rede,
+        "no_teto": contador.listas_rede_no_teto,
+        "fracao_no_teto": 0.0, "erro": "",
+    }
+    if contador.listas_rede:
+        fracao = contador.listas_rede_no_teto / contador.listas_rede
+        estado["fracao_no_teto"] = round(fracao, 4)
+        if fracao > COMPLETUDE_LIMITE_FRACAO:
+            estado["ok"] = False
+            estado["erro"] = (
+                f"{contador.listas_rede_no_teto}/{contador.listas_rede} "
+                f"listas no teto ({fracao:.1%}) — assinatura de truncamento "
+                f"(T2.5.3).")
+            logger.error("CANÁRIO DE COMPLETUDE FALHOU: %s", estado["erro"])
+    try:
+        db.set_meta(META_COMPLETUDE, json.dumps(estado, ensure_ascii=False))
+    except Exception as e:
+        logger.warning("Estado de completude não gravado em app_meta: %s", e)
+    return estado
+
+
+def completude_estado(db) -> dict:
+    """Estado do canário de completude gravado em app_meta — leitura pura.
+
+    Mesmo padrão de `canario_estado`: o endpoint de status é LEITURA e nunca
+    dispara chamada de rede; só `varrer()` atualiza (via
+    `verificar_completude_itens`).
+    """
+    try:
+        linha = db.get_meta(META_COMPLETUDE, "")
+    except Exception:
+        return {}
+    if not linha:
+        return {}
+    try:
+        return json.loads(linha)
+    except (TypeError, ValueError):
+        return {}
 
 
 def _canario_cached(db) -> dict:
@@ -1351,7 +1836,9 @@ def varrer(
     parar = cancelado if callable(cancelado) else (lambda: False)
     interrompido = False
 
-    with PNCPClient() as client:
+    # Contador do cache de itens POR EXECUÇÃO (V2) — injetado no provider.
+    contador_cache = _ContadorCacheItens()
+    with _cliente_com_cache(db, contador_cache) as client:
         for i, (_, alvo) in enumerate(alvos.iterrows(), start=1):
             if parar():
                 interrompido = True
@@ -1429,6 +1916,17 @@ def varrer(
 
     persistencia = _persistir(db, linhas, alvos_sem_registro)
     concorrentes = sum(1 for l in linhas if l["status"] == STATUS_CONCORRENTE)
+    logger.info(
+        "Varredura PNCP: %s requisições de itens, %s economizadas pelo cache (T2.1).",
+        contador_cache.requisicoes, contador_cache.economizadas)
+
+    # Canário de completude (T2.5.3): o de contrato (T1.2) prova que a BUSCA
+    # devolve resultado; este prova que a LISTA DE ITENS não veio truncada.
+    # Só roda quando houve lista baixada da rede — sem lista, não há o que
+    # avaliar (e o estado anterior não é sobrescrito por "0 listas, ok").
+    completude = {}
+    if contador_cache.listas_rede:
+        completude = verificar_completude_itens(db, contador_cache)
 
     return {
         "ok": True,
@@ -1441,6 +1939,13 @@ def varrer(
         "sem_registro": len(alvos_sem_registro),
         "erros": erros[:20],
         "cancelado": interrompido,
+        # Métrica da T2.1: requisições de itens economizadas pelo cache.
+        # `rede_imutaveis` (V3) conta só o que baixou da REDE para documento
+        # imutável — o critério de aceite é zero na 2ª rodada.
+        "itens_requisicoes": contador_cache.requisicoes,
+        "itens_economizadas": contador_cache.economizadas,
+        "itens_rede_imutaveis": contador_cache.rede_imutaveis,
+        "completude": completude,
     }
 
 
@@ -2054,6 +2559,9 @@ TABELAS_CACHE = {
     "prospeccao": "pncp_prospeccao",
     "pca": "pncp_pca",
     "uasg": "pncp_uasg",
+    # Cache de itens (T2.1). pncp_cursor_varredura fica DE FORA de propósito:
+    # limpar o cache não pode zerar a cobertura do rodízio.
+    "itens_cache": "pncp_itens_cache",
 }
 TABELAS_CONFIG = {
     "vigilancia": "pncp_vigilancia",

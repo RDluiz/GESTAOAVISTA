@@ -630,9 +630,13 @@ export default function ProspeccaoTab() {
             </div>
           </div>
           <div>
-            <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">Período</label>
+            <label className={`block text-[10px] font-medium mb-1 uppercase tracking-wide ${busca.apenas_abertos ? 'text-gray-400' : 'text-gray-500'}`}>Período</label>
             <select value={busca.dias} onChange={e => setBusca(b => ({ ...b, dias: e.target.value }))}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none">
+              disabled={busca.apenas_abertos}
+              title={busca.apenas_abertos
+                ? 'No modo "somente em aberto" o filtro de proposta aberta substitui a janela de datas.'
+                : 'Janela de datas da busca completa.'}
+              className={`border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none ${busca.apenas_abertos ? 'bg-gray-100 text-gray-400 cursor-not-allowed border-gray-200' : 'border-gray-300'}`}>
               <option value={365}>1 ano</option>
               <option value={730}>2 anos</option>
               <option value={1095}>3 anos</option>

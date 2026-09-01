@@ -86,7 +86,8 @@ def origem(
     molécula, ou o PNCP não respondeu).
     """
     try:
-        item = _svc().buscar_item_origem(principio_ativo, numero_controle)
+        item = _svc().buscar_item_origem(principio_ativo, numero_controle,
+                                         db=backend.db)
         return {"item": item}
     except Exception as e:
         logger.exception("Erro ao buscar item de origem")

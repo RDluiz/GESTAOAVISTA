@@ -74,12 +74,12 @@ def test_rodizio_varre_tudo_antes_de_repetir(db_vazio):
     """Rodízio de limite=3 sobre 7 alvos: a união cresce até esgotar a
     carteira (rodada 2 = 6 de 7), e a repetição só começa DEPOIS — nunca
     enquanto há alvo não-varrido (o critério do aceite T1.1)."""
-    pares = [(f"{i:014d}", f"MEDICAMENTO {i}", float(i)) for i in range(1, 8)]
+    pares = [(f"{i:014d}", f"PRODUTO {i}", float(i)) for i in range(1, 8)]
     _montar_contratos(db_vazio, pares)
 
     vistos: set = set()
     limite = 3
-    todos = {(f"{i:014d}", f"MEDICAMENTO {i}") for i in range(1, 8)}
+    todos = {(f"{i:014d}", f"PRODUTO {i}") for i in range(1, 8)}
     for dia in range(1, 4):
         df = svc.listar_alvos(db_vazio, escopo="todos", limite=limite, ordem="rodizio")
         assert len(df) == limite
@@ -148,7 +148,7 @@ def test_hibrido_valor_diario_e_cauda_rotativa(db_vazio):
       (b) os alvos da CAUDA (rodízio) NÃO se repetem entre rodadas;
       (c) nenhum alvo duplicado DENTRO da mesma rodada.
     """
-    _montar_contratos(db_vazio, [(f"{i:014d}", f"MEDICAMENTO {i}", float(i))
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"PRODUTO {i}", float(i))
                                  for i in range(1, 9)])   # vl 1..8
     limite, fatia = 5, 2
     rodadas = []
@@ -165,16 +165,271 @@ def test_hibrido_valor_diario_e_cauda_rotativa(db_vazio):
 
     # (a) os 2 de maior valor (8 e 7) estão em TODAS as rodadas.
     for dia, atuais in enumerate(rodadas, start=1):
-        assert ("00000000000008", "MEDICAMENTO 8") in atuais, f"rodada {dia}"
-        assert ("00000000000007", "MEDICAMENTO 7") in atuais, f"rodada {dia}"
+        assert ("00000000000008", "PRODUTO 8") in atuais, f"rodada {dia}"
+        assert ("00000000000007", "PRODUTO 7") in atuais, f"rodada {dia}"
 
     # (b) a cauda (1..6) não repete entre rodadas — em 3 rodadas, 6 distintos.
     cauda_vista = set()
     for atuais in rodadas:
         cauda_vista |= {par for par in atuais
-                        if par not in {("00000000000008", "MEDICAMENTO 8"),
-                                       ("00000000000007", "MEDICAMENTO 7")}}
+                        if par not in {("00000000000008", "PRODUTO 8"),
+                                       ("00000000000007", "PRODUTO 7")}}
     assert len(cauda_vista) == 6, f"cauda repetiu: {cauda_vista}"
+
+
+def test_hibrido_overlap_nao_encolhe_orcamento(db_vazio):
+    """A1.1 (aceite): overlap forçado entre as fatias não encolhe o orçamento.
+
+    O top-valor nunca-varrido sai nas DUAS fatias (valor por vl_total; rodízio
+    por nunca-varrido primeiro). A dedup não pode deixar vaga vazia — o total
+    devolvido tem que ser EXATAMENTE `limite`, sem duplicado intra-rodada.
+    """
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"PRODUTO {i}", float(i))
+                                 for i in range(1, 9)])   # vl 1..8
+    limite, fatia = 5, 2
+    # Rodada 1: 8 e 7 (top valor) nunca-varridos → o rodízio também os
+    # escolheria primeiro (overlap forçado de 2).
+    df = svc.listar_alvos_hibrido(db_vazio, escopo="todos",
+                                  limite=limite, fatia_valor=fatia)
+    pares = [(_so_digitos(c), p) for c, p in
+             zip(df["cnpj_orgao"], df["principio_ativo"])]
+    assert len(df) == limite, \
+        f"overlap encolheu o orçamento: {len(df)} != {limite}"
+    assert len(pares) == len(set(pares)), "duplicado intra-rodada"
+
+
+def test_hibrido_fatia_valor_maior_que_limite(db_vazio):
+    """A1.2 (aceite): fatia_valor > limite nunca produz head(-N) do pandas
+    (que devolve 'tudo menos os últimos N') — o total é exatamente `limite`."""
+    _montar_contratos(db_vazio, [(f"{i:014d}", f"PRODUTO {i}", float(i))
+                                 for i in range(1, 4)])
+    df = svc.listar_alvos_hibrido(db_vazio, escopo="todos",
+                                  limite=2, fatia_valor=10)
+    assert len(df) == 2
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T2.1 — cache persistente de itens (gancho injetável no PNCPClient)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _payload_itens(descricoes):
+    return [{"numeroItem": i + 1, "descricao": d, "quantidade": 10,
+             "valorUnitarioEstimado": 5.0} for i, d in enumerate(descricoes)]
+
+
+def _itens_qtd(n: int) -> list:
+    """n itens genéricos (para os testes da T2.5.3 sem depender de descrição)."""
+    return [{"numeroItem": i + 1, "descricao": f"ITEM {i + 1}"} for i in range(n)]
+
+
+def _marcar_cache(db, chave: str, n_itens: int, suspeita: int) -> None:
+    """Grava uma linha do cache com a marca de suspeita (T2.5.2) — sem rede."""
+    import json as _json
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_itens_cache (chave, itens, encerramento_proposta, "
+            "suspeita_truncagem) VALUES (?,?,?,?) "
+            "ON CONFLICT(chave) DO UPDATE SET itens=excluded.itens, "
+            "encerramento_proposta=excluded.encerramento_proposta, "
+            "suspeita_truncagem=excluded.suspeita_truncagem",
+            (chave, _json.dumps(_itens_qtd(n_itens)),
+             "", suspeita))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_cache_itens_segunda_leitura_sem_rede(db_vazio, monkeypatch):
+    """T2.1 (aceite): a SEGUNDA leitura do mesmo documento NÃO gera requisição.
+
+    Documento ENCERRADO (imutável): primeira leitura baixa e grava; segunda
+    vem do cache — zero chamadas a listar_itens. Exercita o provider
+    diretamente (o mesmo que o gancho injeta no PNCPClient).
+    """
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append((cnpj, ano, seq))
+        return _payload_itens(["DIPIRONA 500MG"]), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    # Encerrado (encerramento no passado → imutável).
+    ctx = {"data_fim_vigencia": "2026-01-01", "numero_controle_pncp": "X-1-1/2026"}
+    itens1 = cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    itens2 = cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    assert len(itens1) == 1 and len(itens2) == 1
+    assert len(chamadas) == 1, f"segunda leitura gerou requisição: {chamadas}"
+
+
+def test_cache_itens_edital_aberto_revalida_apos_ttl(db_vazio, monkeypatch):
+    """T2.1: edital ABERTO revalida quando o cache passa do TTL (6h)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return _payload_itens(["DIPIRONA 500MG"]), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    ctx = {"data_fim_vigencia": "2099-01-01"}   # aberto
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)   # 1ª (rede)
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)   # 2ª (cache, fresco)
+    assert len(chamadas) == 1, "cache fresco do aberto não devia revalidar"
+
+    # Envelhece o cache além do TTL e revalida.
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute("UPDATE pncp_itens_cache SET coletado_em = "
+                     "datetime('now','-7 hours')")
+        conn.commit()
+    finally:
+        conn.close()
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)   # 3ª (TTL passou)
+    assert len(chamadas) == 2, "TTL do aberto não revalidou"
+
+
+def test_cache_contador_exato_em_6_threads(db_vazio, monkeypatch):
+    """V2 (aceite): o contador do cache com lock não perde atualização em
+    threads — 6 threads × N chamadas → total EXATO (sem lock, incremento de
+    dict perde update e o número que a T2.1 prova some)."""
+    import services.pncp_service as svc
+    from concurrent.futures import ThreadPoolExecutor
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+
+    def _http(self, cnpj, ano, seq, **kw):
+        return _payload_itens(["DIPIRONA"]), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    contador = svc._ContadorCacheItens()
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente, contador)
+
+    N = 50
+    def _chama(i):
+        # Docs DISTINTOS por chamada: em concorrência, dois threads no mesmo
+        # doc podem ver miss ao mesmo tempo (cache miss legítimo) — o aceite
+        # V2 é o CONTADOR não perder update, não o cache ser perfeitamente
+        # populado em corrida.
+        cliente._itens_provider("00394429000100", 2026, i,
+                                {"data_fim_vigencia": "2026-01-01"})
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(_chama, range(N)))
+
+    # 50 docs distintos, 1 leitura cada: 50 consultas, 0 economizadas, 50 da
+    # rede (imutáveis). O contador tem que bater EXATO (sem lock, incremento
+    # de dict perde update e o número some).
+    assert contador.requisicoes == N, f"perdeu update: {contador.requisicoes} != {N}"
+    assert contador.economizadas == 0, \
+        f"economizadas errado: {contador.economizadas} != 0"
+    assert contador.rede_imutaveis == N, \
+        f"rede_imutaveis errado: {contador.rede_imutaveis} != {N}"
+
+
+def test_cache_itens_lista_vazia_nao_imutavel(db_vazio, monkeypatch):
+    """T2.1: lista VAZIA não é cacheada como imutável — revalida (falha
+    transitória da API não pode marcar o edital como SEM_ITENS para sempre)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return [], False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    ctx = {"data_fim_vigencia": "2026-01-01"}   # encerrado
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    cliente._itens_provider("00394429000100", 2026, 1, ctx)
+    assert len(chamadas) == 2, "lista vazia imutável não pode ficar em cache"
+
+
+def test_cache_itens_4_pontos_de_chamada(db_vazio, monkeypatch):
+    """T2.1 (aceite OBRIGATÓRIO): cada um dos 4 pontos de chamada baixa itens
+    UMA vez — a segunda leitura do mesmo documento NÃO gera requisição.
+
+    Pontos: (1) enrich_with_itens (PNCPClient.search), (2)
+    confirmar_moleculas_nos_itens (oportunidades), (3) _detalhar_itens
+    (pncp_service), (4) buscar_item_origem (prospeccao). O gancho injetável
+    cobre os quatro; um teste que só exercite _detalhar_itens não fecha.
+    """
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append((cnpj, ano, seq))
+        return _payload_itens(["DIPIRONA 500MG"]), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    item = {"orgao_cnpj": "00394429000100", "ano": 2026, "numero_sequencial": 1,
+            "_tipo_documento": "edital", "data_fim_vigencia": "2026-01-01",
+            "numero_controle_pncp": "00394429000100-1-000001/2026"}
+
+    # (1) enrich_with_itens
+    cliente.listar_itens(item["orgao_cnpj"], item["ano"], item["numero_sequencial"],
+                         contexto=item)
+    cliente.listar_itens(item["orgao_cnpj"], item["ano"], item["numero_sequencial"],
+                         contexto=item)
+    assert len(chamadas) == 1, "enrich_with_itens não usou o cache"
+
+    # (2) confirmar_moleculas_nos_itens — chave (edital, molécula, órgão)
+    candidatos = {("00394429000100-1-000001/2026", "DIPIRONA", "00394429000100"): {
+        "numero_controle": "00394429000100-1-000001/2026", "principio_ativo": "DIPIRONA",
+        "cnpj_orgao": "00394429000100", "titulo": "X", "objeto": "X",
+    }}
+    from services import oportunidades_service as oport
+    resultado = oport.confirmar_moleculas_nos_itens(
+        cliente, candidatos,
+        edital_de=lambda k: k[0], molecula_de=lambda k: k[1])
+    assert len(chamadas) == 1, "confirmar_moleculas_nos_itens não usou o cache"
+    assert len(resultado) == 1
+
+    # (3) _detalhar_itens (usa o contexto com encerramento)
+    detalhes = svc._detalhar_itens(cliente, [item], "DIPIRONA",
+                                   incluir_vencedor=False, estrito=False)
+    assert len(chamadas) == 1, "_detalhar_itens não usou o cache"
+    assert 0 in detalhes
+
+    # (4) buscar_item_origem (db passado → cliente com cache)
+    # O buscar_item_origem também chama detalhar_compra (cabeçalho) e
+    # listar_resultados_item — NÃO são itens e não têm cache; mock para
+    # não tocar a rede (o _http mockado só cobre listar_itens).
+    monkeypatch.setattr(PNCPClient, "detalhar_compra", lambda self, c, a, s: {})
+    monkeypatch.setattr(PNCPClient, "listar_resultados_item",
+                        lambda self, c, a, s, n: [])
+    from services import prospeccao_service as prosp
+    item_origem = prosp.buscar_item_origem("DIPIRONA",
+                                           "00394429000100-1-000001/2026",
+                                           db=db_vazio)
+    assert item_origem is not None
+    assert len(chamadas) == 1, "buscar_item_origem não usou o cache"
 
 
 def test_rodizio_cnpj_mascarado_como_producao(db_vazio):
@@ -648,3 +903,266 @@ def test_sem_itens_conta_no_resumo(db_vazio, monkeypatch):
     resumo = svc.resumo(db_vazio)
     assert resumo.get("sem_itens") == 1
     assert resumo.get("sem_registro") == 0
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# U3/U4 — verificação do contador de moléculas da Prospecção (31/08/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_prospeccao_contagem_bate_com_varredura(db_vazio):
+    """U3: o rótulo 'Vai varrer até N' usa a MESMA fonte de verdade da varredura.
+
+    `moleculas_de` (com os filtros `monitorar=1`, `len>=5`, `pa_ignorado` e o
+    `sorted[:limite]` alfabético) é quem alimenta `contar_moleculas` (rótulo)
+    E `varrer` (a varredura de fato). Este teste trava essa igualdade: se um
+    dia a contagem e a varredura divergirem (um segundo filtro entrando só num
+    dos caminhos), o usuário não tem como perceber pelo rótulo.
+    """
+    from services import prospeccao_service as prosp
+
+    # mols: uma que passa no filtro, uma curta (cai no len>=5), uma material
+    # (cai no pa_ignorado).
+    for m in ("ABATACEPTE", "ABC", "MAT MED"):
+        conn = db_vazio.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO produtos_prioritarios "
+                "(nome, descricao, principio_ativo, molecula, monitorar, "
+                "importado_em) VALUES (?,?,?,?,1,?)",
+                (m, m, m, m, "2026-08-31 00:00:00"))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # contagem (rótulo da tela) e o início da varredura usam a MESMA função.
+    cont = prosp.contar_moleculas(db_vazio)
+    assert cont["prioritarios"] == 1, "só ABATACEPTE passa no filtro"
+    assert "ABATACEPTE" in prosp.moleculas_de(db_vazio, "prioritarios")
+    # limite alfabético: o corte é em `sorted(limpo)[:limite]`.
+    assert prosp.moleculas_de(db_vazio, "prioritarios", limite=0) == []
+
+
+def test_prospeccao_limite_alfabetico_fixo(db_vazio):
+    """U4: `sorted(limpo)[:limite]` corta em ordem ALFABÉTICA.
+
+    Com limite < total, só o início do alfabeto é varrido — é um ponto fixo
+    (o mesmo padrão do bug T1.1). Este teste documenta o comportamento atual;
+    a decisão de trocar por rodízio é do produto (U4), não desta suíte.
+    """
+    from services import prospeccao_service as prosp
+
+    for m in ("ZOLEDRONATO", "ABATACEPTE", "MESALAZINA"):
+        conn = db_vazio.get_connection()
+        try:
+            conn.execute(
+                "INSERT INTO produtos_prioritarios "
+                "(nome, descricao, principio_ativo, molecula, monitorar, "
+                "importado_em) VALUES (?,?,?,?,1,?)",
+                (m, m, m, m, "2026-08-31 00:00:00"))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # limite 1 → só o menor alfabeticamente entra; ZOLEDRONATO nunca é varrido.
+    assert prosp.moleculas_de(db_vazio, "prioritarios", limite=1) == ["ABATACEPTE"]
+
+
+def test_vocabulario_excluidos_remove_das_origens(db_vazio):
+    """D3: as entradas excluídas do vocabulário somem das três origens.
+
+    Remoção por LISTA DE EXCLUSÃO (estilo NAO_MEDICAMENTOS, com app_meta) —
+    nunca DELETE nos dados ("MEDICAMENTO n" são vendas reais; só o campo é
+    inútil). Aplica em `moleculas_de` (prospecção) e `listar_alvos` (PNCP).
+    """
+    from services import prospeccao_service as prosp
+
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO produtos_prioritarios "
+            "(nome, descricao, principio_ativo, molecula, monitorar, "
+            "importado_em) VALUES (?,?,?,?,1,?)",
+            ("MEDICAMENTO 4", "MEDICAMENTO 4", "MEDICAMENTO 4",
+             "MEDICAMENTO 4", "2026-08-31 00:00:00"))
+        conn.commit()
+    finally:
+        conn.close()
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO contratos (cnpj, principio_ativo, orgao, uf_cliente, "
+            "contrato, descricao, vl_total, vigencia, data_contrato) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("22222222222222", "MEDICAMENTO 4", "ORGÃO X", "PB",
+             "CT-1", "COMPRA", 1.0, "2026-12-31", "2026-01-01"))
+        conn.commit()
+    finally:
+        conn.close()
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO reme_itens (dcb_base, importado_em) VALUES (?, ?)",
+            ("AGULHA PARA CANETA APLICADORA DE INSULINA", "2026-08-31 00:00:00"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # some de prospeccao (moleculas_de -> contar_moleculas)
+    assert "MEDICAMENTO 4" not in prosp.moleculas_de(db_vazio, "contratos")
+    assert "MEDICAMENTO 4" not in prosp.moleculas_de(db_vazio, "prioritarios")
+    assert "AGULHA PARA CANETA APLICADORA DE INSULINA" not in \
+        prosp.moleculas_de(db_vazio, "reme")
+
+    # some de listar_alvos (varredura do PNCP) e dos NOSSOS (termos)
+    assert "MEDICAMENTO 4" not in list(svc.tokens_nossos(db_vazio))
+    # um contrato DENTRO do escopo + um excluído: o excluído some do df.
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO contratos (cnpj, principio_ativo, orgao, uf_cliente, "
+            "contrato, descricao, vl_total, vigencia, data_contrato) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("33333333333333", "DIPIRONA", "ORGÃO Y", "PB",
+             "CT-2", "COMPRA", 1.0, "2026-12-31", "2026-01-01"))
+        conn.commit()
+    finally:
+        conn.close()
+    df = svc.listar_alvos(db_vazio, escopo="todos", limite=100)
+    assert not df.empty
+    assert "DIPIRONA" in set(df["principio_ativo"])
+    assert (df["principio_ativo"] == "MEDICAMENTO 4").sum() == 0
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T2.5.2/T2.5.3 — suspeita de truncagem e canário de completude (01/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_recoleta_linha_marcada_revalida_mesmo_imutavel(db_vazio, monkeypatch):
+    """T2.5.2: linha com `suspeita_truncagem=1` NÃO é imutável — o provider
+    revalida mesmo com encerramento no passado (a truncagem não pode ser
+    congelada pelo TTL)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    _marcar_cache(db_vazio, "00394429000100-2026-1", 100, suspeita=1)
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return _itens_qtd(105), False   # recoletado com sucesso
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    itens = cliente._itens_provider(
+        "00394429000100", 2026, 1, {"data_fim_vigencia": "2026-01-01"})
+    assert len(itens) == 105
+    assert len(chamadas) == 1, "linha marcada tem que revalidar (rede)"
+    conn = db_vazio.get_connection()
+    try:
+        suspeita = conn.execute(
+            "SELECT suspeita_truncagem FROM pncp_itens_cache "
+            "WHERE chave='00394429000100-2026-1'").fetchone()[0]
+    finally:
+        conn.close()
+    assert suspeita == 0, "recoleta com sucesso tem que limpar a marca"
+
+
+def test_recoleta_linha_sem_marca_segue_imutavel(db_vazio, monkeypatch):
+    """T2.5.2: linha SEM marca continua imutável — a segunda leitura NÃO gera
+    requisição (o TTL da T2.1 não pode ter sido desligado no geral)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    _marcar_cache(db_vazio, "00394429000100-2026-1", 5, suspeita=0)
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return _itens_qtd(6), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    cliente._itens_provider("00394429000100", 2026, 1,
+                            {"data_fim_vigencia": "2026-01-01"})
+    cliente._itens_provider("00394429000100", 2026, 1,
+                            {"data_fim_vigencia": "2026-01-01"})
+    assert len(chamadas) == 0, "linha imutável sem marca não revalida"
+
+
+def test_recoleta_em_lote_respeita_limite_e_flag(db_vazio, monkeypatch):
+    """T2.5.2: o lote respeita `limite`, roda atrás de flag e limpa a marca
+    ao regravar com sucesso."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    for i in range(5):
+        _marcar_cache(db_vazio, f"00394429000100-2026-{i + 1}", 100, suspeita=1)
+
+    def _http(self, cnpj, ano, seq, **kw):
+        return _itens_qtd(105), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+
+    # Sem a flag → recusa.
+    res = svc.recoletar_itens_truncados(db_vazio, limite=2, ativo=False)
+    assert res["ok"] is False and "flag" in res["erro"].lower()
+
+    # Ativo com limite=2 → só as 2 primeiras (marcadas=5 no banco).
+    res = svc.recoletar_itens_truncados(db_vazio, limite=2, ativo=True)
+    assert res["ok"] is True
+    assert res["recoletadas"] == 2 and res["total"] == 2
+    assert res["marcadas"] == 5
+
+    conn = db_vazio.get_connection()
+    try:
+        restantes = conn.execute(
+            "SELECT COUNT(*) FROM pncp_itens_cache WHERE suspeita_truncagem = 1"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert restantes == 3, "o lote tem que parar no limite"
+
+
+def test_completude_30_porcento_no_teto_falha_ruidoso(db_vazio, caplog):
+    """T2.5.3 (aceite): 30% das listas da rodada no teto → o canário FALHA
+    ruidoso: logger.error + estado em app_meta."""
+    import services.pncp_service as svc
+
+    contador = svc._ContadorCacheItens()
+    contador.listas_rede = 10
+    contador.listas_rede_no_teto = 3      # 30% > 5%
+
+    with caplog.at_level("ERROR", logger="oncoprod.pncp"):
+        estado = svc.verificar_completude_itens(db_vazio, contador)
+
+    assert estado["ok"] is False
+    assert estado["no_teto"] == 3 and estado["listas"] == 10
+    assert any("CANÁRIO DE COMPLETUDE" in r.message for r in caplog.records)
+    gravado = db_vazio.get_meta(svc.META_COMPLETUDE, "")
+    assert gravado and json.loads(gravado)["ok"] is False
+
+
+def test_completude_1_porcento_no_teto_nao_falha(db_vazio, caplog):
+    """T2.5.3 (aceite): 1% das listas no teto (legítimo — uma lista pode
+    ter exatamente 500 itens) → o canário NÃO pode falhar."""
+    import services.pncp_service as svc
+
+    contador = svc._ContadorCacheItens()
+    contador.listas_rede = 100
+    contador.listas_rede_no_teto = 1      # 1% <= 5%
+
+    with caplog.at_level("ERROR", logger="oncoprod.pncp"):
+        estado = svc.verificar_completude_itens(db_vazio, contador)
+
+    assert estado["ok"] is True
+    assert not any("CANÁRIO DE COMPLETUDE" in r.message for r in caplog.records)
+    gravado = db_vazio.get_meta(svc.META_COMPLETUDE, "")
+    assert gravado and json.loads(gravado)["ok"] is True

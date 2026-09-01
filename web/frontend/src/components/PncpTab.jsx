@@ -126,6 +126,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   const [alvos, setAlvos]     = useState(null)     // prévia de quantos alvos serão varridos
   const [varredura, setVarredura] = useState(null) // estado do polling
   const [canario, setCanario] = useState(null)     // estado do canário de contrato (T1.2)
+  const [completude, setCompletude] = useState(null) // canário de completude (T2.5.3)
   const timerRef = useRef(null)
 
   /* ─── Carga inicial e polling ───────────────────────────── */
@@ -176,6 +177,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
         // O estado do canário vem do próprio /varredura/status (lido do
         // app_meta — nunca dispara rede nova).
         if (st?.canario) setCanario(st.canario)
+        if (st?.completude) setCompletude(st.completude)
         if (!st.rodando) {
           clearInterval(timerRef.current)
           carregar()
@@ -278,6 +280,30 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
             )}
             <p className="mt-1 text-xs text-red-600">
               Verificado em {String(canario.verificada_em || '').slice(0, 16).replace('T', ' ')}.
+              Avise o responsável pela integração.
+            </p>
+          </div>
+        </div>
+      )}
+      {/* Canário de completude (T2.5.3): mais de 5% das listas de itens de
+          uma rodada vieram no teto do tamanho pedido — assinatura de
+          truncamento. O estado vem de app_meta via /varredura/status; este
+          badge nunca dispara chamada de rede. */}
+      {completude && completude.ok === false && (
+        <div className="flex items-start gap-3 bg-red-50 border border-red-300 rounded-xl p-4 text-sm text-red-800">
+          <AlertTriangle size={18} className="flex-shrink-0 mt-0.5" />
+          <div>
+            <p><strong>Alerta: listas de itens possivelmente truncadas.</strong>{' '}
+               {completude.no_teto ?? 0} de {completude.listas ?? 0} listas da
+               última rodada vieram com o tamanho exatamente no teto pedido
+               ({((completude.fracao_no_teto ?? 0) * 100).toFixed(1)}%) — a
+               assinatura estatística de truncamento. As varreduras continuam,
+               mas os achados podem estar incompletos.</p>
+            {completude.erro && (
+              <p className="mt-1 text-xs">{completude.erro}</p>
+            )}
+            <p className="mt-1 text-xs text-red-600">
+              Verificado em {String(completude.verificada_em || '').slice(0, 16).replace('T', ' ')}.
               Avise o responsável pela integração.
             </p>
           </div>

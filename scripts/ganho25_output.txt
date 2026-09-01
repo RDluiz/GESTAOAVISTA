@@ -1,0 +1,70 @@
+2026-08-31 18:29:12,375 | INFO     | Oncoprod - Sistema de Logging Inicializado.
+BANCO RESOLVIDO: C:\Users\PICHAU\t25.db
+vocabulario (apos exclusao dos 15): 1307 | corpus: 55048 itens (1210 documentos)
+
+descricoes com marcador FARMACEUTICO: 30237 (54.9%)
+descricoes com marcador DIAGNOSTICO: 9729 (17.7%)
+
+pares (documento, molecula) no corpus:
+  atual         25696
+  nova           4451
+  relacionada     339
+  componente     7829
+  componente (primeiro ativo): 4158
+
+amostra 20 de NOVAS (seed 20260831):
+  CLORIDRATO DE CIPROFLOXACINO MONOIDRATADO          | Ciprofloxacino Cloridrato dosagem: 500
+  AMOXICILINA TRI-HIDRATADA                          | Amoxicilina concentração: 200 mg/ml + 50, forma farmacêutica: suspensão oral, pr
+  MEROPENEM TRI-HIDRATADO                            | Meropenem Meropenem, Dosagem:500 Mg, Apresentação:Diluente Cloreto De Sódio 0,9%
+  CICLOFOSFAMIDA MONOIDRATADA                        | Ciclofosfamida concentração: 1, forma farmacêutica: pó liófilo p/ injetável
+  ESTRADIOL HEMI-HIDRATADO                           | ENANTATO DE NORETISTERONA 50MG/ML + VALERATO DE ESTRADIOL 5MG/ML SOL. INJ. AMP. 
+  CLORIDRATO DE AMANTADINA                           | Amantadina
+  DIPIRONA MONOIDRATADA                              | DIPIRONA 500MG/ML
+  CLORIDRATO DE CLORPROMAZINA                        | Clorpromazina Cloridrato 25mg Injetável 5ml
+  ACETATO DE LEUPRORRELINA                           | Leuprorrelina Acetato concentração: 22,5, forma farmacêutica: pó liófilo p/injet
+  CITRATO DE SUFENTANILA                             | Sufentanila Citrato concentração: 5, forma farmaceutica: solução injetável
+  PEROXIDO DE BENZOILA (FN)                          | PEROXIDO DE BENZOILA GEL 50 MG/G GEL 20 , EMBALAGEM EM CARTUCHO INDIVIDUAL, EMBA
+  CLORIDRATO DE AMANTADINA                           | AMANTADINA 100 MG COMPRIMIDO (MANTIDAN)
+  LEVOTIROXINA SODICA                                | LEVOTIROXINA 100 MG COMP
+  CLORIDRATO DE CIPROFLOXACINO MONOIDRATADO          | Ciprofloxacino composição: cetoconazol, ciprofloxacino e fluocinolona, concentra
+  MALEATO DE ENALAPRIL                               | Enalapril Maleato dosagem: 20
+  BROMETO DE ROCURÔNIO                               | Rocurônio Brometo Rocurônio Brometo, Dosagem:10 MG/ML, Indicação:Solução Injetáv
+  ROSUVASTATINA CALCICA                              | ROSUVASTATINA 10 MG COMPRIMIDO
+  ACIDO SALICILICO (FN)                              | HIDROCLOROTIAZIDA 25 MG - ANLODIPINA 5 MG - LISINOPRIL 10 MG - ACIDO ACETIL SALI
+  CLORIDRATO DE PAROXETINA                           | PAROXETINA XR 25 MG -  EMBALAGEM CONTENDO 20 CP REVESTIDO
+  ENOXAPARINA SÓDICA                                 | MEDICAMENTOS ACAO JUDICIAL(EXCLUSIVO DIAF.ALMOX.450)I MEDICAMENTOS ACAO JUDICIAL
+
+amostra 10 de RELACIONADA:
+  AMOXICILINA TRI-HIDRATADA                          | MEDICAMENTOS BÁSICOS - AMOXICILINA + CLAV POTÁSSIO 400/57MG/5ML SUSP 70ML
+  AMOXICILINA TRI-HIDRATADA                          | AMOXICILINA - CONCENTRAÇÃO: 500MG + 100MG; FORMA FARMACÊUTICA: PÓ LIÓFILO P/ INJ
+  SUCCINATO SODICO DE HIDROCORTISONA                 | HIDROCORTISONA 10MG/ML + NEOMICINA 5MG + POLIMIXIN HIDROCORTISONA 10 MG/ML + SUL
+  AMOXICILINA TRI-HIDRATADA                          | AMOXICILINA + CLAVULANATO DE POTASSIO  50+12,5 MG/ML PO PARA SUSPENSAO ORAL. FRA
+  OMEPRAZOL SODICO                                   | OMEPRAZOL - PRINCIPIO ATIVO: OMEPRAZOL MAGNESICO; CONCENTRACAO/DOSAGEM: 10 MG; F
+  DIPIRONA MONOIDRATADA                              | BR0267203 DIPIRONA SÓDICA, DOSAGEM/CONCENTRAÇÃO: 500 MG, COMPRIMIDO
+  DIPIRONA MONOIDRATADA                              | DIPIRONA SÓDICA 500MG/ML, solução injetável, ampola com 2ml.
+  DIPIRONA MONOIDRATADA                              | Dipirona Sódica dosagem: 50, apresentação: solução oral Dipirona sódica Dosagem:
+  DIPIRONA MONOIDRATADA                              | Escopolamina Butilbrometo apresentação: associada com dipirona sódica, dosagem: 
+  CALCIO + COLECALCIFEROL                            | ACETATO DE RETINOL 50000UI/ML+COLECALCIFEROL 10000UI/ML SOLUÇÃO ORAL-FRASCO 20ML
+
+amostra 20 de COMPONENTE (mol | descricao | componente casado):
+  FATOR X;PROTEINAS;FATOR II DE COAGULACAO;FATOR I   | DETERMINAÇÃO QUANTITATIVA DE PROTEÍNA C REATIVA              | PROTEINA
+  DEXAMETASONA;TOBRAMICINA                           | DEXAMETASONA, FRASCO 120ML, 0,1MG/ML, ELIXIR, UNIDADE 1.0    | DEXAMETASONA
+  CLAVULANATO DE POTASSIO;AMOXICILINA SODICA         | AMOXICILINA, CONCENTRAÇÃO:500MG. BR 0271089                  | AMOXICILINA
+  CLORIDRATO DE METFORMINA;DAPAGLIFLOZINA            | Metformina Cloridrato dosagem: 850                           | METFORMINA
+  DICLOFENACO SODICO;FOSFATO DE CODEINA HEMI-HIDRA   | Diclofenaco apresentação: sal sódico, dosagem: 25mg/ml, us   | DICLOFENACO
+  TRIFENATATO DE VILANTEROL;FUROATO DE FLUTICASONA   | BROMETO - BROMETO DE UMECLIDINIO 62.5 MCG + TRIFENATATO DE   | TRIFENATATO VILANTEROL
+  LIDOCAINA + HEMITARTARATO DE EPINEFRINA            | LIDOCAINA CLORIDRATO 20 MG/ML 
+Lidocaina Cloridrato 20 Mg/   | LIDOCAINA
+  BROMETO DE IPRATROPIO;BROMIDRATO DE FENOTEROL      | BROMETO  DE  IPRATROPIO  0,25MG FRASCO 20ML SOL. INALATÓRI   | BROMETO IPRATROPIO
+  BROMETO DE TIOTROPIO MONOIDRATADO;CLORIDRATO DE    | BROMETO DE TIOTROPIO MONOIDRATADO 2,5 MCG 4ML.:              | BROMETO TIOTROPIO
+  CLAVULANATO DE POTASSIO;AMOXICILINA SODICA         | AMOXICILINA + CLAV. SUSP 50+12,5MG/ML 75ML                   | AMOXICILINA
+  FATOR II DE COAGULACAO;FATOR IX DE COAGULACAO;PR   | TUBO A VACUO PARA COLETA DE SANGUE - EM PLASTICO, DESCARTA   | COAGULACAO
+  SUCCINATO DE SOLIFENACINA;CLORIDRATO DE TANSULOS   | DUTASTERIDA 0,5MG + CLORIDRATO DE TANSULOSINA 0,4MG.:        | TANSULOSINA
+  POLIMIXINA B + SULFATO DE NEOMICINA + FLUOCINOLO   | Ceftriaxona 1g pó para solução injetável IM  Lidocaina 1     | LIDOCAINA
+  CARBIDOPA (PORT. 344/98 LISTA C 1);ENTACAPONA;LE   | CLORIDRATO DE BENSERAZIDA 50MG, LEVODOPA 200MG               | LEVODOPA
+  CLORIDRATO DE BUPROPIONA;CLORIDRATO DE NALTREXON   | BUPROPIONA 150 MG                                            | BUPROPIONA
+  GLIBENCLAMIDA;CLORIDRATO DE METFORMINA             | Metformina Cloridrato dosagem: 850                           | METFORMINA
+  BESILATO DE ANLODIPINO;TELMISARTANA                | ANLODIPINO Anlodipino Comprimido 5mg                         | ANLODIPINO
+  CLAVULANATO DE POTASSIO;AMOXICILINA SODICA         | AMOXICILINA CONCENTRAÇÃO: 500MG + 125MG, PRINCÍPIO ATIVO:    | CLAVULANATO
+  DICLOFENACO SÓDICO;FOSFATO DE CODEÍNA HEMI-HIDRA   | Paracetamol apresentação: associado com codeína, dosagem:    | CODEINA
+  BUDESONIDA;FUMARATO DE FORMOTEROL DI-HIDRATADO     | BUDESONIDA 32 MCG/ DOSE SPRAY NASAL FR 120 DOSES             | BUDESONIDA

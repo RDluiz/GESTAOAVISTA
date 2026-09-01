@@ -1193,6 +1193,34 @@ class DatabaseManager:
             )
         ''')
 
+        # ── Cache persistente de itens (T2.1) ─────────────────────────────
+        # A lista de produtos de cada contratação era baixada repetidamente
+        # (um edital que interessa a 7 moléculas do mesmo órgão = 7 downloads).
+        # A CHAVE CANÔNICA é "{cnpj dígito puro}-{ano}-{seq}" — NUNCA o nº de
+        # controle nem CNPJ mascarado (B2/B9): é a única forma derivada do que
+        # toda chamada a listar_itens já recebe na assinatura; numero_controle
+        # não está disponível em todos os caminhos. `numero_controle_pncp` é
+        # só coluna informativa.
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS pncp_itens_cache (
+                chave                 TEXT PRIMARY KEY,
+                itens                 TEXT NOT NULL DEFAULT '[]',
+                coletado_em           TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                encerramento_proposta TEXT DEFAULT '',
+                numero_controle_pncp  TEXT DEFAULT '',
+                atualizado_em         TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        # Migração (T2.5.2): marcação de suspeita de truncagem. Nunca DELETE
+        # (R6) — o dado sai de uso por regra, não some: linha marcada deixa
+        # de ser tratada como imutável até ser recoletada com sucesso.
+        try:
+            cursor.execute("ALTER TABLE pncp_itens_cache "
+                           "ADD COLUMN suspeita_truncagem INTEGER DEFAULT 0")
+        except Exception:
+            pass  # coluna já existe
+
         # Migração para bancos criados antes das colunas de sucessão / UASG.
         for coluna, tipo in (("data_referencia", "TEXT DEFAULT ''"),
                              ("vigencia_nossa", "TEXT DEFAULT ''"),
