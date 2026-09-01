@@ -2,22 +2,39 @@
 
 Título do PR: `PNCP — Onda 2.5: paginação de itens (teto de 100) e recoleta`
 
-> ## ⚠️ PENDÊNCIA DE PRODUÇÃO (bloqueante para a §2.5 valer)
->
-> **A recoleta rodou na CÓPIA** (`C:\Users\PICHAU\t25_depois.db`). As 403 linhas
-> do `dados.db` REAL seguem truncadas (28,5% do cache, 40.300 itens invisíveis) —
-> e os ganhos da §2.5 (+80% NOVA) só se materializam depois da recoleta em
-> produção. **Não rodar em produção sem o Luiz mandar.**
->
-> Comando exato (backup antes + recoleta + verificação):
-> ```
-> python scripts/copiar_banco.py C:\Users\PICHAU\backup_pre_onda25.db   # backup do dados.db
-> python scripts/recoletar_truncados.py C:\Users\PICHAU\dados.db --limite 403 --ativo
-> python scripts/medir_itens_truncados.py C:\Users\PICHAU\dados.db
-> ```
-> Tempo/volume esperado: 403 contratações, ~300 itens em média cada (a recoleta
-> na cópia levou ~10 min, ~4s/contratação, 0 falhas). Verificação: o medir no
-> banco real deve apontar **0 listas no teto** e veredito "SEM TRUNCAGEM".
+---
+
+## Recoleta em produção (01/09/2026)
+
+Executada no `dados.db` real com `--limite 403 --ativo --producao --marcar-teto 100`
+(backup prévio em `C:\Users\PICHAU\dados_antes_recoleta.db`, 161,1 MB; varredura
+automática parada durante a operação; nenhuma falha; nenhuma re-rota).
+
+**PASSO 2 — estado inicial** (`dados_antes_recoleta.db`):
+```
+listas EXATAMENTE no teto (500) ........ 0    <- banco real ainda no teto antigo (100)
+listas de exatamente 100 itens ......... 403  <- as truncadas (teto antigo)
+maior lista observada .................. 100
+itens no corpus ........................ 63288
+VEREDITO: INCONCLUSIVO   (o script procura teto 500; a premissa = 403 listas de 100)
+```
+
+**PASSO 3 — recoleta:** `recoletadas=403 | falhas=0 | truncado=True=0` (403 marcadas
+por `--marcar-teto 100`; todas recoletadas com sucesso; nenhuma encostou no teto novo).
+
+**PASSO 4 — verificação** (`dados_depois_recoleta.db`, 258 MB):
+```
+contratacoes no cache .................. 1413
+maior lista observada .................. 3704
+listas ACIMA do teto (500) ............. 55
+listas EXATAMENTE no teto .............. 0  (0.0%)
+itens no corpus ........................ 147831
+itens vindos de lista truncada ......... 0  (0.0% do corpus)
+VEREDITO: SEM TRUNCAGEM
+```
+
+Corpus de produção: 63.288 → **147.831** (×2,34). Os ganhos da §2.5 (NOVA
++80%) agora valem em produção.
 
 ---
 
