@@ -224,8 +224,8 @@ em três frentes:
    grafia; hoje o projeto não lê esse campo em lugar nenhum
    (`grep -i catmat` = 0 resultados).
    **Validado em 31/08/2026** sobre os itens reais do cache (T2.1): o campo
-   `catalogoCodigoItem` vem preenchido em apenas **0,4%** dos 55.048 itens —
-   casar por código de catálogo pelo caminho do PNCP é **inviável**. O CATMAT
+   `catalogoCodigoItem` vem preenchido em apenas **0,4%** dos itens — casar
+   por código de catálogo pelo caminho do PNCP é **inviável**. O CATMAT
    continua valendo, mas só via **§2.6** (módulo ARP do Compras.gov.br, que traz
    o código no item) — dependência registrada.
    **Esquemas confirmados na medição:** `reme_itens` usa `dcb_base`/`dcb`
@@ -236,9 +236,10 @@ em três frentes:
 
 **Medição de recall (31/08/2026) — aprovada.** Comparação entre o matcher de
 hoje (`bate_algum_grupo`, estrito) e um gerador RELAXADO de candidatos, sobre
-o corpus de itens reais do cache da T2.1 (55.048 descrições) e o vocabulário
-curado (1.323: 624 contratos + 628 REME + 647 prioritários). Evolução do
-gerador — cada correção derrubou o ruído:
+o corpus de itens reais do cache da T2.1 (**55.048 descrições não-vazias, de
+1.210 documentos** — critério "uma entrada por item") e o vocabulário curado
+(1.323: 624 contratos + 628 REME + 647 prioritários). Evolução do gerador —
+cada correção derrubou o ruído:
 
 - v0 (palavra exata): 197.065 candidatos.
 - v1 (sal removido nos DOIS lados; sal nunca decide — D1): 103.986. O ruído do
@@ -273,14 +274,21 @@ são princípio ativo; "SOLUCAO RINGER + LACTATO" → categoria própria); (b) o
 portão final de ganho em linhas novas nas tabelas reais (a medir).
 
 **RE-MEDIÇÃO sobre o corpus corrigido (01/09/2026, T2.5.4):** depois da
-recoleta das truncadas (§2.10), o corpus passou de 55.048 → **147.968
-descrições** (117.964 legíveis; 30.004 excluídas por diagnóstico D2). Com o
-mesmo gerador relaxado:
+recoleta das truncadas (§2.10), o corpus de itens não-vazios passou de
+63.288 → **147.968** (por item; 117.964 pós-exclusão D2, 30.004 excluídas).
+Com o mesmo gerador relaxado:
 
 | Métrica | Mediçao 31/08 (corpus truncado) | Mediçao 01/09 (corpus corrigido) |
 |---|---|---|
-| Descrições no corpus | 55.048 | **147.968** |
+| Descrições no corpus (por item, não-vazias) | 55.048* | **147.968** |
 | Excluídas por D2 (diagnóstico) | 12.465 | 30.004 (25,4%) |
+
+\* O "55.048" é o corpus de 31/08, de **1.210 documentos** (o cache ainda
+não tinha as contratações que cresceram para 1.413 em 01/09). Medindo o
+mesmo critério "por item" no banco de 01/09 ANTES da recoleta, o valor é
+63.288 (com 49.581 pós-D2) — o 55.048 não é reproduzível com o script
+atual e não é usado como denominador de razão; só o 63.288 → 147.968 e o
+49.581 → 117.964 entram nas contas.
 | CANDIDATOS (relaxado casa, estrito não) | 65.389 | **142.541** (×2,18) |
 | Moleculas distintas envolvidas | — | 706 |
 | SAL | 6.223 | 12.532 (8,8%) |
@@ -298,10 +306,11 @@ mesmo gerador relaxado:
 | COMPONENTE | 7.829 | 12.419 | +59% (1º ativo 4.158) |
 
 **Veredito:** a hipótese da §2.10 se confirma — os números de 31/08 estavam
-subestimados. **O corpus BRUTO do cache cresceu de 63.288 → 147.968
-(×2,34), e o corpus pós-exclusão D2 de 55.048 → 117.964 (×2,14)** — são
-dois denominadores, e cada um com o seu ANTES/DEPOIS (o "×2,68" da primeira
-versão misturava os dois e está descartado). O desenho adotado (SAL/ÉSTER
+subestimados. **O corpus de itens não-vazios cresceu de 63.288 → 147.968
+(×2,34), e o pós-exclusão D2 de 49.581 → 117.964 (×2,38)** — itens por
+item, mesmo critério no antes e no depois (o "×2,68" e o "×2,14" das
+versões anteriores misturavam denominadores de unidades/critérios
+diferentes e estão descartados). O desenho adotado (SAL/ÉSTER
 nos dois lados + D2 + faixa RELACIONADA) **continua sustentado** pela
 evidência nova: **NOVA e RELACIONADA CRESCERAM (+80% e +49%)** — o desenho
 entregaria mais, não menos. A queda de "atual" (−11%) vem da mudança de

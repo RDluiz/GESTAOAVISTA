@@ -77,15 +77,17 @@ VEREDITO: SEM TRUNCAGEM
 
 | Faixa | 31/08 (truncado) | 01/09 (corrigido) | Δ |
 |---|---|---|---|
-| **corpus bruto do cache** | 63.288 | 147.968 | **×2,34** |
-| **corpus pós-exclusão D2** | 55.048 | 117.964 | **×2,14** |
+| **itens não-vazios (por item)** | 63.288 | 147.968 | **×2,34** |
+| **itens não-vazios pós-exclusão D2** | 49.581 | 117.964 | **×2,38** |
 | CANDIDATOS (gerador relaxado) | 65.389 | 142.541 | ×2,18 |
 | **NOVA** | 4.451 | **8.022** | **+80%** |
 | **RELACIONADA** | 339 | **505** | **+49%** |
 | atual (matcher de hoje) | 46.125 | 41.096 | −11% |
 
-(O "×2,68" de versões iniciais misturava os dois denominadores — descartado;
-cada razão usa o mesmo denominador no antes e no depois.)
+(As razões usam o mesmo critério — por item — no antes e no depois. O
+"55.048" da medição de 31/08 era o corpus de 1.210 documentos e não é
+reproduzível com o script atual; os "×2,68" e "×2,14" de versões iniciais
+misturavam denominadores de unidades diferentes e estão descartados.)
 
 **Veredito:** o desenho da §2.5 (SAL/ÉSTER + D2 + faixa RELACIONADA) **continua
 sustentado** — NOVA e RELACIONADA cresceram; o corpus real era 2,34× maior.
