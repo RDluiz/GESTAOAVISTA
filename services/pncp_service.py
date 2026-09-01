@@ -1348,6 +1348,30 @@ def _cliente_com_cache(db, contador: _ContadorCacheItens | None = None):
 RECOLETA_TRUNCADOS_ATIVA = False
 
 
+def marcar_suspeitas_no_teto(db, teto: int) -> int:
+    """Marca (R6, nunca DELETE) as linhas do cache com EXATAMENTE `teto`
+    itens como suspeitas de truncagem. Idempotente: linha já marcada não é
+    re-marcada (WHERE suspeita_truncagem = 0). Devolve quantas marcou.
+
+    FIX T2.5.2: a implementação original só marca o que o provider baixa
+    DAQUI PRA FRENTE — as linhas que JÁ estavam no cache (as 403 do teto
+    antigo de 100, no banco real) ficaram de fora. Esta função é o reparo
+    do passado: o script `recoletar_truncados.py` a chama via
+    `--marcar-teto <N>` antes de recoletar.
+    """
+    conn = db.get_connection()
+    try:
+        cur = conn.execute(
+            "UPDATE pncp_itens_cache SET suspeita_truncagem = 1 "
+            "WHERE suspeita_truncagem = 0 AND length(itens) > 2 AND "
+            "(SELECT COUNT(*) FROM json_each(pncp_itens_cache.itens)) = ?",
+            (int(teto),))
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
+
+
 def _recoleta_ativa(db) -> bool:
     """A recoleta está ligada? app_meta manda; envvar é o fallback."""
     try:

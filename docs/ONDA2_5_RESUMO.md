@@ -23,6 +23,12 @@ Título do PR: `PNCP — Onda 2.5: paginação de itens (teto de 100) e recoleta
 
 ## O que mudou
 
+> **CORREÇÃO (01/09/2026):** a T2.5.2, como entregue na main, marcava só o que
+> o provider baixa DAQUI PRA FRENTE — as linhas que JÁ estavam no cache
+> (as 403 do teto antigo de 100) ficaram de fora, e a recoleta acharia ZERO
+> linhas. Corrigido por `marcar_suspeitas_no_teto` + `--marcar-teto <N>` no
+> `recoletar_truncados.py` (commit `fix(pncp)`).
+
 1. **Paginação real de itens e atas** (`COMPRAS/monitor_pncp/pncp_api.py`):
    `coletar_paginado(...)` — a **guarda de método** (T2.5.1): **uma lista com
    tamanho exatamente igual ao `tamanhoPagina` pedido JAMAIS é tratada como

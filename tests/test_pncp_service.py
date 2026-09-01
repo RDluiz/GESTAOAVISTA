@@ -1166,3 +1166,27 @@ def test_completude_1_porcento_no_teto_nao_falha(db_vazio, caplog):
     assert not any("CANÁRIO DE COMPLETUDE" in r.message for r in caplog.records)
     gravado = db_vazio.get_meta(svc.META_COMPLETUDE, "")
     assert gravado and json.loads(gravado)["ok"] is True
+
+
+def test_marcar_suspeitas_no_teto_preexistentes_e_idempotente(db_vazio):
+    """FIX T2.5.2: a marcação das linhas JÁ no cache ficou de fora (o
+    provider só marca o que baixa daqui pra frente). `marcar_suspeitas_no_teto`
+    repara o passado: 3 linhas (100, 45, 100) + teto 100 → exatamente 2
+    marcadas; re-rodar NÃO marca de novo nem duplica."""
+    import services.pncp_service as svc
+
+    _marcar_cache(db_vazio, "00394429000100-2026-1", 100, suspeita=0)
+    _marcar_cache(db_vazio, "00394429000100-2026-2", 45, suspeita=0)
+    _marcar_cache(db_vazio, "00394429000100-2026-3", 100, suspeita=0)
+
+    assert svc.marcar_suspeitas_no_teto(db_vazio, 100) == 2
+    assert svc.marcar_suspeitas_no_teto(db_vazio, 100) == 0   # idempotente
+
+    conn = db_vazio.get_connection()
+    try:
+        marcadas = conn.execute(
+            "SELECT COUNT(*) FROM pncp_itens_cache WHERE suspeita_truncagem = 1"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert marcadas == 2
