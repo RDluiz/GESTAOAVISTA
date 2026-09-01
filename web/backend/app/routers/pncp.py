@@ -240,6 +240,13 @@ def status_varredura(current_user: dict = Depends(get_current_user),
         resp["canario"] = _svc().canario_estado(backend.db)
     except Exception:
         resp["canario"] = {}
+    # Canário de completude (T2.5.3): a tela mostra o badge quando mais de
+    # 5% das listas de itens de uma rodada vieram no teto do tamanho pedido
+    # (truncamento). Leitura pura do estado gravado pela última varredura.
+    try:
+        resp["completude"] = _svc().completude_estado(backend.db)
+    except Exception:
+        resp["completude"] = {}
     return resp
 
 

@@ -1212,6 +1212,15 @@ class DatabaseManager:
             )
         ''')
 
+        # Migração (T2.5.2): marcação de suspeita de truncagem. Nunca DELETE
+        # (R6) — o dado sai de uso por regra, não some: linha marcada deixa
+        # de ser tratada como imutável até ser recoletada com sucesso.
+        try:
+            cursor.execute("ALTER TABLE pncp_itens_cache "
+                           "ADD COLUMN suspeita_truncagem INTEGER DEFAULT 0")
+        except Exception:
+            pass  # coluna já existe
+
         # Migração para bancos criados antes das colunas de sucessão / UASG.
         for coluna, tipo in (("data_referencia", "TEXT DEFAULT ''"),
                              ("vigencia_nossa", "TEXT DEFAULT ''"),

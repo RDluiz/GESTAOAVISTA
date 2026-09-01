@@ -1,6 +1,8 @@
 # PNCP — diagnóstico da busca e plano de melhoria
 
-Análise do caminho de busca do PNCP no RESERVA_WEB, feita em 28/08/2026 sobre o
+Análise do caminho de busca do PNCP no RESERVA_WEB, iniciada em 28/08/2026 e
+atualizada em 31/08 (achados negativos §2.2 e §2.8) e em 01/09/2026 (§2.10 teto
+de itens, §2.11 segunda fonte por código), sobre o
 código (`COMPRAS/monitor_pncp/pncp_api.py`, `services/pncp_service.py`,
 `services/prospeccao_service.py`, `services/oportunidades_service.py`,
 `services/pca_service.py`) e sobre os dados reais de `dados.db`.
@@ -21,6 +23,13 @@ de contrato**, nessa ordem.
 > (AND estrito, recall 0% — 2.2a), busca por órgão (200–800 editais/órgão, ~90%
 > fora do ramo — 2.2b), ingestão nacional por data (mesmo custo, escala maior —
 > 2.8). **Antes de propor qualquer mudança no eixo da busca, releia isto.**
+>
+> **O que este PRINCÍPIO NÃO proíbe (esclarecido em 01/09/2026):** ele proíbe
+> tirar a molécula do `q` e trazer a filtragem para o nosso lado. Ele **não**
+> proíbe uma segunda fonte que filtre **no servidor, por código exato** — é o
+> caso do `codigoClasse`/`codItemCatalogo` do Compras.gov.br (§2.11), que soma
+> um eixo em vez de substituir o existente. O teste que separa os dois casos é
+> único: *quem faz a filtragem, o servidor deles ou o nosso laço?*
 
 ---
 
@@ -263,6 +272,41 @@ o ruído do sal comum.
 são princípio ativo; "SOLUCAO RINGER + LACTATO" → categoria própria); (b) o
 portão final de ganho em linhas novas nas tabelas reais (a medir).
 
+**RE-MEDIÇÃO sobre o corpus corrigido (01/09/2026, T2.5.4):** depois da
+recoleta das truncadas (§2.10), o corpus passou de 55.048 → **147.968
+descrições** (117.964 legíveis; 30.004 excluídas por diagnóstico D2). Com o
+mesmo gerador relaxado:
+
+| Métrica | Mediçao 31/08 (corpus truncado) | Mediçao 01/09 (corpus corrigido) |
+|---|---|---|
+| Descrições no corpus | 55.048 | **147.968** |
+| Excluídas por D2 (diagnóstico) | 12.465 | 30.004 (25,4%) |
+| CANDIDATOS (relaxado casa, estrito não) | 65.389 | **142.541** (×2,18) |
+| Moleculas distintas envolvidas | — | 706 |
+| SAL | 6.223 | 12.532 (8,8%) |
+| PARCIAL | — | 58.248 (40,9%) |
+| COMBINACAO | — | 46.739 (32,8%) |
+| RAIZ8 | — | 25.022 (17,6%) |
+
+**Portão de ganho (medir_ganho_25.py, critério ESTRITO):**
+
+| Faixa | 31/08 (truncado) | 01/09 (corrigido) | Δ |
+|---|---|---|---|
+| atual | 46.125 | 41.096 | −11% |
+| **NOVA** | 4.451 | **8.022** | **+80%** |
+| **RELACIONADA** | 339 | **505** | **+49%** |
+| COMPONENTE | 7.829 | 12.419 | +59% (1º ativo 4.158) |
+
+**Veredito:** a hipótese da §2.10 se confirma — os números de 31/08 estavam
+subestimados; o corpus real é 2,68× maior. O desenho adotado (SAL/ÉSTER nos
+dois lados + D2 + faixa RELACIONADA) **continua sustentado** pela evidência
+nova: **NOVA e RELACIONADA CRESCERAM (+80% e +49%)** — o desenho entregaria
+mais, não menos. A queda de "atual" (−11%) vem da mudança de distribuição
+do corpus (antes: muitos itens repetidos de 100-truncadas; agora: listas
+reais, mais diversas) — o matcher atual acha MENOS do que se achava, o que
+reforça o valor do gerador. Os números de 31/08 ficam como "medição sobre
+corpus truncado"; **os valores finais do portão de ganho são os de 01/09**.
+
 **Boa notícia sobre a descrição vazia (31/08/2026):** as 1.166 linhas de
 `pncp_cruzamentos` sem `descricao_item` NÃO são bug — são 1.000 `SEM_REGISTRO`
 (alvo varrido sem achado, não tem item por definição) + 166 Empenho/Contrato
@@ -424,9 +468,132 @@ vazio), então o critério de aceite correto é:
   definição — o fornecedor vem do detalhe do contrato);
 - um **edital** cuja `listar_itens` devolve `[]` recebe `STATUS_SEM_ITENS`.
 
+### 2.10 Teto de 100 itens: a lista de produtos vem truncada em silêncio
+**Impacto: CRÍTICO. Esforço: baixo. Descoberto em 01/09/2026. CORRIGIDO na Onda 2.5.**
+
+`PNCPClient._listar_itens_http` — e também `listar_atas` — pedem
+`params={"pagina": 1, "tamanhoPagina": 100}` e **nunca paginam**. Toda
+contratação com mais de 100 itens é cortada no centésimo, sem erro, sem log e
+sem flag de truncamento. É o mesmo modo de falha do `data` vs
+`contratacoesPublicacao` do Captur, e o **mesmo defeito que a T1.4 já corrigiu
+uma vez** na `buscar_em_aberto` (teto de 200 por molécula) — só que aqui ele
+sobreviveu, num caminho diferente.
+
+A assinatura da truncagem é estatística: distribuição natural de tamanho de
+lista não tem teto exato. Medido em `pncp_itens_cache`
+(`scripts/medir_itens_truncados.py`, 01/09/2026):
+
+| | |
+|---|---|
+| Contratações no cache | 1.413 |
+| Listas **acima** de 100 itens | **0** |
+| Listas com **exatamente** 100 itens | **403 (28,5%)** |
+| Órgãos distintos afetados | 331 |
+| Itens no corpus | 63.288 |
+| Itens vindos de lista truncada | **40.300 (63,7% do corpus)** |
+| Truncadas tratadas como imutáveis pelo TTL | **403 (todas)** |
+
+Nenhuma lista passa de 100 e 403 param exatamente ali: 100 não é dado, é o
+limite do parâmetro.
+
+**Por que é pior do que parece:**
+
+1. **Atinge exatamente o alvo mais valioso.** Quem tem mais de 100 itens é o
+   edital grande de registro de preços de medicamento. Item 101 em diante é
+   invisível para o casamento — e a molécula que interessa pode estar lá.
+2. **O cache congelou o defeito.** As 403 estão com `encerramento_proposta`
+   vazio, então `_provedor_itens` as trata como **imutáveis e nunca revalida**
+   (§2.3). A T2.1, que é um ganho real, virou o freezer da truncagem: corrigir
+   o cliente não conserta o passado sem invalidação explícita.
+3. **Contamina a medição da §2.5.** As 55.048 descrições do corpus de recall
+   vieram deste cache. Os números de NOVA (4.451) e RELACIONADA (339) estão
+   subestimados por um fator desconhecido, e o portão de ganho não pode ser
+   fechado antes de re-medir.
+4. **O canário da §2.7 não pega.** Ele prova que a BUSCA devolve resultado, não
+   que a LISTA DE ITENS está completa. São dois contratos diferentes; só um
+   está vigiado.
+
+**Correção:** ver Onda 2.5 na seção 3. A regra de método que fica é maior que o
+bug: **nunca aceitar como completa uma coleção cujo tamanho é exatamente igual
+ao `tamanhoPagina` pedido** — vale para itens, atas, resultados e qualquer
+coleção futura.
+
+**Validado ao vivo em 01/09/2026 (chave truncada `05461142000170-2026-52`):**
+
+| Pergunta | `/itens` | `/atas` |
+|---|---|---|
+| `pagina=2` devolve itens? | **SIM** (p1=100 → p2=45) | **400** fora do total (sinal de fim) |
+| `tamanhoPagina` > 100? | **SIM** — aceita até 5000; devolve no máx. o total real (145 idênticos em 200/500/1000/2000/5000) | SIM — aceita 1000; devolve 1 (total real) |
+| Total na resposta? | **NÃO** — lista pura (parada por página menor que a pedida) | **SIM** — `totalRegistros`/`totalPaginas` (parada por total) |
+
+**Correção (Onda 2.5):** `coletar_paginado` — laço de páginas com
+`tamanhoPagina=500` (5000 aceito; 500 conservador) + teto de páginas
+configurável (`ITENS_MAX_PAGINAS=10`) + flag de truncamento. A guarda de
+método vale para toda coleção futura: **lista com tamanho igual ao
+`tamanhoPagina` pedido nunca é tratada como completa**. Cache: marcação
+`suspeita_truncagem` (nunca DELETE) — linha marcada deixa de ser imutável
+até a recoleta com sucesso (`scripts/recoletar_truncados.py`). Canário de
+completude por rodada (>5% no teto → `logger.error` + `app_meta` + badge).
+
+**Medido antes × depois** (`medir_itens_truncados.py`, cópia do banco real,
+01/09/2026 — recoleta real das 403 chaves, 0 falhas):
+
+| Métrica | ANTES | DEPOIS |
+|---|---|---|
+| Listas acima de 100 | 0 | **400** |
+| Listas exatamente em 100 | 403 (28,5%) | 3 (0,2% — tamanho real) |
+| Maior lista | 100 | **3.704** |
+| Itens no corpus | 63.288 | **147.968** (×2,34) |
+| Itens de lista truncada | 40.300 (63,7%) | 300 (0,2%) |
+| Veredito | TRUNCAGEM CONFIRMADA | **SEM TRUNCAGEM** |
+
+A ordem de grandeza do vazamento: 40 mil itens invisíveis (2,3× o que se
+achava que existia). Com o teto real (500), 55 listas passam de 500 (maior
+3.704) e **0** ficam exatamente nele.
+
+### 2.11 Segunda fonte: existe um eixo de CÓDIGO que não viola o PRINCÍPIO
+**Impacto: alto. Esforço: médio. Levantado em 01/09/2026 sobre a Swagger real.**
+
+A §2.6 propôs o Compras.gov.br como failover. A leitura da especificação
+(`https://dadosabertos.compras.gov.br/v3/api-docs`) mostra que ele é mais do
+que isso — e, importante, **sem repetir o erro da §2.2 e da §2.8**. Naqueles
+dois, o defeito era tirar a molécula do `q` e trazer o trabalho de filtragem
+para o nosso lado. Aqui o filtro é **do servidor, por código exato**:
+
+| Endpoint | Parâmetros que importam | Para que serve aqui |
+|---|---|---|
+| `/modulo-contratacoes/2_consultarItensContratacoes_PNCP_14133` | `codItemCatalogo`, `codigoPdm`, `codigoClasse`, `codigoGrupo`, `materialOuServico`, `temResultado`, `orgaoEntidadeCnpj`; obrigatórios `dataInclusaoPncpInicial`/`Final` | devolve **itens**, já filtrados no servidor. `codigoClasse=6505` = todos os itens de medicamento do país na janela |
+| `/modulo-contratacoes/3_consultarResultadoItensContratacoes_PNCP_14133` | `niFornecedor`, faixas de valor homologado, janela de `dataResultadoPncp` | vencedor e preço em LOTE (hoje custa 1–2 requisições por item) e monitoramento de concorrente |
+| `/modulo-material/4_consultarItemMaterial` e `3_consultarPdmMaterial` | `descricaoItem`, `codigoClasse`, `codigoPdm` | o catálogo CATMAT baixável |
+| `/modulo-arp/2_consultarARPItem` | `codigoItem` (CATMAT), `codigoPdm` | ARP por código |
+| `/modulo-pgc/2_consultarPgcDetalheCatalogo` | `anoPcaProjetoCompra`, `tipo`, `codigo` — **sem CNPJ** | PCA por código de catálogo; ressuscita o `pca_service` |
+
+**O número que muda o desenho da §2.5:** medicamento no CATMAT é **grupo 65,
+classe 6505 ("Drogas e medicamentos")**, com ~5.788 itens e **~1.430 PDMs**. O
+PDM (Padrão Descritivo de Material) **é o princípio ativo canônico do
+governo** — é a tabela de sinônimos da §2.5 já curada por terceiro, pequena o
+bastante para caber inteira no banco e atualizável mensalmente.
+
+**Ressalva que impede o entusiasmo virar erro.** A literatura sobre o CATMAT
+para medicamentos é dura: só **61%** dos registros trazem forma farmacêutica,
+**5%** trazem características opcionais e **29%** das combinações não trazem
+composição. Somado ao nosso próprio dado (`catalogoCodigoItem` preenchido em
+0,4% dos itens pelo caminho do PNCP, §2.5), a conclusão é firme: **o CATMAT é
+ganho de precisão e um segundo caminho de descoberta, nunca substituto do
+casamento por texto.** Quem propuser trocar texto por código está repetindo a
+§2.2 com outra roupa — releia o PRINCÍPIO no topo.
+
+**Prática de terceiros confirmada (01/09/2026):** coletores públicos do PNCP
+(ex.: o ator Apify `joaosbp/licitacoes-pncp-br`) documentam a API como
+"instável e lenta" — HTTP 500 e latências de 30–60s frequentes — e mitigam com
+retry + backoff exponencial e degradação para resultado parcial. Nosso
+`PNCPClient` já faz isso (`Retry(total=3, backoff_factor=0.8,
+status_forcelist=(429,500,502,503,504), respect_retry_after_header=True)`).
+**Este ponto está coberto e não precisa de trabalho.**
+
 ---
 
-## 3. Plano em três ondas
+## 3. Plano em ondas
 
 ### Onda 1 — dias, custo de API zero ou negativo ✅ (concluída em 28/08/2026)
 1. ✅ Cursor rotativo em `listar_alvos` (2.1) → cobertura de 25% para 100% em
@@ -476,14 +643,50 @@ vazio), então o critério de aceite correto é:
    ver 2.8: toda janela do sistema termina hoje; o problema descrito não
    existe).
 
-### Onda 3 — recall e resiliência
-8. Segunda fonte Compras.gov.br: contratações (failover + Dispensa real), ARP e
-   PGC (2.6).
-9. Tabela de sinônimos + casamento por CATMAT (2.5).
+### Onda 2.5 — a correção do vazamento ✅ (concluída em 01/09/2026)
+**T2.5.1** ✅ Paginação real de `listar_itens` e `listar_atas` (2.10), via
+`coletar_paginado` (`tamanhoPagina=500`, teto de páginas, flag de truncamento).
+A guarda de método: coleção com tamanho igual ao `tamanhoPagina` pedido nunca é
+tratada como completa. Validado ao vivo em 01/09/2026.
+**T2.5.2** ✅ Invalidação por marcação (`suspeita_truncagem`) e recoleta das
+403 chaves truncadas do `pncp_itens_cache` (2.10) — `scripts/recoletar_truncados.py`
+com `--limite` e flag. Medido antes × depois na cópia (2.10): 0 → 400 listas
+acima de 100, corpus 63.288 → 147.968.
+**T2.5.3** ✅ Canário de completude, irmão do canário da §2.7: >5% das listas
+de uma rodada no teto → `logger.error` + `app_meta` (`pncp_completude_estado`)
++ badge na tela. Falha transitória NÃO fica cacheada (lição do B5).
+**T2.5.4** ✅ Re-medição de recall da §2.5 sobre o corpus corrigido — ver a
+tabela na §2.5 (CANDIDATOS 65.389 → 142.541). A rota HTTP de recoleta fica de
+fora por decisão (CLI apenas); se a recoleta virar recorrente, nasce ali.
 
-**Ordem de prioridade se só der para fazer três coisas:** 2.1 (cobertura),
-2.7 (canário) e 2.3 (cache de itens). A primeira é o maior buraco funcional, a
-segunda é a apólice mais barata do projeto, e a terceira é o que paga as demais.
+### Onda 3 — recall e resiliência (redesenhada em 01/09/2026 com a §2.11)
+**T3.1** — Baixar o catálogo CATMAT classe 6505 (`modulo-material`) para tabela
+local: item, PDM, descrição, grupo/classe. ~5.800 linhas, carga mensal, sem
+dependência de mais nada.
+**T3.2** — Mapear o vocabulário curado (1.323 entradas) → PDM. É a tabela de
+sinônimos da §2.5 resolvida com curadoria do governo. **Meça o casamento antes
+de escrever a tabela:** se a taxa vier baixa, o insumo não serve e é melhor
+saber em um dia.
+**T3.3** — Segundo eixo por CÓDIGO (`2_consultarItensContratacoes`,
+`codigoClasse=6505` + janela + `codItemCatalogo` dos nossos PDMs), como fonte
+COMPLEMENTAR atrás de kill-switch (R9), nunca substituindo a `/api/search/`.
+**Portão de aceite:** quantos achados este eixo traz que a `/search/` não
+trouxe, no mesmo período? Perto de zero → mata-se a T3.3 e escreve-se mais um
+achado negativo. Alto → ganhamos de quebra o failover que a §2.6 pedia.
+**T3.4** — Vencedor e preço homologado em lote
+(`3_consultarResultadoItensContratacoes`), no lugar de 1–2 requisições por item.
+Ganho de custo puro, sem risco de recall.
+**T3.5** — PCA por código de catálogo (`2_consultarPgcDetalheCatalogo`), usando
+os códigos da T3.1: módulo morto (2 linhas) virando sinal antecipado, sem
+enumerar CNPJ.
+**T3.6** — Monitor de concorrente por `niFornecedor` sobre a T3.4. Capacidade
+nova; depende só da T3.4 estar de pé.
+
+**Ordem de prioridade se só der para fazer três coisas:** T2.5.1 + T2.5.2 (o
+vazamento — 63,7% do corpus está comprometido), T3.1 + T3.2 (o catálogo, que é
+barato e destrava o resto) e T3.4 (corte de custo sem risco de recall). A
+prioridade anterior (2.1, 2.7, 2.3) foi **integralmente entregue** nas Ondas 1
+e 2.
 
 ---
 
@@ -492,6 +695,16 @@ segunda é a apólice mais barata do projeto, e a terceira é o que paga as dema
 Esta análise foi feita sem acesso de rede às APIs. Confirmar contra a API real,
 e anotar a data da validação no código, como o `pncp_api.py` já faz:
 
+- ✅ **PRIORIDADE 1 (§2.10)** — `/api/pncp/v1/orgaos/{cnpj}/compras/{ano}/{seq}/itens`
+  e `/atas` — **validado em 01/09/2026** (chave `05461142000170-2026-52`);
+  resultado na §2.10. `/itens`: lista pura sem totais, `pagina=2` funciona,
+  `tamanhoPagina` aceita 5000; `/atas`: dict com `totalRegistros`/`totalPaginas`,
+  400 fora do total = fim de coleção.
+- 🔴 **PRIORIDADE 2 (§2.11)** — `dadosabertos.compras.gov.br`: confirmar
+  `codigoClasse=6505` em `2_consultarItensContratacoes_PNCP_14133`, o
+  `tamanhoPagina` máximo real (a Swagger diz 500) e o volume devolvido numa
+  janela de 1 dia. Confirmar também que `2_consultarPgcDetalheCatalogo` aceita
+  `tipo`+`codigo` sem CNPJ do órgão.
 - `tam_pagina=1000` na `/api/search/` (o comentário diz que sim; reconfirmar).
 - `modalidades` e `status` como parâmetros de servidor na `/api/search/`.
 - ✅ Busca com `q` contendo **só** o CNPJ do órgão: volume de retorno e teto de
@@ -508,3 +721,15 @@ e anotar a data da validação no código, como o `pncp_api.py` já faz:
 - Manuais no gov.br/pncp — https://www.gov.br/pncp/pt-br/central-de-conteudo/manuais
 - Swagger do Compras.gov.br — https://dadosabertos.compras.gov.br/swagger-ui/index.html
 - Coleção Postman do Compras.gov.br — https://documenter.getpostman.com/view/13166820/2sA3XJjPpR
+- **Especificação OpenAPI do Compras.gov.br** (fonte dos parâmetros da §2.11) —
+  https://dadosabertos.compras.gov.br/v3/api-docs
+- Manual do Usuário da API do Compras.gov.br (v2.0, fev/26) —
+  https://www.gov.br/compras/pt-br/acesso-a-informacao/manuais/manual-dados-abertos/manual-api-compras.pdf
+- Guia "Aquisição de medicamentos: padrões descritivos" (Transparência Brasil) —
+  estrutura PDM, grupo 65 / classe 6505 —
+  https://backend.transparencia.org.br/wp-content/uploads/2025/09/guia_aquisiodemedicamentosmedicamentostransparentes.pdf
+- INAFF — "Aquisição de medicamentos: desafios da utilização do CATMAT nas
+  compras públicas" (incompletude do catálogo: 61% / 5% / 29%) —
+  https://www.inaff.org.br/noticias/o-artigo-aquisicao-de-medicamentos-desafios-da-utilizacao-do-catalogo-de-materiais-catmat-nas-compras-publicas-integra-a-edicao-de-abril-junho-de-2026/
+- GestGov/NELCA — identificar contratações por CATMAT via dados abertos —
+  https://gestgov.discourse.group/t/como-usar-a-api-de-dados-abertos-para-identificar-contratacoes-de-um-catmat-especifico/31856

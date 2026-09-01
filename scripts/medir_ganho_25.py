@@ -31,12 +31,17 @@ REGRAS (só o que a evidência sustenta; decisão de 31/08/2026):
     combinação (; ou +) e a descrição contém a base COMPLETA de UM dos
     componentes (VALSARTANA de VALSARTANA;ANLODIPINO ✓). Marcador distinto.
 
-  · SINAL POSITIVO (D2 v3): para um item contar como achado de MEDICAMENTO,
-    exige marcador farmacêutico na descrição — dose com unidade (MG, MCG, G,
-    ML, UI, %) OU forma farmacêutica (COMPRIMIDO, CAPSULA, AMPOLA, FRASCO,
-    SOLUCAO INJETAVEL, POMADA, XAROPE, SPRAY, CANETA...). "Antibiograma",
-    "DETERMINACAO DE TEMPO DE COAGULACAO", "IGE - DOSAGEM" não têm. A
-    blocklist de exame vira rede de segurança secundária, não o mecanismo.
+  · SINAL POSITIVO como DESEMPATE (D2 v3, decisão 31/08/2026) — nunca
+    exigência dura (trocaria o lugar do falso negativo):
+      - casa + marcador FARMACÊUTICO      → ACHADO
+      - casa + marcador de DIAGNÓSTICO e NÃO farmacêutico → EXCLUÍDO (exame)
+      - casa + nenhum dos dois            → ACHADO (mantém)
+    Marcador farmacêutico = dose com unidade (MG, MCG, G, ML, UI, %) OU forma
+    farmacêutica ampliada (COMPRIMIDO, CAPSULA, AMPOLA, FRASCO, SOLUCAO
+    INJETAVEL, SOLUCAO P/ INFUSAO, SOL INJ, PO LIOFILIZADO, SUSPENSAO, EMULSAO,
+    COLIRIO, SERINGA PREENCHIDA, FRASCO-AMPOLA, BOLSA, GOTAS, SACHE, POMADA,
+    XAROPE, SPRAY, CANETA...). Dose sem unidade conta quando precedida de
+    "DOSAGEM:"/"CONCENTRACAO:".
 
 Contagem por PAR (documento do cache, molécula). O corpus cobre só o que já
 abrimos — o ganho é um PISO do que uma varredura nova adicionaria.
@@ -109,12 +114,24 @@ GENERICOS = {
     "BICARBONATO": "BICARBONATO DE SODIO",
 }
 
-#: Sinal positivo (D2 v3): dose com unidade OU forma farmacêutica.
+#: Sinal positivo (D2 v3): dose com unidade OU forma farmacêutica (ampliada
+#: com o que a medição mostrou faltando).
 DOSE = r"\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|ML|UI|IU|%)"
+#: Dose sem unidade, precedida de DOSAGEM:/CONCENTRACAO: (ex.: "dosagem: 10").
+DOSE_NUA = r"(?:DOSAGEM|CONCENTRACAO)\s*[:]\s*\d+(?:[.,]\d+)?"
 FORMAS = ["COMPRIMIDO", "CAPSULA", "AMPOLA", "FRASCO-AMPOLA", "FRASCO",
           "POMADA", "XAROPE", "SPRAY", "SOLUCAO INJETAVEL", "INJETAVEL",
-          "SUSPENSAO", "CREME", "GEL", "DRAGEA", "SUPOSITORIO", "COLIRIO",
-          "GOTAS", "CANETA", "ADESIVO", "ENXAGUATORIO", "LOCAO"]
+          "SOLUCAO P/ INFUSAO", "SOL INJ", "PO LIOFILIZADO", "LIOFILIZADO",
+          "SUSPENSAO", "EMULSAO", "COLIRIO", "SERINGA PREENCHIDA", "BOLSA",
+          "GOTAS", "SACHE", "CREME", "GEL", "DRAGEA", "SUPOSITORIO",
+          "CANETA", "ADESIVO", "ENXAGUATORIO", "LOCAO"]
+#: Marcador de DIAGNÓSTICO (blocklist — rede de segurança secundária).
+DIAG = ["DOSAGEM DE", "PESQUISA DE ANTICORPOS", "PESQUISA DE ANTIGENO",
+        "DETERMINACAO DE", "REAGENTE PARA DIAGNOSTICO", "EXAME", "SOROLOGIA",
+        "ANALISE DE", "AVALIACAO DE", "TAXA DE", "TEMPO DE", "REAGENTE",
+        "ANTIHBS", "ANTIHBE", "ANTIHBC", "ANTIDENGUE", "ANTIRUBEOLA",
+        "ANTITOXOPLASMA", "ANTICMV", "ANTIHCV", "ANTIHIV", "ANTIHTLV",
+        "ANTICORPOS", "ANTIBIOGRAMA", "GASOMETRIA"]
 MIN_TOKEN = 6
 
 
@@ -168,11 +185,16 @@ def _contiguo(seq: list, alvo: list) -> bool:
     return any(alvo[i:i + n] == seq for i in range(len(alvo) - n + 1))
 
 
-def _tem_marcador(desc_n: str) -> bool:
-    if re.search(DOSE, desc_n):
+def _marcador_farmaceutico(desc_n: str) -> bool:
+    if re.search(DOSE, desc_n) or re.search(DOSE_NUA, desc_n):
         return True
     ident = _ident(desc_n)
     return any(_ident(f) in ident for f in FORMAS)
+
+
+def _marcador_diagnostico(desc_n: str) -> bool:
+    return any(re.search(r"(?<![A-Z0-9])" + re.escape(d) + r"(?![A-Z0-9])",
+                         desc_n) for d in DIAG)
 
 
 def _eh_excluido(pa: str) -> bool:
@@ -243,15 +265,19 @@ def _preparar_mol(mol: str):
 def _preparar_desc(chave: str, desc: str):
     d = _norm(desc)
     return {"chave": chave, "orig": desc, "norm": d, "base": _base_lista(d),
-            "sal": _sal_de(d), "form": _form_de(d), "marcador": _tem_marcador(d)}
+            "sal": _sal_de(d), "form": _form_de(d),
+            "farm": _marcador_farmaceutico(d), "diag": _marcador_diagnostico(d)}
 
 
 def _classificar(m, d):
     """'atual' | 'nova' | 'relacionada' | 'componente' | None"""
-    if not d["marcador"]:
-        return None                     # sinal positivo (D2 v3)
     if bate_algum_grupo(d["norm"], m["grupos"]):
+        # casa — o desempate (D2 v3): exame exclui, o resto mantém.
+        if d["diag"] and not d["farm"]:
+            return None
         return "atual"
+    if not (d["farm"] or not d["diag"]):
+        return None                     # diagnóstico e sem marcador farm.
     if m["generico"]:
         return None                     # só a forma completa casa (já testada)
     if m["base"] and _contiguo(m["base"], d["base"]):
@@ -261,9 +287,10 @@ def _classificar(m, d):
             return "relacionada"        # sal/formulação diferentes
         return "nova"
     if m["e_comb"]:
-        for comp in m["componentes"]:
+        # componente: base completa de um componente da combinação.
+        for i, comp in enumerate(m["componentes"]):
             if comp and _contiguo(comp, d["base"]):
-                return "componente"     # base completa de um componente
+                return ("componente", i, comp)
     return None
 
 
@@ -275,11 +302,15 @@ def main():
 
     mols = [_preparar_mol(m) for m in sorted(todas)]
     descs = [_preparar_desc(c, d) for c, d in corpus]
-    sem_marcador = sum(1 for d in descs if not d["marcador"])
-    print(f"descricoes SEM marcador farmaceutico (sinal positivo): {sem_marcador} "
-          f"({100*sem_marcador/max(len(descs),1):.1f}%)\n")
+    com_farm = sum(1 for d in descs if d["farm"])
+    com_diag = sum(1 for d in descs if d["diag"])
+    print(f"descricoes com marcador FARMACEUTICO: {com_farm} "
+          f"({100*com_farm/max(len(descs),1):.1f}%)")
+    print(f"descricoes com marcador DIAGNOSTICO: {com_diag} "
+          f"({100*com_diag/max(len(descs),1):.1f}%)\n")
 
     cont = {"atual": 0, "nova": 0, "relacionada": 0, "componente": 0}
+    cont_primeiro = 0
     pares = {"nova": [], "relacionada": [], "componente": []}
     vistos = set()
     for d in descs:
@@ -288,13 +319,23 @@ def main():
             if not cls or (d["chave"], m["raw"]) in vistos:
                 continue
             vistos.add((d["chave"], m["raw"]))
-            cont[cls] += 1
-            if cls in pares:
-                pares[cls].append((m["raw"], d["orig"]))
+            if isinstance(cls, tuple):
+                _, i, comp = cls
+                cls = "componente"
+                cont[cls] += 1
+                if i == 0:
+                    cont_primeiro += 1
+                pares["componente"].append((m["raw"], d["orig"],
+                                            " ".join(comp)))
+            else:
+                cont[cls] += 1
+                if cls in pares:
+                    pares[cls].append((m["raw"], d["orig"]))
 
     print("pares (documento, molecula) no corpus:")
     for k in ("atual", "nova", "relacionada", "componente"):
         print(f"  {k:12} {cont[k]:6}")
+    print(f"  componente (primeiro ativo): {cont_primeiro}")
 
     rng = random.Random(20260831)
     print(f"\namostra 20 de NOVAS (seed 20260831):")
@@ -303,9 +344,10 @@ def main():
     print(f"\namostra 10 de RELACIONADA:")
     for mol, desc in rng.sample(pares["relacionada"], min(10, len(pares["relacionada"]))):
         print(f"  {mol[:48]:50} | {desc[:80]}")
-    print(f"\namostra 10 de COMPONENTE:")
-    for mol, desc in rng.sample(pares["componente"], min(10, len(pares["componente"]))):
-        print(f"  {mol[:48]:50} | {desc[:80]}")
+    print(f"\namostra 20 de COMPONENTE (mol | descricao | componente casado):")
+    for mol, desc, comp in rng.sample(pares["componente"],
+                                      min(20, len(pares["componente"]))):
+        print(f"  {mol[:48]:50} | {desc[:58]:60} | {comp[:30]}")
 
 
 if __name__ == "__main__":

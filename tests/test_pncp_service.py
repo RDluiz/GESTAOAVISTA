@@ -217,6 +217,29 @@ def _payload_itens(descricoes):
              "valorUnitarioEstimado": 5.0} for i, d in enumerate(descricoes)]
 
 
+def _itens_qtd(n: int) -> list:
+    """n itens genéricos (para os testes da T2.5.3 sem depender de descrição)."""
+    return [{"numeroItem": i + 1, "descricao": f"ITEM {i + 1}"} for i in range(n)]
+
+
+def _marcar_cache(db, chave: str, n_itens: int, suspeita: int) -> None:
+    """Grava uma linha do cache com a marca de suspeita (T2.5.2) — sem rede."""
+    import json as _json
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_itens_cache (chave, itens, encerramento_proposta, "
+            "suspeita_truncagem) VALUES (?,?,?,?) "
+            "ON CONFLICT(chave) DO UPDATE SET itens=excluded.itens, "
+            "encerramento_proposta=excluded.encerramento_proposta, "
+            "suspeita_truncagem=excluded.suspeita_truncagem",
+            (chave, _json.dumps(_itens_qtd(n_itens)),
+             "", suspeita))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_cache_itens_segunda_leitura_sem_rede(db_vazio, monkeypatch):
     """T2.1 (aceite): a SEGUNDA leitura do mesmo documento NÃO gera requisição.
 
@@ -231,11 +254,11 @@ def test_cache_itens_segunda_leitura_sem_rede(db_vazio, monkeypatch):
     cliente.timeout = 5
     chamadas = []
 
-    def _http(self, cnpj, ano, seq):
+    def _http(self, cnpj, ano, seq, **kw):
         chamadas.append((cnpj, ano, seq))
-        return _payload_itens(["DIPIRONA 500MG"])
+        return _payload_itens(["DIPIRONA 500MG"]), False
 
-    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
     cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
 
     # Encerrado (encerramento no passado → imutável).
@@ -255,11 +278,11 @@ def test_cache_itens_edital_aberto_revalida_apos_ttl(db_vazio, monkeypatch):
     cliente.timeout = 5
     chamadas = []
 
-    def _http(self, cnpj, ano, seq):
+    def _http(self, cnpj, ano, seq, **kw):
         chamadas.append(1)
-        return _payload_itens(["DIPIRONA 500MG"])
+        return _payload_itens(["DIPIRONA 500MG"]), False
 
-    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
     cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
 
     ctx = {"data_fim_vigencia": "2099-01-01"}   # aberto
@@ -290,10 +313,10 @@ def test_cache_contador_exato_em_6_threads(db_vazio, monkeypatch):
     cliente.session = None
     cliente.timeout = 5
 
-    def _http(self, cnpj, ano, seq):
-        return _payload_itens(["DIPIRONA"])
+    def _http(self, cnpj, ano, seq, **kw):
+        return _payload_itens(["DIPIRONA"]), False
 
-    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
     contador = svc._ContadorCacheItens()
     cliente._itens_provider = svc._provedor_itens(db_vazio, cliente, contador)
 
@@ -329,11 +352,11 @@ def test_cache_itens_lista_vazia_nao_imutavel(db_vazio, monkeypatch):
     cliente.timeout = 5
     chamadas = []
 
-    def _http(self, cnpj, ano, seq):
+    def _http(self, cnpj, ano, seq, **kw):
         chamadas.append(1)
-        return []
+        return [], False
 
-    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
     cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
 
     ctx = {"data_fim_vigencia": "2026-01-01"}   # encerrado
@@ -358,11 +381,11 @@ def test_cache_itens_4_pontos_de_chamada(db_vazio, monkeypatch):
     cliente.timeout = 5
     chamadas = []
 
-    def _http(self, cnpj, ano, seq):
+    def _http(self, cnpj, ano, seq, **kw):
         chamadas.append((cnpj, ano, seq))
-        return _payload_itens(["DIPIRONA 500MG"])
+        return _payload_itens(["DIPIRONA 500MG"]), False
 
-    monkeypatch.setattr(PNCPClient, "_listar_itens_http", _http)
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
     cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
 
     item = {"orgao_cnpj": "00394429000100", "ano": 2026, "numero_sequencial": 1,
@@ -1008,3 +1031,138 @@ def test_vocabulario_excluidos_remove_das_origens(db_vazio):
     assert not df.empty
     assert "DIPIRONA" in set(df["principio_ativo"])
     assert (df["principio_ativo"] == "MEDICAMENTO 4").sum() == 0
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T2.5.2/T2.5.3 — suspeita de truncagem e canário de completude (01/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_recoleta_linha_marcada_revalida_mesmo_imutavel(db_vazio, monkeypatch):
+    """T2.5.2: linha com `suspeita_truncagem=1` NÃO é imutável — o provider
+    revalida mesmo com encerramento no passado (a truncagem não pode ser
+    congelada pelo TTL)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    _marcar_cache(db_vazio, "00394429000100-2026-1", 100, suspeita=1)
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return _itens_qtd(105), False   # recoletado com sucesso
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    itens = cliente._itens_provider(
+        "00394429000100", 2026, 1, {"data_fim_vigencia": "2026-01-01"})
+    assert len(itens) == 105
+    assert len(chamadas) == 1, "linha marcada tem que revalidar (rede)"
+    conn = db_vazio.get_connection()
+    try:
+        suspeita = conn.execute(
+            "SELECT suspeita_truncagem FROM pncp_itens_cache "
+            "WHERE chave='00394429000100-2026-1'").fetchone()[0]
+    finally:
+        conn.close()
+    assert suspeita == 0, "recoleta com sucesso tem que limpar a marca"
+
+
+def test_recoleta_linha_sem_marca_segue_imutavel(db_vazio, monkeypatch):
+    """T2.5.2: linha SEM marca continua imutável — a segunda leitura NÃO gera
+    requisição (o TTL da T2.1 não pode ter sido desligado no geral)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    _marcar_cache(db_vazio, "00394429000100-2026-1", 5, suspeita=0)
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return _itens_qtd(6), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    cliente._itens_provider = svc._provedor_itens(db_vazio, cliente)
+
+    cliente._itens_provider("00394429000100", 2026, 1,
+                            {"data_fim_vigencia": "2026-01-01"})
+    cliente._itens_provider("00394429000100", 2026, 1,
+                            {"data_fim_vigencia": "2026-01-01"})
+    assert len(chamadas) == 0, "linha imutável sem marca não revalida"
+
+
+def test_recoleta_em_lote_respeita_limite_e_flag(db_vazio, monkeypatch):
+    """T2.5.2: o lote respeita `limite`, roda atrás de flag e limpa a marca
+    ao regravar com sucesso."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    for i in range(5):
+        _marcar_cache(db_vazio, f"00394429000100-2026-{i + 1}", 100, suspeita=1)
+
+    def _http(self, cnpj, ano, seq, **kw):
+        return _itens_qtd(105), False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+
+    # Sem a flag → recusa.
+    res = svc.recoletar_itens_truncados(db_vazio, limite=2, ativo=False)
+    assert res["ok"] is False and "flag" in res["erro"].lower()
+
+    # Ativo com limite=2 → só as 2 primeiras (marcadas=5 no banco).
+    res = svc.recoletar_itens_truncados(db_vazio, limite=2, ativo=True)
+    assert res["ok"] is True
+    assert res["recoletadas"] == 2 and res["total"] == 2
+    assert res["marcadas"] == 5
+
+    conn = db_vazio.get_connection()
+    try:
+        restantes = conn.execute(
+            "SELECT COUNT(*) FROM pncp_itens_cache WHERE suspeita_truncagem = 1"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert restantes == 3, "o lote tem que parar no limite"
+
+
+def test_completude_30_porcento_no_teto_falha_ruidoso(db_vazio, caplog):
+    """T2.5.3 (aceite): 30% das listas da rodada no teto → o canário FALHA
+    ruidoso: logger.error + estado em app_meta."""
+    import services.pncp_service as svc
+
+    contador = svc._ContadorCacheItens()
+    contador.listas_rede = 10
+    contador.listas_rede_no_teto = 3      # 30% > 5%
+
+    with caplog.at_level("ERROR", logger="oncoprod.pncp"):
+        estado = svc.verificar_completude_itens(db_vazio, contador)
+
+    assert estado["ok"] is False
+    assert estado["no_teto"] == 3 and estado["listas"] == 10
+    assert any("CANÁRIO DE COMPLETUDE" in r.message for r in caplog.records)
+    gravado = db_vazio.get_meta(svc.META_COMPLETUDE, "")
+    assert gravado and json.loads(gravado)["ok"] is False
+
+
+def test_completude_1_porcento_no_teto_nao_falha(db_vazio, caplog):
+    """T2.5.3 (aceite): 1% das listas no teto (legítimo — uma lista pode
+    ter exatamente 500 itens) → o canário NÃO pode falhar."""
+    import services.pncp_service as svc
+
+    contador = svc._ContadorCacheItens()
+    contador.listas_rede = 100
+    contador.listas_rede_no_teto = 1      # 1% <= 5%
+
+    with caplog.at_level("ERROR", logger="oncoprod.pncp"):
+        estado = svc.verificar_completude_itens(db_vazio, contador)
+
+    assert estado["ok"] is True
+    assert not any("CANÁRIO DE COMPLETUDE" in r.message for r in caplog.records)
+    gravado = db_vazio.get_meta(svc.META_COMPLETUDE, "")
+    assert gravado and json.loads(gravado)["ok"] is True

@@ -58,6 +58,7 @@ try:
         sys.path.insert(0, str(_MONITOR))
     from concurrent.futures import ThreadPoolExecutor
     from pncp_api import (  # type: ignore
+        ITENS_PAGE_SIZE,
         MatchMode,
         OrgIdentifier,
         PNCPClient,
@@ -1134,6 +1135,11 @@ class _ContadorCacheItens:
         # REDE na 2ª rodada para IMUTÁVEIS (edital aberto pode revalidar e
         # não pode mascarar). `rede_imutaveis` conta só o que baixou da rede.
         self.rede_imutaveis = 0
+        # T2.5.3: canário de completude — listas baixadas da REDE na rodada
+        # e quantas vieram com tamanho exatamente igual ao `tamanhoPagina`
+        # pedido (a assinatura do truncamento).
+        self.listas_rede = 0
+        self.listas_rede_no_teto = 0
 
     def registrar(self, economizou: bool, imutavel: bool) -> None:
         with self._lock:
@@ -1142,6 +1148,22 @@ class _ContadorCacheItens:
                 self.economizadas += 1
             elif imutavel:
                 self.rede_imutaveis += 1
+
+    def registrar_rede(self, imutavel: bool, n_itens: int,
+                       no_teto: bool) -> None:
+        """Lista baixada da REDE (T2.5.3): alimenta o canário de completude.
+
+        `no_teto` = tamanho exatamente igual ao `tamanhoPagina` pedido —
+        nunca é prova de truncamento sozinho, mas a distribuição da rodada
+        inteira decide (ver `verificar_completude_itens`).
+        """
+        with self._lock:
+            self.requisicoes += 1
+            if imutavel:
+                self.rede_imutaveis += 1
+            self.listas_rede += 1
+            if no_teto:
+                self.listas_rede_no_teto += 1
 
 
 def chave_cache_itens(cnpj, ano, seq) -> str:
@@ -1172,12 +1194,14 @@ def _ler_cache_itens(db, chave: str):
         conn = db.get_connection()
         try:
             linha = conn.execute(
-                "SELECT itens, coletado_em, encerramento_proposta "
+                "SELECT itens, coletado_em, encerramento_proposta, "
+                "COALESCE(suspeita_truncagem, 0) "
                 "FROM pncp_itens_cache WHERE chave=?", (chave,)).fetchone()
             if not linha:
                 return None
             return {"itens": linha[0], "coletado_em": linha[1],
-                    "encerramento_proposta": linha[2]}
+                    "encerramento_proposta": linha[2],
+                    "suspeita_truncagem": bool(linha[3])}
         finally:
             conn.close()
     except Exception as e:
@@ -1186,21 +1210,31 @@ def _ler_cache_itens(db, chave: str):
 
 
 def _gravar_cache_itens(db, chave: str, itens: list, encerramento: str = "",
-                        numero_controle: str = "") -> None:
-    """Grava/atualiza a linha do cache. Falha não derruba a varredura."""
+                        numero_controle: str = "",
+                        suspeita_truncagem: int = 0) -> None:
+    """Grava/atualiza a linha do cache. Falha não derruba a varredura.
+
+    `suspeita_truncagem` (T2.5.2): 1 quando a lista veio com o tamanho no
+    teto do `tamanhoPagina` pedido (possível truncamento) — linha marcada
+    deixa de ser imutável e revalida até ser recoletada com sucesso (0).
+    Marcação, nunca DELETE (R6).
+    """
     try:
         conn = db.get_connection()
         try:
             conn.execute(
                 "INSERT INTO pncp_itens_cache (chave, itens, coletado_em, "
-                "encerramento_proposta, numero_controle_pncp) "
-                "VALUES (?,?,CURRENT_TIMESTAMP,?,?) "
+                "encerramento_proposta, numero_controle_pncp, "
+                "suspeita_truncagem) "
+                "VALUES (?,?,CURRENT_TIMESTAMP,?,?,?) "
                 "ON CONFLICT(chave) DO UPDATE SET "
                 "itens=excluded.itens, coletado_em=CURRENT_TIMESTAMP, "
                 "encerramento_proposta=excluded.encerramento_proposta, "
-                "numero_controle_pncp=excluded.numero_controle_pncp",
+                "numero_controle_pncp=excluded.numero_controle_pncp, "
+                "suspeita_truncagem=excluded.suspeita_truncagem",
                 (chave, json.dumps(itens, ensure_ascii=False),
-                 str(encerramento or "")[:10], str(numero_controle or "")))
+                 str(encerramento or "")[:10], str(numero_controle or ""),
+                 1 if suspeita_truncagem else 0))
             conn.commit()
         finally:
             conn.close()
@@ -1225,6 +1259,11 @@ def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) ->
     `encerramento_proposta` e a decisão imutável/aberto é derivada na hora
     por `proposta_aberta()` — um edital aberto hoje encerra amanhã e vira
     imutável sozinho. Lista vazia tem TTL curto (falha transitória).
+
+    T2.5.2: linha marcada `suspeita_truncagem` (lista do tamanho exato do
+    pedido — assinatura estatística de truncamento) PERDE a imutabilidade:
+    revalida até ser recoletada com sucesso, quando a marca sai. A lista
+    completa nunca pode ser "imutável" por engano.
     """
     def _prover(cnpj, ano, seq, contexto=None) -> list:
         chave = chave_cache_itens(cnpj, ano, seq)
@@ -1237,16 +1276,18 @@ def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) ->
 
         cache = _ler_cache_itens(db, chave)
         if cache:
-            if imutavel and cache["itens"] != "[]":
+            suspeita = cache.get("suspeita_truncagem")
+            if imutavel and not suspeita and cache["itens"] != "[]":
                 # Imutável (ata/contrato/edital encerrado) NUNCA revalida —
                 # e lista vazia não é imutável (pode ser falha transitória).
+                # Suspeita de truncagem (T2.5.2) também não é imutável.
                 if contador:
                     contador.registrar(economizou=True, imutavel=True)
                 try:
                     return json.loads(cache["itens"])
                 except (TypeError, ValueError):
                     pass
-            if not imutavel:
+            if not imutavel and not suspeita:
                 # Edital aberto: revalida se o cache passou do TTL.
                 # `coletado_em` vem do SQLite em UTC (CURRENT_TIMESTAMP) —
                 # comparar com datetime.utcnow(), não com a hora local.
@@ -1265,15 +1306,25 @@ def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) ->
                         pass
                 # Cache vazio ou velho: cai para a rede abaixo.
             # Imutável com itens "[]" gravado: cai para a rede (não confia).
+            # Suspeita: cai para a rede (T2.5.2).
 
-        itens = cliente._listar_itens_http(cnpj, ano, seq)
+        itens, truncado = cliente._listar_itens_http_com_flag(cnpj, ano, seq)
         if contador:
-            contador.registrar(economizou=False, imutavel=imutavel)
+            # T2.5.3: alimenta o canário de completude — a lista no teto do
+            # tamanho pedido é a assinatura de truncamento.
+            contador.registrar_rede(
+                imutavel=imutavel, n_itens=len(itens),
+                no_teto=(len(itens) == ITENS_PAGE_SIZE))
         if itens:
-            _gravar_cache_itens(db, chave, itens,
-                                encerramento=encerramento,
-                                numero_controle=((contexto or {}).get(
-                                    "numero_controle_pncp") or ""))
+            _gravar_cache_itens(
+                db, chave, itens,
+                encerramento=encerramento,
+                numero_controle=((contexto or {}).get(
+                    "numero_controle_pncp") or ""),
+                # 1 quando a lista veio exatamente no tamanho pedido — pode
+                # ser truncamento (T2.5.2). 0 quando menor (lista completa).
+                suspeita_truncagem=1 if truncado or (
+                    len(itens) == ITENS_PAGE_SIZE) else 0)
         return itens
 
     return _prover
@@ -1290,10 +1341,195 @@ def _cliente_com_cache(db, contador: _ContadorCacheItens | None = None):
     cliente._itens_provider = _provedor_itens(db, cliente, contador)
     return cliente
 
+
+#: Flag padrão da recoleta de truncadas (T2.5.2). Vem de app_meta
+#: (`pncp_recoleta_truncados_ativa` = "1") ou da variável de ambiente — a
+#: rotina é um reparo de uma vez só e fica desligada até ser pedida.
+RECOLETA_TRUNCADOS_ATIVA = False
+
+
+def _recoleta_ativa(db) -> bool:
+    """A recoleta está ligada? app_meta manda; envvar é o fallback."""
+    try:
+        meta = str(db.get_meta("pncp_recoleta_truncados_ativa", "") or "")
+    except Exception:
+        meta = ""
+    if meta.strip():
+        return meta.strip() in ("1", "true", "True", "sim")
+    return bool(os.environ.get("RECOLETA_TRUNCADOS_ATIVA"))
+
+
+def recoletar_itens_truncados(
+    db,
+    limite: int = 100,
+    ativo: bool | None = None,
+) -> dict:
+    """Recoleta em lote as chaves marcadas `suspeita_truncagem` (T2.5.2).
+
+    A correção do cliente (T2.5.1) não conserta o passado: as 403 listas
+    truncadas com `encerramento_proposta` vazio seriam imutáveis para
+    sempre. Esta rotina refaz o download COM paginação e regrava; a linha
+    só é tratada como confiável depois disso.
+
+    Por segurança (R7):
+      · roda atrás de flag (`ativo=True` ou `_recoleta_ativa`); o default é
+        NÃO recoletar;
+      · `limite` configura o tamanho do lote (custo de API sob controle —
+        403 de uma vez multiplicaria requisições e arriscaria 429/500);
+      · aproveita a sessão com Retry/backoff do PNCPClient (nada de sessão
+        nova); progresso lento e por lote;
+      · cancelamento cooperativo: conferido ENTRE chaves (nunca no meio de
+        uma requisição); o que já foi baixado fica gravado.
+
+    `suspeita_truncagem` é MARCAÇÃO, nunca DELETE (R6): a linha antiga fica
+    no banco e a auditoria do que foi invalidado é possível.
+
+    Devolve {ok, marcadas, total, recoletadas, falhas, cancelado}. Nunca
+    levanta. `marcadas` = quantas estavam marcadas no banco; `total` = o
+    tamanho do lote processado (min(limite, marcadas)).
+    """
+    if not PNCP_DISPONIVEL:
+        return {"ok": False, "erro": f"Cliente PNCP indisponível: {_IMPORT_ERRO}",
+                "marcadas": 0, "total": 0, "recoletadas": 0, "falhas": 0,
+                "cancelado": False}
+    if ativo is None:
+        ativo = _recoleta_ativa(db)
+    if not ativo:
+        return {"ok": False,
+                "erro": "Recoleta desligada (flag RECOLETA_TRUNCADOS_ATIVA).",
+                "marcadas": 0, "total": 0, "recoletadas": 0, "falhas": 0,
+                "cancelado": False}
+    limite = max(1, int(limite or 100))
+
+    # O lote: só as marcadas (a auditoria fica no banco — R6).
+    try:
+        conn = db.get_connection()
+        try:
+            marcadas = conn.execute(
+                "SELECT COUNT(*) FROM pncp_itens_cache "
+                "WHERE suspeita_truncagem = 1").fetchone()[0]
+            linhas = conn.execute(
+                "SELECT chave, encerramento_proposta FROM pncp_itens_cache "
+                "WHERE suspeita_truncagem = 1 ORDER BY coletado_em LIMIT ?",
+                (limite,)).fetchall()
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning("Recoleta: não conseguiu listar marcadas: %s", e)
+        return {"ok": False, "erro": str(e), "marcadas": 0, "total": 0,
+                "recoletadas": 0, "falhas": 0, "cancelado": False}
+
+    total = len(linhas)
+    if not total:
+        return {"ok": True, "marcadas": marcadas, "total": 0,
+                "recoletadas": 0, "falhas": 0, "cancelado": False}
+
+    recoletadas = 0
+    falhas = 0
+    with PNCPClient() as cliente:
+        for i, (chave, encerramento) in enumerate(linhas, start=1):
+            cnpj, ano, seq = _partes_chave(chave)
+            if not cnpj or not ano or not seq:
+                logger.warning("Recoleta: chave malformada %s", chave)
+                continue
+            try:
+                itens, truncado = cliente._listar_itens_http_com_flag(
+                    cnpj, ano, seq)
+                if truncado:
+                    logger.warning(
+                        "Recoleta: %s AINDA truncada no teto (%s itens).",
+                        chave, len(itens))
+                _gravar_cache_itens(
+                    db, chave, itens,
+                    encerramento=str(encerramento or ""),
+                    suspeita_truncagem=1 if truncado else 0)
+                recoletadas += 1
+            except Exception as e:
+                logger.warning("Recoleta: %s falhou: %s", chave, e)
+                falhas += 1
+    return {"ok": True, "marcadas": marcadas, "total": total,
+            "recoletadas": recoletadas, "falhas": falhas, "cancelado": False}
+
+
+def _partes_chave(chave: str) -> tuple[str, str, str]:
+    """'0145...-2026-52' → (cnpj, ano, seq). Sempre 3 partes; senão vazio."""
+    partes = str(chave or "").split("-")
+    if len(partes) == 3:
+        return partes[0], partes[1], partes[2]
+    return "", "", ""
+
 #: Quanto tempo o estado fica em cache sem nova verificação (30 min). O canário
 #: é um alarme de CONTRATO, não um monitor de disponibilidade — a varredura
 #: diária já confere; a tela só precisa de algo recente, não contínuo.
 CANARIO_CACHE_MINUTOS = 30
+
+
+# ── Canário de completude (T2.5.3) ───────────────────────────────────────────
+#
+# O canário da §2.7 prova que a BUSCA devolve resultado; NÃO prova que a
+# LISTA DE ITENS está completa. São dois contratos diferentes — e o não
+# vigiado é o que quebrou (teto de 100, §2.10). Este vigia o segundo:
+#
+#   Por RODADA: se mais de 5% das listas de itens baixadas da REDE vierem
+#   com tamanho exatamente igual ao `tamanhoPagina` pedido, é a assinatura
+#   estatística do truncamento (distribuição natural não tem teto exato) —
+#   `logger.error` explícito + estado gravado em app_meta + badge na tela.
+#   Uma lista isolada no teto pode ser legítima; a RODADA inteira decide.
+#
+#   Falha transitória NÃO fica cacheada (mesma lição do bug B5): o estado
+#   só é gravado com `ok=True` ou com a falha real; nada de "falhou" preso
+#   por 30 minutos bloqueando as varreduras.
+META_COMPLETUDE = "pncp_completude_estado"
+COMPLETUDE_LIMITE_FRACAO = 0.05   # 5% das listas no teto = alerta (T2.5.3)
+
+
+def verificar_completude_itens(db, contador: _ContadorCacheItens) -> dict:
+    """Canário de completude (T2.5.3) — roda no fim de cada varredura.
+
+    Avalia as listas baixadas da REDE na rodada (as do cache não contam: já
+    vieram de outra rodada). Grava em app_meta (ao lado de `canario_estado`)
+    e devolve o estado; `ok=False` quando mais de 5% vieram no teto.
+    """
+    estado = {
+        "ok": True, "verificada_em": datetime.now().isoformat(timespec="seconds"),
+        "listas": contador.listas_rede,
+        "no_teto": contador.listas_rede_no_teto,
+        "fracao_no_teto": 0.0, "erro": "",
+    }
+    if contador.listas_rede:
+        fracao = contador.listas_rede_no_teto / contador.listas_rede
+        estado["fracao_no_teto"] = round(fracao, 4)
+        if fracao > COMPLETUDE_LIMITE_FRACAO:
+            estado["ok"] = False
+            estado["erro"] = (
+                f"{contador.listas_rede_no_teto}/{contador.listas_rede} "
+                f"listas no teto ({fracao:.1%}) — assinatura de truncamento "
+                f"(T2.5.3).")
+            logger.error("CANÁRIO DE COMPLETUDE FALHOU: %s", estado["erro"])
+    try:
+        db.set_meta(META_COMPLETUDE, json.dumps(estado, ensure_ascii=False))
+    except Exception as e:
+        logger.warning("Estado de completude não gravado em app_meta: %s", e)
+    return estado
+
+
+def completude_estado(db) -> dict:
+    """Estado do canário de completude gravado em app_meta — leitura pura.
+
+    Mesmo padrão de `canario_estado`: o endpoint de status é LEITURA e nunca
+    dispara chamada de rede; só `varrer()` atualiza (via
+    `verificar_completude_itens`).
+    """
+    try:
+        linha = db.get_meta(META_COMPLETUDE, "")
+    except Exception:
+        return {}
+    if not linha:
+        return {}
+    try:
+        return json.loads(linha)
+    except (TypeError, ValueError):
+        return {}
 
 
 def _canario_cached(db) -> dict:
@@ -1684,6 +1920,14 @@ def varrer(
         "Varredura PNCP: %s requisições de itens, %s economizadas pelo cache (T2.1).",
         contador_cache.requisicoes, contador_cache.economizadas)
 
+    # Canário de completude (T2.5.3): o de contrato (T1.2) prova que a BUSCA
+    # devolve resultado; este prova que a LISTA DE ITENS não veio truncada.
+    # Só roda quando houve lista baixada da rede — sem lista, não há o que
+    # avaliar (e o estado anterior não é sobrescrito por "0 listas, ok").
+    completude = {}
+    if contador_cache.listas_rede:
+        completude = verificar_completude_itens(db, contador_cache)
+
     return {
         "ok": True,
         "alvos": total,
@@ -1701,6 +1945,7 @@ def varrer(
         "itens_requisicoes": contador_cache.requisicoes,
         "itens_economizadas": contador_cache.economizadas,
         "itens_rede_imutaveis": contador_cache.rede_imutaveis,
+        "completude": completude,
     }
 
 
