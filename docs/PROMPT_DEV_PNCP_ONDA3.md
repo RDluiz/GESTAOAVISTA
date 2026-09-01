@@ -99,6 +99,16 @@ sinônimos antes dos portões passarem.
   nascer — não deixe.**
 - **R9 — `git add` arquivo por arquivo.** Nunca `git add -A`.
 - **R10 — Uma onda por merge.** Pare no fim e peça revisão.
+- **R11 — Toda migração que cria ou corrige DADO precisa de DOIS caminhos.**
+  O do **fluxo novo** (o que a carga grava daqui pra frente) e o do **acervo
+  existente** (o que já está no banco). Isto não é teoria: a T2.5.2 da Onda 2.5
+  entregou só o primeiro — marcava as linhas que o provider baixasse dali pra
+  frente e deixava as 403 já existentes com `suspeita_truncagem = 0`, de modo
+  que a recoleta encontraria **zero** linhas. O defeito só apareceu quando
+  encostou em produção, porque na cópia o backfill tinha sido feito **à mão,
+  fora do código**. **Testar só em cópia ou em banco limpo esconde exatamente
+  esse caso.** Todo critério de aceite desta onda responde à pergunta: *e o que
+  já estava no banco?*
 
 ### 4. Validação ao vivo obrigatória — ANTES de escrever código de produção
 
@@ -132,6 +142,12 @@ Se qualquer resposta divergir, **ajuste o plano e reporte** — não force.
 - **Aceite:** contagem carregada batendo com o total que a API informa; re-rodar
   a carga não muda a contagem; teste sem rede com payload gravado em
   `tests/fixtures/catmat/`; comentário com a data da validação.
+  **E o acervo (R11):** rode a carga DUAS vezes, com a segunda sobre um catálogo
+  já populado em que você alterou uma linha à mão (descrição diferente) e
+  removeu um item do payload. O teste tem que provar o que acontece com a linha
+  antiga em cada caso — atualizada, marcada como inativa, ou mantida — e o
+  comportamento escolhido tem que estar escrito, não ser acidente do
+  `INSERT ... ON CONFLICT`. Carga que só sabe inserir novidade é meia carga.
 
 **T3.2 — Portões de decisão (medição pura; NÃO construa a tabela ainda)**
 
@@ -191,6 +207,8 @@ apresentar o que não é casamento exato.
   preenchido em 0,4% dos itens (R2).
 - ❌ Começar T3.3, T3.4, T3.5 ou T3.6. Cada uma tem prompt próprio.
 - ❌ Carregar o catálogo inteiro (todas as classes). Só a 6505.
+- ❌ Validar a carga apenas em banco vazio ou em cópia limpa (R11). O caso que
+  quebra é sempre o segundo carregamento, sobre dado que já existe.
 - ❌ Paginar sem a guarda da R8.
 - ❌ `git add -A` (R9).
 - ❌ Teste que bate na API real.
