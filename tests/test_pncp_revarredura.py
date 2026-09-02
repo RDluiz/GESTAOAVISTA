@@ -262,3 +262,91 @@ def test_caso3_achado_dentro_da_janela_caduca(db_vazio):
     assert linhas[0][0] == "", "a sentinela não carrega numero_controle"
     assert linhas[0][2] == svc.STATUS_SEM_REGISTRO, \
         "dentro da janela e não voltou → caducou, vira SEM_REGISTRO"
+
+
+def test_somente_adicao_par_vazio_mantem_achado_e_sem_sentinela(db_vazio):
+    """somente_adicao (revarredura em massa): par com achado que volta VAZIO
+    → o achado PERMANECE E o par NÃO ganha sentinela SEM_REGISTRO.
+
+    O canário cobre a API quebrada, não um zero espúrio num par isolado (HTTP
+    200 com lista vazia por instabilidade é indistinguível de "não tem nada").
+    No fluxo diário isso se autocorrige no dia seguinte; na revarredura única
+    não há dia seguinte — e a revarredura roda com o DELETE desligado (a
+    expiração segue no fluxo diário, onde é segura).
+    """
+    # Par com achado DENTRO da janela (data=30 dias atrás).
+    svc._persistir(db_vazio, [_linha_achado(data_publicacao=_dias_atras(30))], [])
+    assert _contar_linhas(db_vazio) == 1
+    antes = _estado_do_par(db_vazio)[0]
+
+    # Revarredura em massa: volta VAZIO, somente_adicao=True.
+    res = svc._persistir(db_vazio, [], [_linha_sem_registro()],
+                         dias=365, somente_adicao=True)
+    assert res == {"gravados": 0, "novidades": 0}
+
+    linhas = _estado_do_par(db_vazio)
+    assert len(linhas) == 1, "achado permanece, sem sentinela ao lado"
+    assert linhas[0][0] == _CTRL, "continua sendo o achado"
+    assert linhas[0][2] == svc.STATUS_CONCORRENTE, "status do achado intacto"
+    assert linhas[0][3] == antes[3], "visto preservado (R12)"
+    assert linhas[0][4] == antes[4], "primeira_vez_em preservado (R12)"
+    # Nenhuma sentinela nova: numero_controle='' com SEM_REGISTRO.
+    assert linhas[0][1] == "4", "numero_item do achado preservado"
+
+
+def test_somente_adicao_sentinela_so_permanece_se_vazio(db_vazio):
+    """somente_adicao + par SÓ com a sentinela + varredura volta VAZIA → a
+    sentinela PERMANECE (o par não fica com zero linhas) e nada é inserido.
+
+    O furo (02/09): a sentinela era apagada incondicionalmente antes da
+    checagem do modo, e a inserção da nova era pulada — o par regrediria de
+    "verificado, nada encontrado" para "nunca verificado" (a distinção que a
+    §2.9 existe para preservar). Em produção, os 1.008 SEM_REGISTRO são pares
+    só-sentinela — sumiriam todos numa revarredura em massa.
+    """
+    # 1ª varredura: par varrido e vazio → sentinela.
+    svc._persistir(db_vazio, [], [_linha_sem_registro()])
+    assert _contar_linhas(db_vazio) == 1
+    assert _estado_do_par(db_vazio)[0][2] == svc.STATUS_SEM_REGISTRO
+
+    # Revarredura em massa: volta VAZIO, somente_adicao=True.
+    res = svc._persistir(db_vazio, [], [_linha_sem_registro()],
+                         dias=365, somente_adicao=True)
+    assert res == {"gravados": 0, "novidades": 0}
+
+    linhas = _estado_do_par(db_vazio)
+    assert len(linhas) == 1, "o par NÃO pode ficar sem nenhuma linha"
+    assert linhas[0][0] == "", "a sentinela permanece"
+    assert linhas[0][2] == svc.STATUS_SEM_REGISTRO
+
+
+def test_somente_adicao_sentinela_substituida_por_achado(db_vazio):
+    """somente_adicao + par SÓ com a sentinela + varredura ACHA 1 item → 1
+    linha só no final, o achado, sem sentinela órfã ao lado."""
+    # 1ª varredura: par varrido e vazio → sentinela.
+    svc._persistir(db_vazio, [], [_linha_sem_registro()])
+    assert _contar_linhas(db_vazio) == 1
+
+    # Revarredura em massa: acha 1 item, somente_adicao=True.
+    res = svc._persistir(db_vazio, [_linha_achado()], [],
+                         dias=365, somente_adicao=True)
+    assert res == {"gravados": 1, "novidades": 1}
+
+    linhas = _estado_do_par(db_vazio)
+    assert len(linhas) == 1, "sentinela substituída pelo achado — sem órfã"
+    assert linhas[0][0] == _CTRL, "a linha que fica é o achado"
+    assert linhas[0][2] == svc.STATUS_CONCORRENTE
+    assert linhas[0][3] == 0, "novidade entrou com visto=0"
+
+
+def test_somente_adicao_nao_bloqueia_fluxo_diario_normal(db_vazio):
+    """somente_adicao é do caminho da REVARREDURA — o fluxo diário normal
+    (default) segue REMOVENDO o caduco dentro da janela, como hoje."""
+    # Achado dentro da janela (data=30 dias atrás) + varredura diária normal
+    # (somente_adicao=False, default) que volta vazia → caduca.
+    svc._persistir(db_vazio, [_linha_achado(data_publicacao=_dias_atras(30))], [])
+    svc._persistir(db_vazio, [], [_linha_sem_registro()], dias=365)
+    linhas = _estado_do_par(db_vazio)
+    assert len(linhas) == 1
+    assert linhas[0][0] == "", "viro a sentinela SEM_REGISTRO"
+    assert linhas[0][2] == svc.STATUS_SEM_REGISTRO

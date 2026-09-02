@@ -1809,6 +1809,7 @@ def varrer(
     precisao: str = "amplo",
     progresso=None,
     cancelado=None,
+    somente_adicao: bool = False,
 ) -> dict:
     """Consulta o PNCP para cada alvo e grava os achados em `pncp_cruzamentos`.
 
@@ -1828,6 +1829,12 @@ def varrer(
         'amplo'  mantém a contratação como registro solto, com
                  STATUS_SEM_ITENS — a tela o separa de achado real.
         'itens'  descarta a contratação (return pos, []).
+
+    `somente_adicao` (revarredura em massa da Onda 2.6): a varredura só
+    ACRESCENTA — o DELETE por par e a sentinela SEM_REGISTRO ficam
+    desligados (o zero espúrio de um par isolado não pode custar achado
+    conferido). A expiração do caduco continua no fluxo diário normal, onde
+    o zero se autocorrige no dia seguinte.
     """
     if not PNCP_DISPONIVEL:
         return {"ok": False, "erro": f"Cliente PNCP indisponível: {_IMPORT_ERRO}",
@@ -1938,7 +1945,8 @@ def varrer(
                     "vigencia_nossa": str(alvo.get("vigencia_max") or "")[:10],
                 })
 
-    persistencia = _persistir(db, linhas, alvos_sem_registro, dias=dias)
+    persistencia = _persistir(db, linhas, alvos_sem_registro, dias=dias,
+                              somente_adicao=somente_adicao)
     concorrentes = sum(1 for l in linhas if l["status"] == STATUS_CONCORRENTE)
     logger.info(
         "Varredura PNCP: %s requisições de itens, %s economizadas pelo cache (T2.1).",
@@ -1974,7 +1982,7 @@ def varrer(
 
 
 def _persistir(db, linhas: list[dict], sem_registro: list[dict],
-               dias: int = 365) -> dict:
+               dias: int = 365, somente_adicao: bool = False) -> dict:
     """Grava os achados preservando o histórico.
 
     Antes isto apagava o alvo inteiro e reinseria, o que tornava impossível
@@ -1989,6 +1997,16 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
         sentinela SEM_REGISTRO ao lado dela (02/09/2026, Onda 2.6). Apagá-la
         repetiria o defeito da truncagem com outra roupa: "não vi" (o dia
         366) vira "não existe" (lá era o item 101);
+      · com `somente_adicao=True` (revarredura em massa da Onda 2.6) o
+        DELETE por par fica DESLIGADO — a varredura só acrescenta. O canário
+        cobre a API quebrada, mas não um zero espúrio num par isolado (HTTP
+        200 com lista vazia por instabilidade é indistinguível de "não tem
+        nada"); no fluxo diário isso se autocorrige no dia seguinte, numa
+        revarredura única não há dia seguinte. A expiração continua no fluxo
+        diário normal, onde é segura. A sentinela antiga ("","") só é
+        apagada quando a rodada acha ao menos uma linha real para o par —
+        um par varrido e vazio não pode regredir de "verificado, nada
+        encontrado" para "nunca verificado";
       · o que aparece num alvo JÁ VARRIDO antes entra com `visto = 0` — é a
         novidade que o monitor reporta;
       · na primeira varredura de um alvo tudo entra com `visto = 1`, senão a
@@ -2067,9 +2085,9 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
         # cobriu. A busca pede `dataInclusao` de `inicio` INCLUSIVE — uma
         # linha publicada em `inicio` ou antes já não é olhada na rodada
         # seguinte (saiu da janela), então ela é MANTIDA. Sem data também é
-        # mantida — não dá para afirmar que foi olhada. A exceção é a
-        # linha-sentinela ("","") — marca "varrido e nada" da varredura
-        # ANTERIOR — que a varredura nova sempre pode substituir.
+        # mantida — não dá para afirmar que foi olhada. A linha-sentinela
+        # ("","") — marca "varrido e nada" da varredura ANTERIOR — segue a
+        # regra própria logo abaixo.
         mantidos: dict[tuple, int] = {}
         for k, vistos_antes in conhecidos.items():
             atuais_k = atuais.get(k, set())
@@ -2077,11 +2095,25 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
                 if (nc, ni) in atuais_k:
                     continue
                 if (nc, ni) == ("", ""):
-                    cur.execute(
-                        "DELETE FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=? "
-                        "AND numero_controle=? AND COALESCE(numero_item,'')=?",
-                        (k[0], k[1], nc, ni),
-                    )
+                    # A sentinela só sai quando algo a SUBSTITUI. Em
+                    # `somente_adicao`, sair sem substituta regrediria o par
+                    # de "verificado, nada encontrado" para "nunca
+                    # verificado" (a distinção que a §2.9 existe para
+                    # preservar) — na revarredura em massa, os pares
+                    # só-sentinela (1.008 no banco real) sumiriam da tabela.
+                    # Fluxo diário (default): sai sempre, como antes.
+                    substituida = any(ch != ("", "") for ch in atuais_k)
+                    if not somente_adicao or substituida:
+                        cur.execute(
+                            "DELETE FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=? "
+                            "AND numero_controle=? AND COALESCE(numero_item,'')=?",
+                            (k[0], k[1], nc, ni),
+                        )
+                    continue
+                # `somente_adicao` (revarredura em massa): o DELETE por par
+                # fica desligado — o que não voltou permanece como está.
+                if somente_adicao:
+                    mantidos[k] = mantidos.get(k, 0) + 1
                     continue
                 # Coberto = estritamente depois do início da janela. `inicio`
                 # inclusive NÃO está coberto (a busca o pede, mas a linha de
@@ -2112,11 +2144,16 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
 
         # Alvo varrido sem nenhum achado vira uma linha-sentinela: é o que
         # diferencia "ninguém está atuando" de "nunca foi verificado".
-        # Exceção (Onda 2.6): se sobrou linha protegida — achado publicado
-        # fora da janela varrida — a varredura NÃO tem opinião sobre o par;
-        # inserir a sentinela ao lado do achado criaria a contradição "tem
-        # achado E nada foi encontrado" na mesma tela.
+        # Exceções: (1) Onda 2.6 — se sobrou linha protegida (achado fora da
+        # janela varrida), a varredura NÃO tem opinião sobre o par; inserir a
+        # sentinela ao lado do achado criaria a contradição "tem achado E
+        # nada foi encontrado" na mesma tela. (2) `somente_adicao` — um zero
+        # espúrio não pode marcar o par como "revisto e nada"; a sentinela
+        # nova é exatamente a afirmação que a revarredura única não tem
+        # direito de fazer.
         for a in sem_registro:
+            if somente_adicao:
+                continue
             if mantidos.get((a["cnpj_orgao"], a["principio_ativo"])):
                 continue
             cur.execute(
