@@ -1938,7 +1938,7 @@ def varrer(
                     "vigencia_nossa": str(alvo.get("vigencia_max") or "")[:10],
                 })
 
-    persistencia = _persistir(db, linhas, alvos_sem_registro)
+    persistencia = _persistir(db, linhas, alvos_sem_registro, dias=dias)
     concorrentes = sum(1 for l in linhas if l["status"] == STATUS_CONCORRENTE)
     logger.info(
         "Varredura PNCP: %s requisições de itens, %s economizadas pelo cache (T2.1).",
@@ -1973,7 +1973,8 @@ def varrer(
     }
 
 
-def _persistir(db, linhas: list[dict], sem_registro: list[dict]) -> dict:
+def _persistir(db, linhas: list[dict], sem_registro: list[dict],
+               dias: int = 365) -> dict:
     """Grava os achados preservando o histórico.
 
     Antes isto apagava o alvo inteiro e reinseria, o que tornava impossível
@@ -1981,7 +1982,13 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict]) -> dict:
     varredura. Agora:
 
       · o que já existia é atualizado, mas `primeira_vez_em` é mantido;
-      · o que sumiu do PNCP é removido;
+      · o que sumiu do PNCP é removido — **só o que a varredura cobriu**:
+        a busca olha a janela [hoje−`dias`, hoje] e uma linha com
+        `data_publicacao` fora dela (ou sem data) não foi olhada, então "não
+        voltou" não prova que caducou — ela é MANTIDA, e o par não ganha
+        sentinela SEM_REGISTRO ao lado dela (02/09/2026, Onda 2.6). Apagá-la
+        repetiria o defeito da truncagem com outra roupa: "não vi" (o dia
+        366) vira "não existe" (lá era o item 101);
       · o que aparece num alvo JÁ VARRIDO antes entra com `visto = 0` — é a
         novidade que o monitor reporta;
       · na primeira varredura de um alvo tudo entra com `visto = 1`, senão a
@@ -2024,19 +2031,29 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict]) -> dict:
     alvos = {(l["cnpj_orgao"], l["principio_ativo"]) for l in linhas}
     alvos |= {(a["cnpj_orgao"], a["principio_ativo"]) for a in sem_registro}
 
+    # A janela que a varredura EFETIVAMENTE cobriu (o `varrer` pede ao PNCP
+    # exatamente [hoje-dias, hoje]). É ela que decide se a varredura atual tem
+    # opinião sobre uma linha antiga do par.
+    hoje = date.today()
+    inicio = (hoje - timedelta(days=int(dias))).isoformat()
+    fim = hoje.isoformat()
+
     conn = db.get_connection()
     try:
         cur = conn.cursor()
 
         # O que já conhecíamos de cada alvo, para separar novidade de repetição.
-        conhecidos: dict[tuple, set] = {}
+        # Guardamos também a `data_publicacao`: é ela que decide se a linha
+        # pode sumir quando não volta (regra da janela, Onda 2.6).
+        conhecidos: dict[tuple, dict[tuple, str]] = {}
         for cnpj, pa in alvos:
             cur.execute(
-                "SELECT numero_controle, COALESCE(numero_item,'') "
+                "SELECT numero_controle, COALESCE(numero_item,''), "
+                "       COALESCE(data_publicacao,'') "
                 "FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=?",
                 (cnpj, pa),
             )
-            conhecidos[(cnpj, pa)] = {(r[0], r[1]) for r in cur.fetchall()}
+            conhecidos[(cnpj, pa)] = {(r[0], r[1]): r[2] for r in cur.fetchall()}
 
         atuais: dict[tuple, set] = {k: set() for k in alvos}
         for l in linhas:
@@ -2046,13 +2063,38 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict]) -> dict:
             atuais[(a["cnpj_orgao"], a["principio_ativo"])].add(("", ""))
 
         # Some o que não veio mais na varredura — evita achado fantasma.
+        # A regra (02/09/2026, Onda 2.6): "não veio" só apaga o que a janela
+        # cobriu. A busca pede `dataInclusao` de `inicio` INCLUSIVE — uma
+        # linha publicada em `inicio` ou antes já não é olhada na rodada
+        # seguinte (saiu da janela), então ela é MANTIDA. Sem data também é
+        # mantida — não dá para afirmar que foi olhada. A exceção é a
+        # linha-sentinela ("","") — marca "varrido e nada" da varredura
+        # ANTERIOR — que a varredura nova sempre pode substituir.
+        mantidos: dict[tuple, int] = {}
         for k, vistos_antes in conhecidos.items():
-            for nc, ni in vistos_antes - atuais.get(k, set()):
-                cur.execute(
-                    "DELETE FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=? "
-                    "AND numero_controle=? AND COALESCE(numero_item,'')=?",
-                    (k[0], k[1], nc, ni),
-                )
+            atuais_k = atuais.get(k, set())
+            for (nc, ni), data_pub in vistos_antes.items():
+                if (nc, ni) in atuais_k:
+                    continue
+                if (nc, ni) == ("", ""):
+                    cur.execute(
+                        "DELETE FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=? "
+                        "AND numero_controle=? AND COALESCE(numero_item,'')=?",
+                        (k[0], k[1], nc, ni),
+                    )
+                    continue
+                # Coberto = estritamente depois do início da janela. `inicio`
+                # inclusive NÃO está coberto (a busca o pede, mas a linha de
+                # hoje com data=inicio não será devolvida amanhã — está fora).
+                dentro_da_janela = bool(data_pub) and inicio < data_pub[:10] <= fim
+                if dentro_da_janela:
+                    cur.execute(
+                        "DELETE FROM pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=? "
+                        "AND numero_controle=? AND COALESCE(numero_item,'')=?",
+                        (k[0], k[1], nc, ni),
+                    )
+                else:
+                    mantidos[k] = mantidos.get(k, 0) + 1
 
         novidades = 0
         dados = []
@@ -2070,7 +2112,13 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict]) -> dict:
 
         # Alvo varrido sem nenhum achado vira uma linha-sentinela: é o que
         # diferencia "ninguém está atuando" de "nunca foi verificado".
+        # Exceção (Onda 2.6): se sobrou linha protegida — achado publicado
+        # fora da janela varrida — a varredura NÃO tem opinião sobre o par;
+        # inserir a sentinela ao lado do achado criaria a contradição "tem
+        # achado E nada foi encontrado" na mesma tela.
         for a in sem_registro:
+            if mantidos.get((a["cnpj_orgao"], a["principio_ativo"])):
+                continue
             cur.execute(
                 "INSERT OR REPLACE INTO pncp_cruzamentos "
                 "(cnpj_orgao, principio_ativo, orgao_contrato, uf_cliente, "

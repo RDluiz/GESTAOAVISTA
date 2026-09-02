@@ -571,6 +571,28 @@ A ordem de grandeza do vazamento: 40 mil itens invisíveis (2,3× o que se
 achava que existia). Com o teto real (500), 55 listas passam de 500 (maior
 3.704) e **0** ficam exatamente nele.
 
+**Regra de método que a Onda 2.5 deixou para trás (02/09/2026, Onda 2.6):**
+a truncagem ensinou que **"não vi" ≠ "não existe"** (lá era o item 101). O
+`_persistir` tinha um segundo lugar com o mesmo defeito: o `DELETE` por par
+apagava **qualquer** linha que não voltasse numa varredura — inclusive as que
+a busca nem olhou. A varredura cobre a janela `[hoje−365, hoje]` (pedida com
+`dataInclusao` de `inicio` **inclusive**, mas a linha com `data = inicio` já
+saiu da janela na rodada seguinte). Medido no banco real: **107 achados**
+(1 ABERTO, 41 CONCORRENTE, 50 INDEFINIDO, 15 NOSSO — todos com `visto=1`, o
+mais antigo de 2024-08-22) têm `data_publicacao` fora dessa janela. Numa
+revarredura legítima a busca volta vazia para eles e o DELETE por par os
+apagaria — os 41 de CONCORRENTE são **irrecuperáveis** (o edital saiu da
+janela; revarrer não os traz de volta). Regra corrigida: **uma linha só pode
+ser apagada por uma varredura cuja janela a cobriu** — `data_publicacao`
+estritamente depois do `inicio` da varredura. Fora da janela (ou sem data),
+a linha permanece, e o par não ganha sentinela `SEM_REGISTRO` ao lado dela.
+A linha-sentinela (`numero_controle=''`, "varrido e nada" da varredura
+anterior) continua substituível — ela registra uma varredura antiga, não um
+achado. Achado dentro da janela que não volta continua sendo removido
+(caducou de verdade). Conserto com teste (Onda 2.6, T2.6.0 caso 3) e
+verificação na cópia do banco real: os 107 permanecem intactos com
+`visto`/`primeira_vez_em`, sem sentinela nova ao lado.
+
 ### 2.11 Segunda fonte: existe um eixo de CÓDIGO que não viola o PRINCÍPIO
 **Impacto: alto. Esforço: médio. Levantado em 01/09/2026 sobre a Swagger real.**
 
