@@ -1007,6 +1007,19 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                 "abertura_proposta": "", "encerramento_proposta": "",
             }]
 
+        # T2.6.0b: passa o número de controle da contratação no contexto do
+        # `listar_itens` — é o que preenche `pncp_itens_cache.numero_controle_pncp`
+        # (a ponte entre o cache — chave cnpj-ano-seq — e o
+        # `pncp_cruzamentos.numero_controle`). Antes, o chamador nunca passava
+        # o contexto e a coluna nascia vazia (1.641/1.641 no banco real).
+        contexto = {
+            "data_fim_vigencia": c.get("data_fim_vigencia"),
+            "numero_controle_pncp": (c.get("numero_controle_pncp")
+                                     or c.get("numeroControlePNCP") or ""),
+        }
+
+        # Janela de propostas.
+
         # Janela de propostas.
         #
         # A busca do PNCP NÃO devolve `dataAberturaProposta`. Num edital, quem
@@ -1024,7 +1037,7 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
             abertura = encerramento = ""
 
         try:
-            produtos = client.listar_itens(cnpj, ano, seq)
+            produtos = client.listar_itens(cnpj, ano, seq, contexto=contexto)
         except Exception:
             produtos = []
 
@@ -1195,13 +1208,15 @@ def _ler_cache_itens(db, chave: str):
         try:
             linha = conn.execute(
                 "SELECT itens, coletado_em, encerramento_proposta, "
-                "COALESCE(suspeita_truncagem, 0) "
+                "COALESCE(suspeita_truncagem, 0), "
+                "COALESCE(numero_controle_pncp, '') "
                 "FROM pncp_itens_cache WHERE chave=?", (chave,)).fetchone()
             if not linha:
                 return None
             return {"itens": linha[0], "coletado_em": linha[1],
                     "encerramento_proposta": linha[2],
-                    "suspeita_truncagem": bool(linha[3])}
+                    "suspeita_truncagem": bool(linha[3]),
+                    "numero_controle_pncp": linha[4]}
         finally:
             conn.close()
     except Exception as e:
@@ -1277,6 +1292,29 @@ def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) ->
         cache = _ler_cache_itens(db, chave)
         if cache:
             suspeita = cache.get("suspeita_truncagem")
+            # T2.6.0b: backfill da ponte também na LEITURA do cache — o
+            # contexto da varredura (numero_controle_pncp) chega agora, e a
+            # linha antiga (gravada sem o campo) ganha o número sem precisar
+            # baixar da rede. Só quando a linha ainda está vazia e o contexto
+            # trouxe o número.
+            numero_ctx = ""
+            if isinstance(contexto, dict):
+                numero_ctx = str(contexto.get("numero_controle_pncp") or "").strip()
+            if numero_ctx and not cache.get("numero_controle_pncp"):
+                try:
+                    conn_b = db.get_connection()
+                    try:
+                        conn_b.execute(
+                            "UPDATE pncp_itens_cache SET numero_controle_pncp=? "
+                            "WHERE chave=? AND "
+                            "TRIM(COALESCE(numero_controle_pncp,''))=''",
+                            (numero_ctx, chave))
+                        conn_b.commit()
+                    finally:
+                        conn_b.close()
+                except Exception as e:
+                    logger.warning("Backfill numero_controle_pncp falhou (%s): %s",
+                                   chave, e)
             if imutavel and not suspeita and cache["itens"] != "[]":
                 # Imutável (ata/contrato/edital encerrado) NUNCA revalida —
                 # e lista vazia não é imutável (pode ser falha transitória).
@@ -1645,6 +1683,9 @@ def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
 
     A granularidade é o item, não a licitação: no mesmo edital, cada dosagem
     pode ter ido para um fornecedor diferente.
+
+    T2.6.0b: devolve também `numero_controle_pncp` (do `reg`, que veio do
+    item da busca) — a ponte para o cache de itens, que o `_persistir` grava.
     """
     fornecedor = str(item.get("fornecedor") or "").strip()
     # Registro solto ("sem itens legíveis" de `_detalhar_itens`): grava com
@@ -1667,6 +1708,8 @@ def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
         "contratos_nossos": str(alvo.get("contratos") or ""),
         "numero_controle": str(reg.get("Nº Controle PNCP") or ""),
         "tipo": str(reg.get("Tipo") or ""),
+        "numero_controle_pncp": str(reg.get("numero_controle_pncp")
+                                    or reg.get("Nº Controle PNCP") or ""),
         "modalidade": str(reg.get("Modalidade") or ""),
         "orgao_pncp": str(reg.get("Órgão") or ""),
         "unidade": str(reg.get("Unidade") or ""),
@@ -1985,6 +2028,11 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
                dias: int = 365, somente_adicao: bool = False) -> dict:
     """Grava os achados preservando o histórico.
 
+    T2.6.0b: cada linha de achado carrega `numero_controle_pncp` (a ponte
+    para o cache de itens) — propagada de `_linha_cruzamento` → `varrer` →
+    aqui, e gravada na linha nova/atualizada de `pncp_cruzamentos`. A coluna
+    existe nos dois lados; era o chamador que nunca a preenchia.
+
     Antes isto apagava o alvo inteiro e reinseria, o que tornava impossível
     saber o que era novo — todo achado parecia recém-descoberto a cada
     varredura. Agora:
@@ -2028,6 +2076,8 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
         "data_referencia", "vigencia_nossa", "posterior",
         "numero_item", "dose_mg", "forma", "prolongada", "contratacao_origem",
         "abertura_proposta", "encerramento_proposta",
+        # T2.6.0b: a ponte para o cache de itens.
+        "numero_controle_pncp",
     ]
     chave = ("cnpj_orgao", "principio_ativo", "numero_controle", "numero_item")
     colunas_ins = colunas + ["visto"]

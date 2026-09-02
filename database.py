@@ -1117,6 +1117,12 @@ class DatabaseManager:
                 contratos_nossos  TEXT DEFAULT '',
                 numero_controle   TEXT NOT NULL DEFAULT '',
                 tipo              TEXT DEFAULT '',
+                -- T2.6.0b: a ponte para o cache de itens — o número de
+                -- controle da contratação no formato cnpj-seq/ano (igual ao
+                -- que o cache deveria guardar em numero_controle_pncp).
+                -- Preenchida pelo fluxo novo; o cache histórico (1.641
+                -- linhas) só recupera via API.
+                numero_controle_pncp TEXT DEFAULT '',
                 modalidade        TEXT DEFAULT '',
                 orgao_pncp        TEXT DEFAULT '',
                 unidade           TEXT DEFAULT '',
@@ -1237,7 +1243,8 @@ class DatabaseManager:
                              ("primeira_vez_em", "TIMESTAMP DEFAULT CURRENT_TIMESTAMP"),
                              ("visto", "INTEGER DEFAULT 1"),
                              ("abertura_proposta", "TEXT DEFAULT ''"),
-                             ("encerramento_proposta", "TEXT DEFAULT ''")):
+                             ("encerramento_proposta", "TEXT DEFAULT ''"),
+                             ("numero_controle_pncp", "TEXT DEFAULT ''")):
             try:
                 cursor.execute(f"ALTER TABLE pncp_cruzamentos ADD COLUMN {coluna} {tipo}")
             except Exception:

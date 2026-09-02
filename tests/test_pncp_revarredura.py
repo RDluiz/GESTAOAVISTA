@@ -53,6 +53,7 @@ def _linha_achado(**extra):
         "principio_ativo": _PA,
         "numero_controle": _CTRL,
         "numero_item": "4",
+        "numero_controle_pncp": "",  # T2.6.0b: a ponte para o cache
         "orgao_contrato": "X",
         "uf_cliente": "PB",
         "contratos_nossos": "",
@@ -350,3 +351,68 @@ def test_somente_adicao_nao_bloqueia_fluxo_diario_normal(db_vazio):
     assert len(linhas) == 1
     assert linhas[0][0] == "", "viro a sentinela SEM_REGISTRO"
     assert linhas[0][2] == svc.STATUS_SEM_REGISTRO
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T2.6.0b — a ponte pncp_itens_cache.numero_controle_pncp
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _linha_cache(db, chave: str, itens: list, numero_controle: str = "") -> None:
+    """Grava uma linha de cache direto (como `_gravar_cache_itens` faria)."""
+    import json
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_itens_cache (chave, itens, coletado_em, "
+            "encerramento_proposta, numero_controle_pncp, suspeita_truncagem) "
+            "VALUES (?,?,CURRENT_TIMESTAMP,?,?,0)",
+            (chave, json.dumps(itens, ensure_ascii=False), "", numero_controle))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_ponte_persistir_grava_numero_controle_pncp(db_vazio):
+    """T2.6.0b (fluxo novo): `_linha_cruzamento` devolve o numero_controle_pncp
+    (do `reg`) e o `_persistir` o grava na linha de cruzamento — a ponte
+    entre o cache e o achado existe (antes nascia vazia)."""
+    svc._persistir(db_vazio, [_linha_achado(numero_controle_pncp=_CTRL)], [])
+    conn = db_vazio.get_connection()
+    try:
+        linha = conn.execute(
+            "SELECT numero_controle_pncp FROM pncp_cruzamentos "
+            "WHERE numero_controle=?", (_CTRL,)).fetchone()
+    finally:
+        conn.close()
+    assert linha and linha[0] == _CTRL
+
+
+def test_ponte_backfill_leitura_cache(db_vazio, monkeypatch):
+    """T2.6.0b (acervo): o provider faz backfill do numero_controle_pncp na
+    LEITURA do cache — a linha antiga (gravada sem o campo) ganha o número
+    sem precisar baixar da rede."""
+    import json
+    from pncp_api import PNCPClient
+    import services.pncp_service as svc
+
+    cnpj, ano, seq = "00394429000100", "2026", "2142"
+    controle = "00394429000100-1-002142/2026"
+    chave = f"{cnpj}-{ano}-{seq}"
+    _linha_cache(db_vazio, chave, [{"descricao": "MESALAZINA 400MG"}],
+                 numero_controle="")
+
+    # Provider chamado com contexto (vem do listar_itens do _detalhar_itens).
+    provider = svc._provedor_itens(db_vazio, PNCPClient.__new__(PNCPClient))
+    itens = provider(cnpj, ano, seq,
+                     contexto={"numero_controle_pncp": controle,
+                               "data_fim_vigencia": ""})
+    assert len(itens) == 1, "leu do cache, sem rede"
+
+    conn = db_vazio.get_connection()
+    try:
+        numero = conn.execute(
+            "SELECT numero_controle_pncp FROM pncp_itens_cache WHERE chave=?",
+            (chave,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert numero == controle, "backfill na leitura preencheu a linha antiga"
