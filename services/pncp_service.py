@@ -1642,16 +1642,24 @@ def canario_estado(db) -> dict:
         return {}
 
 
-def verificar_saude_busca(db) -> dict:
+def verificar_saude_busca(db, sem_cache: bool = False) -> dict:
     """Canário do contrato da /api/search/ — para o início de cada varredura.
 
     Devolve o estado e o grava em app_meta. Falhou → `logger.error` explícito
     com o payload truncado (a estrutura mudou e o cliente inteiro vai ler o
     campo errado). O chamador (varrer) NÃO deve prosseguir quando `ok=False`.
+
+    `sem_cache=True` (FURO 1, 02/09/2026): IGNORA o cache de 30 min
+    (CANARIO_CACHE_MINUTOS, correção do B5) e consulta a API de verdade. O
+    cache serve para rodada CURTA (uma varredura diária confere no início);
+    numa rodada LONGA (reconstrução da prospecção, horas) o ok=True guardado
+    cegaria a operação inteira contra um host que caiu no meio — por isso a
+    rodada longa re-verifica PERIODICAMENTE com `sem_cache=True`.
     """
-    cache = _canario_cached(db)
-    if cache:
-        return cache
+    if not sem_cache:
+        cache = _canario_cached(db)
+        if cache:
+            return cache
 
     if not PNCP_DISPONIVEL:
         return {"ok": False, "erro": "Cliente PNCP indisponível.",

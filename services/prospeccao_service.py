@@ -443,7 +443,10 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
            incluir_vencedor: bool = True, estrito: bool = False,
            fonte: str = FONTE_DIGITADA, apenas_abertos: bool = False,
            limite_moleculas: int = MAX_COMBINACOES, progresso=None,
-           cancelado=None) -> dict:
+           cancelado=None,
+           com_historico: set[str] | None = None,
+           abortar_apos: int = 2,
+           reverificar_canario_a_cada: int = 10) -> dict:
     """Varre o PNCP por molécula dentro das UFs escolhidas e grava os achados.
 
     `fonte` diz de onde vêm as moléculas quando o usuário não digita nenhuma:
@@ -467,6 +470,21 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     `cancelado` é uma função sem argumentos consultada ENTRE moléculas. Parar
     no meio é cooperativo de propósito: matar a thread deixaria requisição pela
     metade e perderia o que já foi encontrado. Aqui o que já veio é gravado.
+
+    FUROS 1 e 2 (02/09/2026, Onda 2.6) — segurança de RODADA LONGA:
+      · `reverificar_canario_a_cada`: numa rodada longa (reconstrução, horas),
+        o canário do início (ok=True cacheado 30 min — B5) cegaria contra um
+        host que caiu no meio. A cada N moléculas o canário é re-verificado
+        SEM cache (`verificar_saude_busca(db, sem_cache=True)`); se falhar,
+        a rodada ABORTA.
+      · `com_historico`/`abortar_apos`: critério de aborto calibrado com o
+        próprio acervo. `com_historico` é o conjunto de moléculas que TÊM
+        achado histórico em pncp_prospeccao (a sonda); uma delas que volta
+        VAZIA é sinal forte de API devolvendo zero espúrio. Se
+        `abortar_apos` (default 2) dessas voltarem vazias SEGUIDAS, a rodada
+        ABORTA ruidosamente — em vez de "K zeros consecutivos" (a maior
+        sequência natural de moléculas sem achado é 69, K pequeno daria falso
+        alarme).
     """
     parar = cancelado if callable(cancelado) else (lambda: False)
     if not PNCP_DISPONIVEL:
@@ -502,6 +520,12 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     # que o atalho é usado, e não fica escondida numa caixa opcional.
     confere_depois = bool(apenas_abertos)
 
+    historico = set(com_historico or [])
+    vazias_seguidas_historico = 0
+    abortado = False
+    motivo_aborto = ""
+    intervalo_canario = max(1, int(reverificar_canario_a_cada or 10))
+
     with _cliente(db) as client:
         for i, mol in enumerate(alvos, start=1):
             if parar():
@@ -509,6 +533,18 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 if progresso:
                     progresso(f"Cancelado em {i - 1}/{len(alvos)}", i - 1, len(alvos))
                 break
+            # FURO 1: rodada longa re-verifica o canário sem cache a cada N
+            # moléculas — o ok=True cacheado (30 min) não pode cegar a
+            # operação contra um host que caiu no meio.
+            if i > 1 and (i - 1) % intervalo_canario == 0:
+                saude = verificar_saude_busca(db, sem_cache=True)
+                if not saude.get("ok"):
+                    abortado = True
+                    motivo_aborto = (f"Canário re-verificado na molécula {i} "
+                                     f"({mol}) falhou: {saude.get('erro', '')}")
+                    if progresso:
+                        progresso(f"ABORTADO: {motivo_aborto}", i, len(alvos))
+                    break
             if progresso:
                 progresso(f"Buscando {mol}", i, len(alvos))
             if apenas_abertos:
@@ -518,6 +554,21 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
             else:
                 achados = buscar(client, mol, ufs, categorias, dias,
                                  incluir_vencedor=incluir_vencedor, estrito=estrito)
+            # FURO 2: canário por molécula — a sonda é o próprio acervo. Uma
+            # molécula COM achado histórico que volta VAZIA é sinal de API
+            # devolvendo zero espúrio; `abortar_apos` seguidas aborta a rodada.
+            if not achados and mol in historico:
+                vazias_seguidas_historico += 1
+                if vazias_seguidas_historico >= int(abortar_apos or 2):
+                    abortado = True
+                    motivo_aborto = (f"{vazias_seguidas_historico} moléculas com "
+                                     f"histórico voltaram vazias seguidas (última: {mol}) — "
+                                     f"provável API devolvendo zero espúrio. ABORTADO.")
+                    if progresso:
+                        progresso(f"ABORTADO: {motivo_aborto}", i, len(alvos))
+                    break
+            else:
+                vazias_seguidas_historico = 0
             for it in achados:
                 controle = str(it.get("numero_controle_pncp") or "")
                 if not controle:
@@ -539,7 +590,9 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 progresso=progresso)
 
     # Grava mesmo interrompido: o que já foi baixado custou requisição e é
-    # informação boa. Perder isso puniria quem cancelou.
+    # informação boa. Perder isso puniria quem cancelou. (Num aborto por
+    # canário/API caída o acumulado é de moléculas que ACHARAM de verdade —
+    # as que voltaram vazias não geraram linha — então gravar é seguro.)
     r = _persistir(db, list(linhas.values()))
     if confere_depois:
         r["brutos"] = brutos
@@ -550,6 +603,12 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     r["apenas_abertos"] = bool(apenas_abertos)
     r["cancelado"] = interrompido
     r["truncado"] = truncado_geral
+    if abortado:
+        # Aborto ruidoso (FUROS 1/2): o chamador precisa saber que a rodada
+        # NÃO completou — e por quê — em vez de um "ok" com 0 achados.
+        r["abortado"] = True
+        r["motivo_aborto"] = motivo_aborto
+        logger.error("PROSPECÇÃO ABORTADA: %s", motivo_aborto)
     return r
 
 
