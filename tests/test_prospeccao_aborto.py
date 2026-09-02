@@ -124,3 +124,110 @@ def test_sem_historico_vazio_nao_aborta(db_vazio, monkeypatch):
                      com_historico=set(), abortar_apos=2)
     assert r.get("abortado") is None or r.get("abortado") is False
     assert r.get("achados", 0) == 0
+
+
+def test_caminho_padrao_aborta_derivando_sonda(db_vazio, monkeypatch):
+    """O `abortar_apos` NÃO é válvula morta no CAMINHO PADRÃO: sem passar
+    `com_historico`, o varrer deriva a sonda do próprio banco (moléculas com
+    linha em pncp_prospeccao) — chamado como o script o chama, com a API
+    devolvendo vazio, tem que abortar."""
+    _mock_canario_ok(monkeypatch)
+    _mock_buscar_vazio(monkeypatch)
+    # A tabela tem histórico (2 moléculas) — a sonda é derivada daí.
+    _semear_historico(db_vazio, ["ABATACEPTE", "ABEMACICLIBE"])
+
+    # SEM com_historico (default None → deriva do banco).
+    r = prosp.varrer(db_vazio, moleculas=["ABATACEPTE", "ABEMACICLIBE"],
+                     ufs=["SP"], fonte="digitada", abortar_apos=2)
+    assert r.get("abortado") is True, \
+        "o default tem que derivar a sonda e abortar — sem isso é válvula morta"
+    assert "histórico" in r.get("motivo_aborto", "").lower()
+
+    conn = db_vazio.get_connection()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM pncp_prospeccao").fetchone()[0]
+    finally:
+        conn.close()
+    assert total == 2, "aborto não pode ter apagado nada"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Correção (1) — regra da janela no limpar_orfas_molecula
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _linha_prosp(db, molecula, data_publicacao, numero_controle="X-1-1/2026"):
+    """Grava uma linha de prospecção com data_publicacao específica."""
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, "
+            "uf, data_publicacao, data_varredura) VALUES (?,?,?,?,?)",
+            (numero_controle, molecula, "SP", data_publicacao,
+             "2026-01-01 00:00:00"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _dias_atras(n: int) -> str:
+    from datetime import date, timedelta
+    return (date.today() - timedelta(days=n)).isoformat()
+
+
+def test_limpar_orfas_fora_da_janela_permanece(db_vazio):
+    """Regra da janela (1): linha publicada há 800 dias + varredura de 730
+    dias → a linha PERMANECE (a busca não olhou lá — não é órfã)."""
+    _linha_prosp(db_vazio, "ABATACEPTE", _dias_atras(800))
+    removidas = prosp.limpar_orfas_molecula(db_vazio, "ABATACEPTE", dias=730)
+    assert removidas == 0
+    conn = db_vazio.get_connection()
+    try:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM pncp_prospeccao "
+            "WHERE principio_ativo='ABATACEPTE'").fetchone()[0]
+    finally:
+        conn.close()
+    assert total == 1, "fora da janela permanece"
+
+
+def test_limpar_orfas_dentro_da_janela_remove(db_vazio):
+    """Regra da janela (2): linha publicada há 30 dias + varredura de 730
+    dias → a linha é REMOVIDA (a busca olhou e ela não voltou — órfã de
+    verdade)."""
+    _linha_prosp(db_vazio, "ABATACEPTE", _dias_atras(30))
+    removidas = prosp.limpar_orfas_molecula(db_vazio, "ABATACEPTE", dias=730)
+    assert removidas == 1
+    conn = db_vazio.get_connection()
+    try:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM pncp_prospeccao "
+            "WHERE principio_ativo='ABATACEPTE'").fetchone()[0]
+    finally:
+        conn.close()
+    assert total == 0, "dentro da janela que não voltou é órfã — remove"
+
+
+def test_limpar_orfas_desde_protege_linhas_da_rodada(db_vazio):
+    """`desde` (marco da rodada): linha com data_varredura >= desde voltou
+    agora — nunca é apagada, mesmo dentro da janela."""
+    _linha_prosp(db_vazio, "ABATACEPTE", _dias_atras(30))
+    # simula que a linha acabou de ser gravada na rodada (data_varredura=agora)
+    conn = db_vazio.get_connection()
+    try:
+        conn.execute(
+            "UPDATE pncp_prospeccao SET data_varredura=CURRENT_TIMESTAMP "
+            "WHERE principio_ativo='ABATACEPTE'")
+        conn.commit()
+    finally:
+        conn.close()
+    removidas = prosp.limpar_orfas_molecula(
+        db_vazio, "ABATACEPTE", dias=730, desde="2026-09-02 00:00:00")
+    assert removidas == 0
+    conn = db_vazio.get_connection()
+    try:
+        total = conn.execute(
+            "SELECT COUNT(*) FROM pncp_prospeccao "
+            "WHERE principio_ativo='ABATACEPTE'").fetchone()[0]
+    finally:
+        conn.close()
+    assert total == 1, "linha da rodada atual não é órfã"

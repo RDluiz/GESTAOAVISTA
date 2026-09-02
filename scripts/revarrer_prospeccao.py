@@ -24,8 +24,11 @@ SEGURANÇA (furos fechados em 02/09/2026, Onda 2.6):
     moléculas sem achado é 69).
   · FURO 3 — NUNCA apaga antes de ter o resultado. A reposição é POR
     MOLÉCULA: varre primeiro (upsert), e SÓ se a busca da molécula devolveu
-    algo remove as linhas antigas dela que não voltaram (órfãos). Molécula
-    que volta vazia não tem linha tocada. Não existe mais `--zerar`.
+    algo remove as linhas antigas dela que não voltaram (órfãos) — e só as
+    com `data_publicacao` DENTRO da janela varrida (`dias`, estrito na
+    esquerda, mesma regra do `_persistir` do caso 3). Fora da janela ou sem
+    data permanece. Molécula que volta vazia não tem linha tocada. Não
+    existe mais `--zerar`.
 
 `--limite` corta em nº de moléculas (alfabético, U4) para rodar em lotes ao
 longo de dias (R15, como o recoletar_truncados.py). Retomada: re-rodar com o
@@ -121,20 +124,6 @@ def _estado() -> dict:
         conn.close()
 
 
-def _com_historico() -> set[str]:
-    """Snapshot das moléculas com achado histórico (a sonda do FURO 2).
-
-    Lido ANTES de qualquer escrita — é o que permite distinguir "molécula
-    que naturalmente não tem nada" de "API devolvendo zero espúrio".
-    """
-    conn = db.get_connection()
-    try:
-        return {r[0] for r in conn.execute(
-            "SELECT DISTINCT principio_ativo FROM pncp_prospeccao")}
-    finally:
-        conn.close()
-
-
 antes = _estado()
 print("=" * 72)
 print(f"REVARREDURA DA PROSPECÇÃO — {CAMINHO}")
@@ -142,9 +131,8 @@ print(f"fonte={fonte} ufs={ufs or 'todas'} dias={dias} limite={limite or 'todos'
 print(f"ANTES: {antes['linhas']} linhas | {antes['moleculas']} moléculas | "
       f"{antes['ufs']} UFs | {antes['visto1']} visto=1")
 
-com_historico = _com_historico()
-print(f"moléculas com achado histórico (sonda do aborto): {len(com_historico)}")
-
+# A sonda do aborto (FURO 2) é derivada DENTRO do varrer, do próprio banco
+# (moléculas com linha em pncp_prospeccao) — não depende de passar à mão.
 mols = prosp.moleculas_de(db, fonte, ufs=ufs, limite=limite or 10_000)
 print(f"moléculas no lote: {len(mols)}")
 if not mols:
@@ -152,32 +140,32 @@ if not mols:
     sys.exit(2)
 
 inicio = datetime.now()
+marco = inicio.strftime("%Y-%m-%d %H:%M:%S")
 abortado = False
 total_novos = 0
+total_removidas = 0
 for pos, mol in enumerate(mols, start=1):
     print(f"  [{pos}/{len(mols)}] {mol} ...", end=" ", flush=True)
     # Varrer UMA molécula: o upsert grava o que ela achou. A sonda do FURO 2
-    # e a re-verificação do canário (FURO 1) rodam dentro do varrer.
+    # (com_historico não passado → o varrer deriva do próprio banco) e a
+    # re-verificação do canário (FURO 1) rodam dentro do varrer.
     r = prosp.varrer(db, moleculas=[mol], ufs=ufs, dias=dias, fonte=fonte,
-                     com_historico=com_historico, abortar_apos=2,
-                     reverificar_canario_a_cada=10)
+                     abortar_apos=2, reverificar_canario_a_cada=10)
     if r.get("abortado"):
         print(f"ABORTADO: {r.get('motivo_aborto', '')}")
         abortado = True
         break
     if r.get("achados", 0) > 0:
-        # FURO 3: a molécula ACHOU — pode remover as linhas antigas dela que
-        # não voltaram (órfãos da era truncada). Nunca antes do resultado.
-        conn = db.get_connection()
-        try:
-            conn.execute(
-                "DELETE FROM pncp_prospeccao WHERE principio_ativo=? "
-                "AND data_varredura < ?",
-                (mol, inicio.strftime("%Y-%m-%d %H:%M:%S")))
-            conn.commit()
-        finally:
-            conn.close()
-        print(f"{r['achados']} achados ({r.get('novos', 0)} novos)")
+        # FURO 3 + regra da janela: a molécula ACHOU — pode remover as linhas
+        # antigas DELA que não voltaram E cuja data_publicacao está DENTRO da
+        # janela varrida (dias). Fora da janela ou sem data permanece (a
+        # busca não olhou lá — mesmo defeito do caso 3). Nunca antes do
+        # resultado; `marco` protege as linhas que acabaram de voltar.
+        removidas = prosp.limpar_orfas_molecula(
+            db, mol, dias=dias, desde=marco)
+        total_removidas += removidas
+        print(f"{r['achados']} achados ({r.get('novos', 0)} novos, "
+              f"{removidas} órfãs dentro da janela removidas)")
     else:
         # Voltou vazia SEM abortar (sem histórico): não toca em nada.
         print("0 achados (sem histórico — deixado como estava)")
@@ -187,7 +175,8 @@ depois = _estado()
 print("-" * 72)
 print(f"DEPOIS: {depois['linhas']} linhas | {depois['moleculas']} moléculas | "
       f"{depois['ufs']} UFs | {depois['visto1']} visto=1")
-print(f"novos no total: {total_novos}")
+print(f"novos no total: {total_novos} | órfãs removidas (dentro da janela): "
+      f"{total_removidas}")
 if abortado:
     print("RODADA ABORTADA — as moléculas não concluídas ficaram intactas. "
           "Rode de novo quando a API estabilizar (upsert idempotente).")

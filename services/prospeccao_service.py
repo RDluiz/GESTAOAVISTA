@@ -520,7 +520,14 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     # que o atalho é usado, e não fica escondida numa caixa opcional.
     confere_depois = bool(apenas_abertos)
 
-    historico = set(com_historico or [])
+    # FURO 2 (caminho padrão): sem `com_historico`, o varrer DERIVA a sonda
+    # do próprio banco (moléculas com linha em pncp_prospeccao). Se dependesse
+    # de quem chama lembrar de passar, o aborto viraria válvula morta — pior
+    # que nenhuma, porque dá confiança falsa.
+    if com_historico is None:
+        historico = _moleculas_com_historico(db)
+    else:
+        historico = set(com_historico)
     vazias_seguidas_historico = 0
     abortado = False
     motivo_aborto = ""
@@ -619,6 +626,59 @@ _COLS = ["numero_controle", "principio_ativo", "tipo", "titulo", "objeto",
          "data_publicacao", "inicio_vigencia", "fim_vigencia",
          "encerramento_proposta", "link",
          "ja_cliente", "ja_fornecemos", "contratacao_origem"]
+
+
+def _moleculas_com_historico(db) -> set[str]:
+    """Moléculas com linha em pncp_prospeccao — a sonda do FURO 2.
+
+    Derivada do próprio banco (não de quem chama lembrar de passar): é o que
+    distingue "molécula que naturalmente não tem nada" de "API devolvendo
+    zero espúrio".
+    """
+    conn = db.get_connection()
+    try:
+        return {r[0] for r in conn.execute(
+            "SELECT DISTINCT principio_ativo FROM pncp_prospeccao")}
+    finally:
+        conn.close()
+
+
+def limpar_orfas_molecula(db, molecula: str, dias: int = 730,
+                          desde: str | None = None) -> int:
+    """Remove as linhas órfãs de UMA molécula — as que a varredura atual não
+    trouxe de volta — respeitando a JANELA que ela cobriu (mesma regra do
+    `_persistir` do pncp_service, Onda 2.6, caso 3).
+
+    A busca olha [hoje−`dias`, hoje]. Linha com `data_publicacao` FORA dessa
+    janela (publicada antes de `inicio`, ou sem data) não foi olhada — "não
+    voltou" não prova que caducou: ela PERMANECE. Só o que está dentro da
+    janela (estrito na esquerda, como no `_persistir`) e não voltou é órfão
+    de verdade e pode ser removido.
+
+    `desde`: marco da rodada (data_varredura a partir da qual a linha foi
+    gravada/atualizada nesta varredura). Linhas com data_varredura >= `desde`
+    voltaram agora — nunca são apagadas. Devolve quantas removeu.
+    """
+    hoje = date.today()
+    inicio = (hoje - timedelta(days=int(dias))).isoformat()
+    fim = hoje.isoformat()
+    conn = db.get_connection()
+    try:
+        if desde:
+            cur = conn.execute(
+                "DELETE FROM pncp_prospeccao WHERE principio_ativo=? "
+                "AND data_varredura < ? "
+                "AND data_publicacao > ? AND data_publicacao <= ?",
+                (molecula, desde, inicio, fim))
+        else:
+            cur = conn.execute(
+                "DELETE FROM pncp_prospeccao WHERE principio_ativo=? "
+                "AND data_publicacao > ? AND data_publicacao <= ?",
+                (molecula, inicio, fim))
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
 
 
 def _persistir(db, linhas: list[dict]) -> dict:
