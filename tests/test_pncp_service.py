@@ -745,7 +745,12 @@ def test_canario_falha_nao_fica_cacheada(db_vazio, monkeypatch):
                         search_page(classe, q, tipo_documento, pagina, tam_pagina, ufs))
     r = svc.verificar_saude_busca(db_vazio)
     assert r.get("ok") is True
-    assert len(chamadas) == 1, "falha cacheada não pode bloquear a revalidação"
+    # CONSERTO 2 (02/09/2026): o canário agora testa a FORMA da carga — um
+    # `search_page` por tipo de documento (edital, ata, contrato, empenho).
+    # O que o B5 protege (falha não fica cacheada → revalida) segue valendo:
+    # a chamada foi à rede (chamadas > 0), não reutilizou o ok=False.
+    assert len(chamadas) == 4, "canário da carga faz 1 chamada por tipo (4 tipos)"
+    assert len(chamadas) > 0, "falha cacheada não pode bloquear a revalidação"
 
 
 # ═════════════════════════════════════════════════════════════════════════════

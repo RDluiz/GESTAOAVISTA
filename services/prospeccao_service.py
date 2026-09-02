@@ -415,6 +415,11 @@ def buscar(client, molecula: str, ufs: list[str] | None, categorias, dias: int,
     Sem `identifiers`: é justamente o ponto desta aba — não limitar a CNPJ
     nenhum. A UF entra como filtro da própria API, então marcar cinco estados
     continua sendo uma requisição por tipo de documento.
+
+    NÃO engole falha (conserto 02/09/2026, Onda 2.6): `except: return []`
+    destruía a distinção entre "a API falhou" e "não tem nada" na camada mais
+    baixa — nenhuma válvula acima (sonda, canário) consegue recuperá-la.
+    Exceção propaga; quem decide o que fazer é o `varrer`.
     """
     from pncp_api import SearchConfig, MatchMode      # type: ignore
 
@@ -431,11 +436,7 @@ def buscar(client, molecula: str, ufs: list[str] | None, categorias, dias: int,
     # cuida de carregar os itens antes, quando o documento é edital ou ata.
     cfg.incluir_vencedor = bool(incluir_vencedor)
     cfg.match_mode = MatchMode.ITENS if estrito else MatchMode.AMPLO
-    try:
-        return client.search(cfg) or []
-    except Exception as e:
-        logger.warning("Busca de prospecção falhou (%s / %s): %s", molecula, ufs, e)
-        return []
+    return client.search(cfg) or []
 
 
 def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
@@ -554,13 +555,26 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                     break
             if progresso:
                 progresso(f"Buscando {mol}", i, len(alvos))
-            if apenas_abertos:
-                achados, truncado_mol = buscar_em_aberto(client, mol, ufs)
-                if truncado_mol:
-                    truncado_geral = True
-            else:
-                achados = buscar(client, mol, ufs, categorias, dias,
-                                 incluir_vencedor=incluir_vencedor, estrito=estrito)
+            try:
+                if apenas_abertos:
+                    achados, truncado_mol = buscar_em_aberto(client, mol, ufs)
+                    if truncado_mol:
+                        truncado_geral = True
+                else:
+                    achados = buscar(client, mol, ufs, categorias, dias,
+                                     incluir_vencedor=incluir_vencedor,
+                                     estrito=estrito)
+            except Exception as e:
+                # CONSERTO 1 (02/09/2026): falha de rede na busca NÃO vira
+                # "0 achados". A API pode estar caindo (ConnectionError,
+                # HTTP 500 em série) — reportar erro e abortar a rodada,
+                # nunca gravar "nada encontrado" por cima de uma falha.
+                abortado = True
+                motivo_aborto = (f"Falha na busca de {mol}: {e}")
+                logger.error("PROSPECÇÃO ABORTADA: %s", motivo_aborto)
+                if progresso:
+                    progresso(f"ABORTADO: {motivo_aborto}", i, len(alvos))
+                break
             # FURO 2: canário por molécula — a sonda é o próprio acervo. Uma
             # molécula COM achado histórico que volta VAZIA é sinal de API
             # devolvendo zero espúrio; `abortar_apos` seguidas aborta a rodada.

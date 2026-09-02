@@ -231,3 +231,110 @@ def test_limpar_orfas_desde_protege_linhas_da_rodada(db_vazio):
     finally:
         conn.close()
     assert total == 1, "linha da rodada atual não é órfã"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# CONSERTO 1 — buscar não pode engolir falha de rede
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_falha_no_buscar_reporta_erro_e_nao_0_achados(db_vazio, monkeypatch):
+    """CONSERTO 1 (aceite): a busca levanta exceção (rede caindo) → a rodada
+    reporta ERRO (nunca "0 achados"), a tabela fica intacta e o erro aparece
+    no retorno."""
+    _mock_canario_ok(monkeypatch)
+    _semear_historico(db_vazio, ["ABATACEPTE"])
+
+    def _buscar_que_falha(client, molecula, ufs, categorias, dias,
+                          incluir_vencedor=True, estrito=False):
+        raise ConnectionError("Connection aborted. ConnectionResetError(10054)")
+
+    monkeypatch.setattr(prosp, "buscar", _buscar_que_falha)
+
+    r = prosp.varrer(db_vazio, moleculas=["ABATACEPTE"],
+                     ufs=["SP"], fonte="digitada")
+    # O que o aceite exige: a falha NUNCA vira "0 achados" como sucesso — a
+    # rodada ABORTA, com o erro no retorno (r[abortado]=True, motivo com a
+    # exceção). O r[achados]=0 que existe é o do _persistir vazio, junto do
+    # abortado — não é um "completou e não tinha nada".
+    assert r.get("abortado") is True
+    assert "falha" in r.get("motivo_aborto", "").lower() or \
+           "connection" in r.get("motivo_aborto", "").lower()
+    conn = db_vazio.get_connection()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM pncp_prospeccao").fetchone()[0]
+    finally:
+        conn.close()
+    assert total == 1, "tabela intacta — nada gravado por cima da falha"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# CONSERTO 2 — canário com a forma da carga (tipos da carga, exige todos)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_canario_forma_da_carga_falha_seletiva(db_vazio, monkeypatch):
+    """CONSERTO 2 (aceite): a consulta leve responderia, mas a carga pesada
+    (com UFs + tipos) falha seletivamente → o canário FALHA.
+
+    O canário novo consulta TODOS os tipos da carga (edital, ata, contrato,
+    empenho) com UFs — se algum tipo falhar (a API falha seletivamente:
+    edital/ata 200 e contrato/empenho ConnectionError, medido em 02/09), o
+    canário derruba. Um canário que testa 1 tipo ficaria verde enquanto a
+    rodada perde metade dos tipos.
+    """
+    import requests
+    from pncp_api import PNCPClient
+    import services.pncp_service as svc
+
+    def _search_page_que_falha_seletivo(self, q, tipo_documento, pagina=1,
+                                        tam_pagina=1000, ufs=None):
+        # A forma da carga: alguns tipos respondem, outros caem.
+        if tipo_documento in ("contrato", "empenho"):
+            raise requests.ConnectionError("Connection aborted. "
+                                           "ConnectionResetError(10054)")
+        return {"items": [{"numero_controle_pncp": "X-1-1/2026",
+                           "data_publicacao_pncp": "2026-09-01T00:00:00",
+                           "orgao_cnpj": "00394429000100"}],
+                "total": 90}
+
+    monkeypatch.setattr(PNCPClient, "search_page", _search_page_que_falha_seletivo)
+    estado = svc.verificar_saude_busca(db_vazio)
+    assert estado.get("ok") is False, \
+        "canário com a forma da carga tem que falhar quando um tipo cai"
+    assert "http" in estado.get("erro", "").lower() or \
+           "sem resposta" in estado.get("erro", "").lower()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# CONSERTO 3 — sonda acumulada no script (modo 1x1)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_modo_1x1_acumula_e_aborta_entre_chamadas():
+    """CONSERTO 3 (aceite): no modo 1×1 do script, 2 moléculas com histórico
+    voltam vazias em chamadas SEPARADAS → o script aborta (a sonda interna do
+    varrer nunca dispara com 1 molécula por chamada — o script acumula)."""
+    import sys
+    from pathlib import Path
+    RAIZ = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import revarrer_prospeccao as rev
+
+    # Simula o laço do script: duas chamadas 1×1 vazias, com histórico.
+    historico = {"ABATACEPTE", "ABEMACICLIBE"}
+    seguidas = 0
+    for mol in ("ABATACEPTE", "ABEMACICLIBE"):
+        seguidas, abortou, motivo = rev.acumular_vazia_com_historico(
+            mol, mol in historico, seguidas, rev._ABORTAR_APOS)
+        if abortou:
+            break
+    assert abortou is True, "2 vazias-com-histórico em chamadas separadas abortam"
+    assert "ABEMACICLIBE" in motivo
+
+    # E 1 só NÃO aborta (precisa de 2).
+    seguidas, abortou, _ = rev.acumular_vazia_com_historico(
+        "ABATACEPTE", True, 0, rev._ABORTAR_APOS)
+    assert abortou is False and seguidas == 1
+
+    # Sem histórico não incrementa nem aborta.
+    seguidas, abortou, _ = rev.acumular_vazia_com_historico(
+        "SEM HIST", False, 0, rev._ABORTAR_APOS)
+    assert abortou is False and seguidas == 0

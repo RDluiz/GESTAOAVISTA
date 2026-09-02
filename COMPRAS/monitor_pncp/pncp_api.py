@@ -662,27 +662,52 @@ class PNCPClient:
     )
 
     def verificar_saude_busca(self) -> dict:
-        """Canário de contrato: uma consulta ampla e estável que TEM que responder.
+        """Canário de contrato: uma consulta da MESMA FAMÍLIA da carga real.
 
-        A janela "últimos 7 dias" é implementada por `ordenacao=-data` (a API
-        não filtra data no servidor — nota 2 do cabeçalho): a página 1 é
-        sempre a mais recente, e qualquer item dela basta para validar a
-        estrutura. O critério é o CONTRATO, não os dados: `total > 0` e os
-        campos que o restante do cliente lê.
+        CONSERTO 2 (02/09/2026, Onda 2.6): o canário consultava q=medicamento,
+        tipo_documento=edital, tam_pagina=50 — uma consulta LEVE. A carga real
+        é q=<molécula>, 4 tipos de documento, UFs, janela longa, tam_pagina=1000.
+        A API falha SELETIVAMENTE (medido hoje: a leve respondeu HTTP 200 e a
+        pesada, no mesmo minuto, ConnectionError 10054) — um canário que testa
+        um contrato que a rodada não usa não é canário. Aqui a consulta tem a
+        MESMA FORMA: `q` de molécula, vários tipos, UFs e janela longa (não
+        precisa ser cara; precisa ser da mesma família — uma página basta).
+
+        O critério continua sendo o CONTRATO: `total > 0` e os campos que o
+        restante do cliente lê. Vale para os DOIS caminhos (prospecção e
+        cruzamentos).
 
         Devolve {ok, total, campos_ausentes, payload_truncado, erro,
         verificada_em}. `payload_truncado` (só quando falha) existe para o
         log/estado mostrarem o que a API devolveu sem estourar a memória.
         """
         erro = ""
-        try:
-            payload = self.search_page(
-                q="medicamento", tipo_documento="edital",
-                pagina=1, tam_pagina=50,
-            )
-        except requests.RequestException as exc:
+        # A carga real (buscar da prospecção): q=<molécula>, tipo ESCALAR
+        # (a API honra só a última ocorrência — cada tipo é uma requisição),
+        # UFs. A data NÃO vai na requisição (nota 2: a API não filtra data no
+        # servidor; o cliente corta por ordenacao=-data). O canário faz a
+        # MESMA chamada para TODOS os tipos da carga (o `search` engole falha
+        # por tipo e devolve parcial — um canário que testa 1 tipo ficaria
+        # verde enquanto a rodada perde os outros, medido em 02/09: edital/ata
+        # 200 e contrato/empenho ConnectionError no mesmo minuto). Exige que
+        # TODOS respondam; qualquer falha (após o retry do cliente) derruba.
+        tipos = ("edital", "ata", "contrato", "empenho")
+        ufs = ("SP", "RJ", "RS", "DF", "PE", "MG", "BA", "PB")
+        payload = None
+        for tipo in tipos:
+            try:
+                payload = self.search_page(
+                    q="ABATACEPTE", tipo_documento=tipo,
+                    pagina=1, tam_pagina=50, ufs=ufs,
+                )
+            except requests.RequestException as exc:
+                erro = f"HTTP: {exc}"
+                payload = None
+                break
+        if payload is None:
+            # Algum tipo da carga falhou — a rodada estaria incompleta.
             return {"ok": False, "total": 0, "campos_ausentes": [],
-                    "payload_truncado": "", "erro": f"HTTP: {exc}",
+                    "payload_truncado": "", "erro": erro or "sem resposta",
                     "verificada_em": datetime.now().isoformat(timespec="seconds")}
 
         ausentes: list[str] = []
