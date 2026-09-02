@@ -57,7 +57,6 @@ import re
 import sys
 import json
 import random
-import unicodedata
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _RAIZ not in sys.path:
@@ -82,127 +81,41 @@ if os.path.abspath(db.db_path) != os.path.abspath(CAMINHO):
     sys.exit(2)
 print(f"BANCO RESOLVIDO: {db.db_path}")
 
-#: Radicais de sal/éster/contraíon (D1) — removidos nos DOIS lados.
-SAL_RADICAIS = [
-    "ACETAT", "CLORIDRAT", "SUCCINAT", "FUMARAT", "MALEAT", "CITRAT",
-    "FOSFAT", "SULFAT", "MESILAT", "BESILAT", "TARTRAT", "BROMIDRAT",
-    "SODIC", "SODIO", "POTASS", "CALCIC", "CALCIO", "MAGNESIC",
-    "MAGNESIO", "HIDRATAD", "MONOIDRAT", "DIIDRAT",
-]
-#: Radicais de formulação (contam para RELACIONADA quando diferentes).
-FORMULACAO_RADICAIS = ["DESOXICOLAT", "LIPOSSOMAL"]
+# ── Critério da §2.5: importado, não redefinido (R4 da Onda 3) ───────────
+# Estas definições viviam aqui e, iguais, em `medir_recall_25.py`. Com a
+# Onda 3 precisando do MESMO critério para medir o CATMAT, seriam três
+# cópias — e a próxima onda que editasse uma delas quebraria a
+# comparabilidade dos números sem que nada avisasse. Agora há uma
+# definição só, em `services/molecula_norm.py`.
+#
+# A extração foi verificada confrontando as duas implementações sobre o
+# vocabulário inteiro (1.316 entradas) e 56.024 descrições reais do cache:
+# ~1,08 milhão de comparações, ZERO divergência (02/09/2026). Os aliases
+# abaixo existem para que nenhum ponto de chamada deste script mudasse.
+from services import molecula_norm as _mn               # noqa: E402
 
-#: Exclusão do vocabulário (decisão 31/08/2026) — lista, nunca DELETE.
-EXCLUIR_VOCAB = [
-    "MEDICAMENTO 1", "MEDICAMENTO 2", "MEDICAMENTO 3", "MEDICAMENTO 4",
-    "MEDICAMENTO 5", "MEDICAMENTO 6", "MEDICAMENTO 7", "NC",
-    "AGULHA PARA CANETA APLICADORA DE INSULINA",
-    "CANETA PARA APLICACAO DE INSULINA", "GEL LUBRIFICANTE",
-    "LANCETAS PARA PUNCAO DIGITAL", "PRESERVATIVO EXTERNO",
-    "PRESERVATIVO INTERNO",
-    "SERINGAS COM AGULHA ACOPLADA PARA APLICACAO DE INSULINA",
-    "TIRAS REAGENTES DE MEDIDA DE GLICEMIA CAPILAR",
-]
-#: Termos genéricos — exigem a forma salina COMPLETA na descrição.
-GENERICOS = {
-    "LITIO": "CARBONATO DE LITIO",
-    "MAGNESIO": "SULFATO DE MAGNESIO",
-    "POTASSIO": "CLORETO DE POTASSIO",
-    "CALCIO": "GLUCONATO DE CALCIO",
-    "ZINCO": "SULFATO DE ZINCO",
-    "SODIO": "CLORETO DE SODIO",
-    "BICARBONATO": "BICARBONATO DE SODIO",
-}
+SAL_RADICAIS = _mn.SAL_RADICAIS
+FORMULACAO_RADICAIS = _mn.FORMULACAO_RADICAIS
+EXCLUIR_VOCAB = _mn.EXCLUIR_VOCAB
+GENERICOS = _mn.GENERICOS
+DOSE = _mn.DOSE
+DOSE_NUA = _mn.DOSE_NUA
+FORMAS = _mn.FORMAS
+DIAG = _mn.DIAG_MARCADOR
+MIN_TOKEN = _mn.MIN_TOKEN
 
-#: Sinal positivo (D2 v3): dose com unidade OU forma farmacêutica (ampliada
-#: com o que a medição mostrou faltando).
-DOSE = r"\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|ML|UI|IU|%)"
-#: Dose sem unidade, precedida de DOSAGEM:/CONCENTRACAO: (ex.: "dosagem: 10").
-DOSE_NUA = r"(?:DOSAGEM|CONCENTRACAO)\s*[:]\s*\d+(?:[.,]\d+)?"
-FORMAS = ["COMPRIMIDO", "CAPSULA", "AMPOLA", "FRASCO-AMPOLA", "FRASCO",
-          "POMADA", "XAROPE", "SPRAY", "SOLUCAO INJETAVEL", "INJETAVEL",
-          "SOLUCAO P/ INFUSAO", "SOL INJ", "PO LIOFILIZADO", "LIOFILIZADO",
-          "SUSPENSAO", "EMULSAO", "COLIRIO", "SERINGA PREENCHIDA", "BOLSA",
-          "GOTAS", "SACHE", "CREME", "GEL", "DRAGEA", "SUPOSITORIO",
-          "CANETA", "ADESIVO", "ENXAGUATORIO", "LOCAO"]
-#: Marcador de DIAGNÓSTICO (blocklist — rede de segurança secundária).
-DIAG = ["DOSAGEM DE", "PESQUISA DE ANTICORPOS", "PESQUISA DE ANTIGENO",
-        "DETERMINACAO DE", "REAGENTE PARA DIAGNOSTICO", "EXAME", "SOROLOGIA",
-        "ANALISE DE", "AVALIACAO DE", "TAXA DE", "TEMPO DE", "REAGENTE",
-        "ANTIHBS", "ANTIHBE", "ANTIHBC", "ANTIDENGUE", "ANTIRUBEOLA",
-        "ANTITOXOPLASMA", "ANTICMV", "ANTIHCV", "ANTIHIV", "ANTIHTLV",
-        "ANTICORPOS", "ANTIBIOGRAMA", "GASOMETRIA"]
-MIN_TOKEN = 6
-
-
-def _norm(s: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", str(s or ""))
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
-
-
-def _ident(s: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "", _norm(s))
-
-
-def _e_sal(token: str) -> bool:
-    return any(token.startswith(r) for r in SAL_RADICAIS)
-
-
-def _e_formulacao(token: str) -> bool:
-    return any(token.startswith(r) for r in FORMULACAO_RADICAIS)
-
-
-def _tokens(texto: str, minlen: int = MIN_TOKEN) -> list:
-    return [t for t in re.split(r"[^A-Z0-9]+", texto) if len(t) >= minlen]
-
-
-def _base_lista(texto: str) -> list:
-    """Tokens sem sal/éster/formulação, em ordem (a sequência da molécula)."""
-    return [t for t in _tokens(texto) if not _e_sal(t) and not _e_formulacao(t)]
-
-
-def _sal_de(texto: str):
-    for t in _tokens(texto):
-        for r in SAL_RADICAIS:
-            if t.startswith(r):
-                return r
-    return None
-
-
-def _form_de(texto: str):
-    for t in _tokens(texto):
-        for r in FORMULACAO_RADICAIS:
-            if t.startswith(r):
-                return r
-    return None
-
-
-def _contiguo(seq: list, alvo: list) -> bool:
-    """`seq` aparece como subsequência CONTÍGUA (na ordem) em `alvo`."""
-    if not seq:
-        return False
-    n = len(seq)
-    return any(alvo[i:i + n] == seq for i in range(len(alvo) - n + 1))
-
-
-def _marcador_farmaceutico(desc_n: str) -> bool:
-    if re.search(DOSE, desc_n) or re.search(DOSE_NUA, desc_n):
-        return True
-    ident = _ident(desc_n)
-    return any(_ident(f) in ident for f in FORMAS)
-
-
-def _marcador_diagnostico(desc_n: str) -> bool:
-    return any(re.search(r"(?<![A-Z0-9])" + re.escape(d) + r"(?![A-Z0-9])",
-                         desc_n) for d in DIAG)
-
-
-def _eh_excluido(pa: str) -> bool:
-    ident = _ident(pa)
-    if re.fullmatch(r"MEDICAMENTO\d", ident):
-        return True
-    return any(_ident(x) == ident for x in EXCLUIR_VOCAB)
-
+_norm = _mn.norm
+_ident = _mn.ident
+_e_sal = _mn.e_sal
+_e_formulacao = _mn.e_formulacao
+_tokens = _mn.tokens_lista
+_base_lista = _mn.base_lista
+_sal_de = _mn.sal_de
+_form_de = _mn.form_de
+_contiguo = _mn.contiguo
+_marcador_farmaceutico = _mn.marcador_farmaceutico
+_marcador_diagnostico = _mn.marcador_diagnostico
+_eh_excluido = _mn.eh_excluido
 
 def _vocabulario():
     conn = db.get_connection()

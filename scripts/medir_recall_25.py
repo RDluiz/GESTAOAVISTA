@@ -43,7 +43,6 @@ import re
 import sys
 import json
 import random
-import unicodedata
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _RAIZ not in sys.path:
@@ -68,52 +67,27 @@ if os.path.abspath(db.db_path) != os.path.abspath(CAMINHO):
     sys.exit(2)
 print(f"BANCO RESOLVIDO: {db.db_path}")
 
-#: RADICAIS de sal/éster/contraíon — qualquer token da frase cujo radical bata
-#: é ignorado pelo RELAXADO (nos dois lados). Cobrir por radical (e não por
-#: palavra exata) pega as variações de gênero/número: SODIC cobre SÓDICA,
-#: SÓDICO, SÓDIO; POTASS cobre POTÁSSIO/POTÁSSICO; ACETAT cobre ACETATO/ACETATO.
-SAL_RADICAIS = [
-    "ACETAT", "CLORIDRAT", "SUCCINAT", "FUMARAT", "MALEAT", "CITRAT",
-    "FOSFAT", "SULFAT", "MESILAT", "BESILAT", "TARTRAT", "BROMIDRAT",
-    "SODIC", "SODIO", "POTASS", "CALCIC", "CALCIO", "MAGNESIC",
-    "MAGNESIO", "HIDRATAD", "MONOIDRAT", "DIIDRAT",
-]
+# ── Critério da §2.5: importado, não redefinido (R4 da Onda 3) ───────────
+# Mesma definição que `medir_ganho_25.py` usa e que a medição do CATMAT
+# (Onda 3) passou a precisar. Uma cópia só, em `services/molecula_norm.py`;
+# equivalência verificada sobre 1.316 entradas do vocabulário e 56.024
+# descrições reais, ~1,08 milhão de comparações, ZERO divergência
+# (02/09/2026).
+#
+# `_tokens` aqui devolve CONJUNTO (no ganho devolve lista em ordem) e
+# `_remover_sal` NÃO filtra por tamanho — as duas diferenças são as
+# originais destes scripts, e o módulo expõe as duas formas de propósito.
+from services import molecula_norm as _mn               # noqa: E402
 
-MIN_TOKEN = 6   # tokens menores não geram candidato (evita "MEDICAMENTO",
-                # "AGUA", "INSULINA", "VIRUS"... — só o relaxado; o estrito
-                # continua substring de todos os tokens)
-RAIZ = 8        # raiz comum mínima para casamento por raiz
+SAL_RADICAIS = _mn.SAL_RADICAIS
+MIN_TOKEN = _mn.MIN_TOKEN
+RAIZ = _mn.RAIZ
+DIAGNOSTICO = _mn.DIAG_CORPUS
 
-#: D2 — itens de licitação de saúde que são EXAME/DIAGNÓSTICO, não
-#: medicamento ("TESTOSTERONA TOTAL", "IGE - dosagem de imunoglobulina",
-#: "ANTI-HBS", "reagente anti dengue"...). O matcher estrito casa vários
-#: deles hoje; para a medição do recall de MEDICAMENTO eles não entram como
-#: candidato. Comparação por _ident (só letras e dígitos).
-DIAGNOSTICO = [
-    "DOSAGEM DE", "PESQUISA DE ANTICORPOS", "DETERMINACAO DE",
-    "REAGENTE PARA DIAGNOSTICO", "EXAME", "ANTI-", "SOROLOGIA",
-    "ANALISE DE", "AVALIACAO DE", "TAXA DE", "TEMPO DE", "REAGENTE",
-]
-
-
-def _norm(s: str) -> str:
-    nfkd = unicodedata.normalize("NFKD", str(s or ""))
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
-
-
-def _e_sal(token: str) -> bool:
-    """O token é uma palavra de sal/contraíon (por radical)? (>= MIN_TOKEN.)"""
-    return any(token.startswith(r) for r in SAL_RADICAIS)
-
-
-def _remover_sal(texto: str) -> str:
-    """Remove palavras de sal/éster (por radical), deixando o resto intacto."""
-    return " ".join(t for t in re.split(r"[^A-Z0-9]+", texto) if t and not _e_sal(t))
-
-
-def _tokens(texto: str, minlen: int = MIN_TOKEN) -> set:
-    return {t for t in re.split(r"[^A-Z0-9]+", texto) if len(t) >= minlen}
-
+_norm = _mn.norm
+_e_sal = _mn.e_sal
+_remover_sal = _mn.remover_sal
+_tokens = _mn.tokens_set
 
 def _vocabulario():
     conn = db.get_connection()
@@ -135,8 +109,7 @@ def _vocabulario():
 
 def _e_diagnostico(texto_norm: str) -> bool:
     """A descrição parece exame/diagnóstico (termos do D2, por _ident)?"""
-    ident = re.sub(r"[^A-Z0-9]", "", texto_norm)
-    return any(re.sub(r"[^A-Z0-9]", "", t) in ident for t in DIAGNOSTICO)
+    return _mn.e_diagnostico_corpus(texto_norm)
 
 
 def _corpus_itens():

@@ -1554,6 +1554,74 @@ class DatabaseManager:
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_pca_pa ON pncp_pca(principio_ativo)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_pca_ano ON pncp_pca(ano)')
 
+        # ── CATMAT: catálogo de materiais do Compras.gov.br (Onda 3, T3.1) ─
+        # Espelho LOCAL da classe 6505 ("Drogas e medicamentos") do catálogo
+        # federal. Dado de APOIO: não é fonte de contratação e não muda o eixo
+        # da busca (R3 da Onda 3) — a /api/search/ do PNCP continua sendo a
+        # fonte. O que o CATMAT oferece é o `nomePdm`, o princípio ativo
+        # canônico do governo, candidato a fonte de sinônimos da §2.5.
+        #
+        # Contrato validado ao vivo em 02/09/2026 contra
+        # https://dadosabertos.compras.gov.br:
+        #   · 12.372 itens e 1.892 PDMs na classe 6505 (a literatura dizia
+        #     5.788/1.430 — desatualizada); a contagem OSCILA entre chamadas
+        #     (12.372 e 12.359 com segundos de diferença).
+        #   · statusItem=true devolve 6.736 dos 12.372; statusPdm=true, 1.582
+        #     dos 1.892. Guardamos ATIVOS E INATIVOS: o item inativo ainda
+        #     aparece em edital antigo, e é entre os inativos que mora o lixo
+        #     do catálogo (BEZAFIBRATO INATIVO TEM OUTRO) que a medição de
+        #     cobertura precisa CONTAR antes de calcular qualquer percentual.
+        #
+        # AUSÊNCIA É MARCADA, NUNCA APAGADA (R11 + regra do silêncio da
+        # fonte). `visto_em` recebe o instante de toda carga que ENXERGOU a
+        # linha; `ausente_em` só é preenchido por uma carga ÍNTEGRA — que
+        # varreu a classe inteira, sem `--limite` e sem filtro de status, e
+        # sem truncar. Carga parcial não tem opinião sobre o que não olhou, e
+        # portanto não marca nada. Item que reaparece tem `ausente_em`
+        # zerado. Nenhum caminho desta tabela executa DELETE.
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS catmat_itens (
+                codigo_item      INTEGER PRIMARY KEY,
+                codigo_pdm       INTEGER,
+                nome_pdm         TEXT DEFAULT '',
+                codigo_classe    INTEGER,
+                codigo_grupo     INTEGER,
+                descricao_item   TEXT DEFAULT '',
+                status_item      INTEGER DEFAULT 1,
+                codigo_ncm       TEXT DEFAULT '',
+                -- dataHoraAtualizacao da própria API, não a nossa.
+                atualizado_fonte TEXT DEFAULT '',
+                coletado_em      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                visto_em         TIMESTAMP,
+                ausente_em       TIMESTAMP
+            )
+        ''')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_pdm ON catmat_itens(codigo_pdm)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_classe ON catmat_itens(codigo_classe)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_status ON catmat_itens(status_item)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_ausente ON catmat_itens(ausente_em)')
+
+        # O PDM tem tabela própria (e não só a coluna desnormalizada no item)
+        # por duas razões medidas em 02/09/2026: o endpoint de PDM devolve os
+        # 1.892 PDMs da classe INCLUSIVE os que não têm item, e só ele traz
+        # `statusPdm` — o item não carrega o status do seu PDM.
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS catmat_pdm (
+                codigo_pdm       INTEGER PRIMARY KEY,
+                nome_pdm         TEXT DEFAULT '',
+                codigo_classe    INTEGER,
+                codigo_grupo     INTEGER,
+                status_pdm       INTEGER DEFAULT 1,
+                atualizado_fonte TEXT DEFAULT '',
+                coletado_em      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                visto_em         TIMESTAMP,
+                ausente_em       TIMESTAMP
+            )
+        ''')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_pdm_nome ON catmat_pdm(nome_pdm)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_pdm_classe ON catmat_pdm(codigo_classe)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_pdm_status ON catmat_pdm(status_pdm)')
+
         try:
             conn.commit()
         finally:

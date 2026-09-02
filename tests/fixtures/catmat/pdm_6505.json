@@ -1,0 +1,52 @@
+[
+  {
+    "codigoGrupo": 65,
+    "nomeGrupo": "EQUIPAMENTOS E ARTIGOS PARA USO MÉDICO, DENTÁRIO E VETERINÁRIO",
+    "codigoClasse": 6505,
+    "nomeClasse": "DROGAS E MEDICAMENTOS",
+    "codigoPdm": 348,
+    "nomePdm": "CIMETIDINA",
+    "statusPdm": true,
+    "dataHoraAtualizacao": "2026-06-10T11:28:28.238096"
+  },
+  {
+    "codigoGrupo": 65,
+    "nomeGrupo": "EQUIPAMENTOS E ARTIGOS PARA USO MÉDICO, DENTÁRIO E VETERINÁRIO",
+    "codigoClasse": 6505,
+    "nomeClasse": "DROGAS E MEDICAMENTOS",
+    "codigoPdm": 349,
+    "nomePdm": "AMPICILINA",
+    "statusPdm": true,
+    "dataHoraAtualizacao": "2026-06-10T11:28:28.238096"
+  },
+  {
+    "codigoGrupo": 65,
+    "nomeGrupo": "EQUIPAMENTOS E ARTIGOS PARA USO MÉDICO, DENTÁRIO E VETERINÁRIO",
+    "codigoClasse": 6505,
+    "nomeClasse": "DROGAS E MEDICAMENTOS",
+    "codigoPdm": 5206,
+    "nomePdm": "METFORMINA CLORIDRATO",
+    "statusPdm": true,
+    "dataHoraAtualizacao": "2026-06-10T11:28:28.238096"
+  },
+  {
+    "codigoGrupo": 65,
+    "nomeGrupo": "EQUIPAMENTOS E ARTIGOS PARA USO MÉDICO, DENTÁRIO E VETERINÁRIO",
+    "codigoClasse": 6505,
+    "nomeClasse": "DROGAS E MEDICAMENTOS",
+    "codigoPdm": 1774,
+    "nomePdm": "DOXAZOSINA MESILATO",
+    "statusPdm": true,
+    "dataHoraAtualizacao": "2026-06-10T11:28:28.238096"
+  },
+  {
+    "codigoGrupo": 65,
+    "nomeGrupo": "EQUIPAMENTOS E ARTIGOS PARA USO MÉDICO, DENTÁRIO E VETERINÁRIO",
+    "codigoClasse": 6505,
+    "nomeClasse": "DROGAS E MEDICAMENTOS",
+    "codigoPdm": 9001,
+    "nomePdm": "BEZAFIBRATO INATIVO TEM OUTRO",
+    "statusPdm": false,
+    "dataHoraAtualizacao": "2019-03-01T10:00:00.000000"
+  }
+]

@@ -112,6 +112,49 @@ sinônimos antes dos portões passarem.
 
 ### 4. Validação ao vivo obrigatória — ANTES de escrever código de produção
 
+> **PARTE JÁ VALIDADA AO VIVO EM 02/09/2026** (contra a API real; use como
+> especificação e NÃO refaça — mas confirme qualquer uma que contrarie o que
+> você observar, e nesse caso a API ganha):
+>
+> | Achado | Valor |
+> |---|---|
+> | `codigoClasse=6505` em `3_consultarPdmMaterial` | **funciona** |
+> | `codigoClasse=6505` em `4_consultarItemMaterial` | **funciona** |
+> | Envelope da resposta | dict com **`resultado`** (array) + `totalRegistros` + `totalPaginas` + `paginasRestantes`. **NÃO é `data` nem `items`** |
+> | **`tamanhoPagina` tem MÍNIMO não documentado** | `tamanhoPagina=5` devolve **HTTP 400**; `10` funciona; omitir também funciona (default 10). A Swagger diz que o parâmetro é opcional e não menciona mínimo — **divergência real** |
+> | PDMs na classe 6505 | **1.892** (a literatura dizia ~1.430 — desatualizada) |
+> | Itens na classe 6505 | **12.372** (a literatura dizia ~5.788 — **mais que o dobro**) |
+> | Contagem é estável? | **Não exatamente**: duas chamadas com segundos de diferença deram 12.372 e 12.359. **Não asserte igualdade exata** no aceite da carga; use tolerância |
+> | `nomePdm` vem no próprio item? | **Sim** — `4_consultarItemMaterial` traz `codigoPdm` E `nomePdm`, além de `descricaoItem`, `codigo_ncm`, `statusItem`, `dataHoraAtualizacao` |
+> | Formato de `descricaoItem` | rico e estruturado, ex.: `"BETANECOL, APRESENTAÇÃO: COMPRIMIDO , COMPOSIÇÃO: BETANECOL , DOSAGEM: 5 MG , UTILIZAÇÃO: ADULTO , APLICAÇÃO: RETENÇÃO URINÁRIA"` |
+> | Formato de `nomePdm` | é o princípio ativo em estilo DCB, **com o sal DEPOIS do nome**: `ATROPINA SULFATO`, `SELEGILINA CLORIDRATO`, `DOXAZOSINA MESILATO`. Isto é exatamente o caso que a §2.5 tratou (`MESILATO DE DOXAZOSINA` × `DOXAZOSINA MESILATO`) — **a normalização de SAL insensível à ordem da R4 é obrigatória aqui, não opcional** |
+>
+> **Sujeira já observada no `nomePdm`** (relevante para o Portão 1 — não conte
+> como "sem casamento" o que na verdade é lixo do catálogo): existem entradas
+> como `BEZAFIBRATO INATIVO TEM OUTRO`, `ANLODIPINA BESILATO INATIVADO TEM
+> OUTRO`, `MATERIAL FARMACOLOGICO`, `MATERIAL PARA DESINFECCAO`, `MASSA
+> SUPOSITORIO`, `ENTORPECENTE`, `MEDICAMENTO HOMEOPÁTICO`, `LYSOFORM`,
+> `Diluente De Vacina`, `SORO`. Trate-as como a §2.5 tratou o D3 (lista de
+> exclusão), e **meça quantas são** antes de calcular cobertura.
+>
+> **Impacto no dimensionamento da T3.1:** 12.372 itens a 500/página são ~25
+> requisições, não ~12. A R7 (teto de ~50 requisições) continua válida.
+
+> **AS CINCO VALIDAÇÕES DA LISTA ABAIXO FORAM FEITAS EM 02/09/2026.** Não
+> refaça; o resultado está em `docs/ONDA3_RESUMO.md`, seção "Validação ao
+> vivo". Em resumo: (1) `4_consultarItemMaterial` com `codigoClasse=6505`
+> responde, **12.372 itens** — não os ~5.788 da literatura; (2) o
+> `tamanhoPagina` máximo real é **500** (1000 devolve HTTP 400) e a resposta
+> **traz totais**, então a parada é por total — mas o fim de coleção aqui é
+> **HTTP 200 com lista vazia**, e não o 400 do `/atas`; (3) o item traz
+> `nomePdm` além de `codigoPdm`, mas só o endpoint de PDM traz `statusPdm`,
+> então as duas cargas se justificam; (4) `3_consultarPdmMaterial` devolve
+> **1.892 PDMs** (1.582 ativos) e o nome vem em `nomePdm` — **não existe
+> `descricaoPdm`**; (5) rate limit **não foi medido** — o canal disponível
+> não permitia, e o backoff está ligado por precaução, não por medição.
+
+**O que foi validado (lista original, mantida para leitura):**
+
 Script descartável em `scripts/`, resultado colado no resumo e resumido em
 comentário datado no código:
 

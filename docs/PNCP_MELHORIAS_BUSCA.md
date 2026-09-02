@@ -611,10 +611,28 @@ para o nosso lado. Aqui o filtro é **do servidor, por código exato**:
 | `/modulo-pgc/2_consultarPgcDetalheCatalogo` | `anoPcaProjetoCompra`, `tipo`, `codigo` — **sem CNPJ** | PCA por código de catálogo; ressuscita o `pca_service` |
 
 **O número que muda o desenho da §2.5:** medicamento no CATMAT é **grupo 65,
-classe 6505 ("Drogas e medicamentos")**, com ~5.788 itens e **~1.430 PDMs**. O
-PDM (Padrão Descritivo de Material) **é o princípio ativo canônico do
-governo** — é a tabela de sinônimos da §2.5 já curada por terceiro, pequena o
-bastante para caber inteira no banco e atualizável mensalmente.
+classe 6505 ("Drogas e medicamentos")**. O PDM (Padrão Descritivo de
+Material) **é o princípio ativo canônico do governo** — candidato a tabela de
+sinônimos da §2.5 já curada por terceiro, pequena o bastante para caber
+inteira no banco e atualizável mensalmente.
+
+> **CORREÇÃO (02/09/2026, medido ao vivo na Onda 3 — a API ganha, R1).** Os
+> volumes acima vinham da literatura e estão **desatualizados**: a classe
+> 6505 tem **12.372 itens** (não ~5.788) e **1.892 PDMs** (não ~1.430). Mais
+> do que dobrar o volume não muda a conclusão desta seção, mas muda o custo:
+> **25 requisições** para os itens, não ~12. Outros quatro pontos do contrato
+> divergiram do que se supunha — teto real de `tamanhoPagina` (1000 devolve
+> HTTP 400), mínimo não documentado (5 devolve HTTP 400), fim de coleção como
+> **HTTP 200 com lista vazia** (e não 400, como no `/atas`) e contagem que
+> **oscila entre chamadas**. Detalhe em `docs/ONDA3_RESUMO.md`.
+>
+> Dois números novos que o desenho passou a levar em conta: **`statusItem=true`
+> devolve 6.736 dos 12.372** (há ~5,6 mil itens inativos) e `statusPdm=true`,
+> **1.582 dos 1.892**. É entre os inativos que mora o lixo de catálogo
+> (`BEZAFIBRATO INATIVO TEM OUTRO`, `MATERIAL FARMACOLOGICO`, `SORO`), que
+> precisa ser **contado e descontado do denominador** antes de qualquer conta
+> de cobertura — senão o catálogo parece pior do que é e o portão reprova por
+> lixo, não por mérito.
 
 **Ressalva que impede o entusiasmo virar erro.** A literatura sobre o CATMAT
 para medicamentos é dura: só **61%** dos registros trazem forma farmacêutica,
@@ -702,13 +720,22 @@ tabela na §2.5 (CANDIDATOS 65.389 → 142.541). A rota HTTP de recoleta fica de
 fora por decisão (CLI apenas); se a recoleta virar recorrente, nasce ali.
 
 ### Onda 3 — recall e resiliência (redesenhada em 01/09/2026 com a §2.11)
-**T3.1** — Baixar o catálogo CATMAT classe 6505 (`modulo-material`) para tabela
-local: item, PDM, descrição, grupo/classe. ~5.800 linhas, carga mensal, sem
-dependência de mais nada.
-**T3.2** — Mapear o vocabulário curado (1.323 entradas) → PDM. É a tabela de
-sinônimos da §2.5 resolvida com curadoria do governo. **Meça o casamento antes
-de escrever a tabela:** se a taxa vier baixa, o insumo não serve e é melhor
-saber em um dia.
+**T3.1** ✅ (02/09/2026) Catálogo CATMAT classe 6505 em tabela local
+(`catmat_itens`, `catmat_pdm`): **12.372 itens e 1.892 PDMs**, não ~5.800 —
+ver a correção na §2.11. Carga idempotente atrás de kill-switch, 29
+requisições, guarda de paginação da Onda 2.5 reutilizada, e **ausência
+marcada, nunca apagada**: só carga íntegra (classe inteira, sem filtro, sem
+truncar) tem licença para marcar `ausente_em`. Detalhe em
+`docs/ONDA3_RESUMO.md`.
+**T3.2** ⏳ — Mapear o vocabulário curado (~1.307 entradas pós-D3) → PDM.
+Seria a tabela de sinônimos da §2.5 resolvida com curadoria do governo.
+**Meça o casamento antes de escrever a tabela:** se a taxa vier baixa, o
+insumo não serve e é melhor saber em um dia.
+O script dos três portões (`scripts/medir_catmat_pdm.py`) está pronto e
+exercitado ponta a ponta, **mas ainda não rodou** — depende da carga da T3.1
+numa máquina com rede para o Compras.gov.br. **Nenhum portão foi avaliado; não
+há número de cobertura, de sinônimo nem de ganho.** Enquanto não houver, a
+faixa MOLÉCULA RELACIONADA da §2.5 continua como está.
 **T3.3** — Segundo eixo por CÓDIGO (`2_consultarItensContratacoes`,
 `codigoClasse=6505` + janela + `codItemCatalogo` dos nossos PDMs), como fonte
 COMPLEMENTAR atrás de kill-switch (R9), nunca substituindo a `/api/search/`.

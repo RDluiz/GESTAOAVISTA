@@ -1,0 +1,248 @@
+"""
+Normalização de nome de MOLÉCULA — o critério canônico da §2.5.
+
+POR QUE ESTE MÓDULO EXISTE (Onda 3, 02/09/2026)
+-----------------------------------------------
+Até aqui o critério da §2.5 vivia DUPLICADO em `scripts/medir_ganho_25.py` e
+`scripts/medir_recall_25.py`. A R4 da Onda 3 exige que a medição do CATMAT
+reutilize exatamente o mesmo critério: se a Onda 3 escrevesse uma normalização
+nova, os números dela deixariam de ser comparáveis com os 8.022 NOVA / 505
+RELACIONADA da §2.5, e a medição perderia o sentido — que é justamente
+comparar com o estado anterior.
+
+Com três cópias da mesma lista de radicais de sal, a próxima onda que editar
+UMA delas quebra a comparabilidade sem que nada avise. Este módulo é a
+definição única. Os três scripts importam daqui.
+
+REGRA DE MANUTENÇÃO: alterar qualquer constante aqui INVALIDA a comparação com
+as medições anteriores. Se precisar mudar, re-meça a linha de base no mesmo
+commit e escreva o novo número no `docs/PNCP_MELHORIAS_BUSCA.md`.
+
+DUAS DEFINIÇÕES DE "DIAGNÓSTICO" QUE PARECEM UMA SÓ
+---------------------------------------------------
+`medir_recall_25.py` e `medir_ganho_25.py` tratam exame/diagnóstico de formas
+DIFERENTES, e a duplicação escondia isso. Aqui elas ficam lado a lado, com
+nome distinto, porque a diferença é deliberada:
+
+  · `DIAG_CORPUS` / `e_diagnostico_corpus` (recall) — lista curta, comparação
+    por `ident` (substring sem pontuação). Serve para EXCLUIR a descrição do
+    corpus antes de gerar candidato: ali o objetivo é medir recall de
+    MEDICAMENTO, e exame não deve nem entrar.
+  · `DIAG_MARCADOR` / `marcador_diagnostico` (ganho) — lista longa (inclui
+    ANTIHBS, ANTIDENGUE, GASOMETRIA...), comparação com FRONTEIRA de palavra.
+    Serve de DESEMPATE (D2 v3): exame só exclui quando não há marcador
+    farmacêutico junto.
+
+A de fronteira é mais estrita de propósito: no caminho do ganho, um falso
+positivo do filtro apagaria um achado real.
+
+DIVERGÊNCIA CONHECIDA COM `pncp_service._norm`
+----------------------------------------------
+`services/pncp_service.py::_norm` faz `.strip()` e devolve "" para
+"nan"/"none"/"nat". O `norm` daqui não faz nenhum dos dois — e é o que
+produziu os números da §2.5. Mantido como está de propósito; NÃO unificar sem
+re-medir.
+"""
+import re
+import unicodedata
+
+# ── Sal, éster, contraíon e formulação ───────────────────────────────────────
+
+#: RADICAIS de sal/éster/contraíon (D1) — removidos dos DOIS lados da
+#: comparação. Cobrir por RADICAL (e não por palavra exata) pega as variações
+#: de gênero/número: SODIC cobre SÓDICA/SÓDICO/SÓDIO; POTASS cobre
+#: POTÁSSIO/POTÁSSICO; ACETAT cobre ACETATO/ACETATOS.
+#:
+#: É esta lista que torna o casamento INSENSÍVEL À ORDEM do sal, e é por isso
+#: que ela é obrigatória na Onda 3: o `nomePdm` do CATMAT escreve o sal DEPOIS
+#: do nome (`DOXAZOSINA MESILATO`, `METFORMINA CLORIDRATO`) e o nosso
+#: vocabulário escreve ANTES (`MESILATO DE DOXAZOSINA`). Removido o sal dos
+#: dois lados, sobra `DOXAZOSINA` de um lado e `DOXAZOSINA` do outro.
+SAL_RADICAIS = [
+    "ACETAT", "CLORIDRAT", "SUCCINAT", "FUMARAT", "MALEAT", "CITRAT",
+    "FOSFAT", "SULFAT", "MESILAT", "BESILAT", "TARTRAT", "BROMIDRAT",
+    "SODIC", "SODIO", "POTASS", "CALCIC", "CALCIO", "MAGNESIC",
+    "MAGNESIO", "HIDRATAD", "MONOIDRAT", "DIIDRAT",
+]
+
+#: Radicais de FORMULAÇÃO — não são sal, mas distinguem produtos da mesma
+#: base (anfotericina desoxicolato x lipossomal). Contam para RELACIONADA
+#: quando diferentes nos dois lados.
+FORMULACAO_RADICAIS = ["DESOXICOLAT", "LIPOSSOMAL"]
+
+#: Tokens menores que isto não entram na comparação — evita que "AGUA",
+#: "VIRUS", "INSULINA" gerem casamento por palavra curta comum.
+MIN_TOKEN = 6
+
+#: Raiz comum mínima para o casamento por raiz do RELAXADO (ZOLEDRONATO x
+#: ZOLEDRONICO). Usado só na medição de recall.
+RAIZ = 8
+
+
+def norm(s) -> str:
+    """Maiúsculas, sem acento. (Sem `.strip()` e sem guarda de 'nan' — ver
+    a divergência documentada no cabeçalho.)"""
+    nfkd = unicodedata.normalize("NFKD", str(s or ""))
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
+
+
+def ident(s) -> str:
+    """Só letras e dígitos, maiúsculo e sem acento."""
+    return re.sub(r"[^A-Z0-9]", "", norm(s))
+
+
+def e_sal(token: str) -> bool:
+    """O token é palavra de sal/éster/contraíon (por radical)?"""
+    return any(token.startswith(r) for r in SAL_RADICAIS)
+
+
+def e_formulacao(token: str) -> bool:
+    """O token é palavra de formulação (por radical)?"""
+    return any(token.startswith(r) for r in FORMULACAO_RADICAIS)
+
+
+def tokens_lista(texto: str, minlen: int = MIN_TOKEN) -> list:
+    """Tokens >= minlen, EM ORDEM e com repetição (usado pelo ganho)."""
+    return [t for t in re.split(r"[^A-Z0-9]+", texto) if len(t) >= minlen]
+
+
+def tokens_set(texto: str, minlen: int = MIN_TOKEN) -> set:
+    """Tokens >= minlen como CONJUNTO (usado pelo recall)."""
+    return {t for t in re.split(r"[^A-Z0-9]+", texto) if len(t) >= minlen}
+
+
+def remover_sal(texto: str) -> str:
+    """Remove palavras de sal/éster, deixando o resto intacto (recall).
+
+    Atenção: aqui NÃO há filtro de tamanho — tokens curtos ("DE", "P") são
+    preservados. É diferente de `base_lista`, que só considera tokens >=
+    MIN_TOKEN. Os dois comportamentos são os originais dos scripts.
+    """
+    return " ".join(t for t in re.split(r"[^A-Z0-9]+", texto)
+                    if t and not e_sal(t))
+
+
+def base_lista(texto: str) -> list:
+    """Tokens sem sal/éster/formulação, EM ORDEM — a 'base' da molécula."""
+    return [t for t in tokens_lista(texto)
+            if not e_sal(t) and not e_formulacao(t)]
+
+
+def sal_de(texto: str):
+    """Primeiro radical de sal presente no texto, ou None."""
+    for t in tokens_lista(texto):
+        for r in SAL_RADICAIS:
+            if t.startswith(r):
+                return r
+    return None
+
+
+def form_de(texto: str):
+    """Primeiro radical de formulação presente no texto, ou None."""
+    for t in tokens_lista(texto):
+        for r in FORMULACAO_RADICAIS:
+            if t.startswith(r):
+                return r
+    return None
+
+
+def contiguo(seq: list, alvo: list) -> bool:
+    """`seq` aparece como subsequência CONTÍGUA (na ordem) em `alvo`.
+
+    Não é subconjunto, não é prefixo, não é interseção: é a sequência
+    completa, em ordem, encostada. LEVOTIROXINA = LEVOTIROXINA ✓;
+    ROCURONIO != UMECLIDINIO ✗.
+    """
+    if not seq:
+        return False
+    n = len(seq)
+    return any(alvo[i:i + n] == seq for i in range(len(alvo) - n + 1))
+
+
+# ── Vocabulário: exclusões e termos genéricos ────────────────────────────────
+
+#: Exclusão do vocabulário (decisão 31/08/2026, D3) — lista, nunca DELETE.
+#: Espelha `pncp_service.VOCABULARIO_EXCLUIDOS`; a cópia existe porque os
+#: scripts de medição rodam contra CÓPIA do banco e não devem depender da
+#: leitura de `app_meta`.
+EXCLUIR_VOCAB = [
+    "MEDICAMENTO 1", "MEDICAMENTO 2", "MEDICAMENTO 3", "MEDICAMENTO 4",
+    "MEDICAMENTO 5", "MEDICAMENTO 6", "MEDICAMENTO 7", "NC",
+    "AGULHA PARA CANETA APLICADORA DE INSULINA",
+    "CANETA PARA APLICACAO DE INSULINA", "GEL LUBRIFICANTE",
+    "LANCETAS PARA PUNCAO DIGITAL", "PRESERVATIVO EXTERNO",
+    "PRESERVATIVO INTERNO",
+    "SERINGAS COM AGULHA ACOPLADA PARA APLICACAO DE INSULINA",
+    "TIRAS REAGENTES DE MEDIDA DE GLICEMIA CAPILAR",
+]
+
+#: Termos genéricos: são MEDICAMENTOS de verdade, não lixo. O problema é a
+#: palavra solta. Para casar, exigem a FORMA SALINA COMPLETA na descrição.
+GENERICOS = {
+    "LITIO": "CARBONATO DE LITIO",
+    "MAGNESIO": "SULFATO DE MAGNESIO",
+    "POTASSIO": "CLORETO DE POTASSIO",
+    "CALCIO": "GLUCONATO DE CALCIO",
+    "ZINCO": "SULFATO DE ZINCO",
+    "SODIO": "CLORETO DE SODIO",
+    "BICARBONATO": "BICARBONATO DE SODIO",
+}
+
+
+def eh_excluido(pa: str) -> bool:
+    """A entrada do vocabulário está na lista de exclusão (D3)?"""
+    i = ident(pa)
+    if re.fullmatch(r"MEDICAMENTO\d", i):
+        return True
+    return any(ident(x) == i for x in EXCLUIR_VOCAB)
+
+
+# ── Sinal positivo (D2 v3): farmacêutico x diagnóstico ───────────────────────
+
+#: Dose COM unidade.
+DOSE = r"\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|ML|UI|IU|%)"
+#: Dose SEM unidade, precedida de DOSAGEM:/CONCENTRACAO: (ex.: "dosagem: 10").
+DOSE_NUA = r"(?:DOSAGEM|CONCENTRACAO)\s*[:]\s*\d+(?:[.,]\d+)?"
+
+#: Forma farmacêutica (ampliada com o que a medição de 31/08 mostrou faltando).
+FORMAS = ["COMPRIMIDO", "CAPSULA", "AMPOLA", "FRASCO-AMPOLA", "FRASCO",
+          "POMADA", "XAROPE", "SPRAY", "SOLUCAO INJETAVEL", "INJETAVEL",
+          "SOLUCAO P/ INFUSAO", "SOL INJ", "PO LIOFILIZADO", "LIOFILIZADO",
+          "SUSPENSAO", "EMULSAO", "COLIRIO", "SERINGA PREENCHIDA", "BOLSA",
+          "GOTAS", "SACHE", "CREME", "GEL", "DRAGEA", "SUPOSITORIO",
+          "CANETA", "ADESIVO", "ENXAGUATORIO", "LOCAO"]
+
+#: DESEMPATE do ganho — fronteira de palavra. Ver cabeçalho.
+DIAG_MARCADOR = ["DOSAGEM DE", "PESQUISA DE ANTICORPOS", "PESQUISA DE ANTIGENO",
+                 "DETERMINACAO DE", "REAGENTE PARA DIAGNOSTICO", "EXAME",
+                 "SOROLOGIA", "ANALISE DE", "AVALIACAO DE", "TAXA DE",
+                 "TEMPO DE", "REAGENTE", "ANTIHBS", "ANTIHBE", "ANTIHBC",
+                 "ANTIDENGUE", "ANTIRUBEOLA", "ANTITOXOPLASMA", "ANTICMV",
+                 "ANTIHCV", "ANTIHIV", "ANTIHTLV", "ANTICORPOS",
+                 "ANTIBIOGRAMA", "GASOMETRIA"]
+
+#: EXCLUSÃO do corpus no recall — por `ident`, lista curta. Ver cabeçalho.
+DIAG_CORPUS = ["DOSAGEM DE", "PESQUISA DE ANTICORPOS", "DETERMINACAO DE",
+               "REAGENTE PARA DIAGNOSTICO", "EXAME", "ANTI-", "SOROLOGIA",
+               "ANALISE DE", "AVALIACAO DE", "TAXA DE", "TEMPO DE",
+               "REAGENTE"]
+
+
+def marcador_farmaceutico(desc_n: str) -> bool:
+    """A descrição tem dose com unidade ou forma farmacêutica?"""
+    if re.search(DOSE, desc_n) or re.search(DOSE_NUA, desc_n):
+        return True
+    i = ident(desc_n)
+    return any(ident(f) in i for f in FORMAS)
+
+
+def marcador_diagnostico(desc_n: str) -> bool:
+    """Marcador de exame, com FRONTEIRA de palavra (desempate do ganho)."""
+    return any(re.search(r"(?<![A-Z0-9])" + re.escape(d) + r"(?![A-Z0-9])",
+                         desc_n) for d in DIAG_MARCADOR)
+
+
+def e_diagnostico_corpus(texto_norm: str) -> bool:
+    """A descrição parece exame (D2), por `ident` — exclusão do corpus."""
+    i = ident(texto_norm)
+    return any(ident(t) in i for t in DIAG_CORPUS)
