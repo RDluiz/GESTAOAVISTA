@@ -144,7 +144,14 @@ níveis, porque "eu conferi" não é prova:
    vocabulário e 56.024 descrições reais** do cache: **~1,08 milhão de
    comparações, ZERO divergência**.
 2. **Ponta a ponta**, rodando os dois scripts antes e depois sobre o mesmo
-   banco: **saída byte a byte idêntica** (só o timestamp do log difere).
+   banco: **todos os contadores idênticos**.
+
+> **CORREÇÃO (03/09/2026).** A primeira versão deste documento dizia "saída
+> byte a byte idêntica". Era verdade naquela execução e **não era uma
+> propriedade do script** — a varredura descobriu que o
+> `medir_recall_25.py` nunca foi reprodutível entre processos (ver a seção
+> "Varredura" abaixo). Os contadores sempre bateram; a amostra impressa,
+> não. A afirmação forte foi substituída pela que se sustenta.
 
 A extração também revelou algo que a duplicação escondia: os dois scripts
 tinham **duas noções diferentes de "diagnóstico"** — a do recall é curta e
@@ -289,6 +296,98 @@ correto, não uma pendência.
 O container e a VM do Cowork não alcançam `dadosabertos.compras.gov.br`
 (alcançam o PyPI — o egress é allowlist, não bloqueio). A carga só roda no
 Windows; as medições rodam em qualquer lugar, offline, sobre a cópia.
+
+## Varredura de revisão (03/09/2026)
+
+Auditoria do que a própria onda entregou, pelo método da casa: confrontar o
+código com o dado real em vez de reler. Quatro defeitos, sendo um deles
+anterior à onda e mais grave que os outros três somados.
+
+### 1. A amostra "seed 20260831" nunca foi reprodutível (PRÉ-EXISTENTE)
+
+`scripts/medir_recall_25.py` imprime 30 casos para rotulagem à mão e
+anuncia a semente, o que promete reprodutibilidade. **Ele não a entrega.**
+Três execuções do script *pristino*, sem nenhuma alteração, deram **duas
+saídas distintas**; com `PYTHONHASHSEED=0`, estável.
+
+A causa: a lista `candidatos` é montada iterando um `set` alimentado por
+iteração sobre `set`s de **strings**, e a ordem de iteração de string
+depende do hash seed, que muda a cada processo. A semente fixa do
+`random.Random` sorteia sobre uma população cuja **ordem** varia.
+
+Os contadores sempre estiveram certos — são independentes de ordem. O que
+não se sustentava era a evidência: **rotular 30 casos à mão e re-rodar para
+conferir devolvia outros 30.** Uma amostra que não se re-deriva não é
+auditável, e a rotulagem à mão é o critério de aceite de metade dos portões
+deste projeto.
+
+Corrigido com `sorted()` no ponto em que o conjunto vira sequência.
+Verificado: 3 execuções, 1 hash. Contadores inalterados.
+
+**E o mesmo defeito estava no `medir_catmat_pdm.py`** — eu o repeti ao
+escrever o Portão 2 em 02/09. Corrigido do mesmo modo e verificado igual.
+
+### 2. A cegueira do MIN_TOKEN — e o que ela faz com a recomendação da onda
+
+A régua da §2.5 descarta todo token com menos de 6 caracteres. O corte é
+deliberado e está comentado no script: sem ele, "AGUA" e "VIRUS" casariam
+meio mundo. **Ninguém tinha medido o que ele destrói junto.**
+
+Medido sobre o vocabulário real (1.307 entradas): **30 bases, 72 entradas,
+5,5% do vocabulário** ficam indistinguíveis para a régua. Metade é o mesmo
+princípio ativo escrito de duas formas (`AMOXICILINA` ×
+`AMOXICILINA TRI-HIDRATADA`) — colapsar ali é o comportamento desejado. A
+outra metade é **confusão de produto**:
+
+| Para a régua, é um produto só | Na prática |
+|---|---|
+| `FATOR IX` × `FATOR VIII` × `FATOR XIII DE COAGULACAO` | três hemoderivados distintos — e "FATOR" (5 letras) também cai no corte, a base é só `COAGULACAO` |
+| `ALFA-AGALSIDASE` × `BETA-AGALSIDASE` | dois biológicos distintos para Fabry |
+| `ALFAINTERFERONA 2A` × `2B` × `B` | interferonas diferentes |
+| `VACINA BCG` × `HPV - VACINA` × `VAQTA - VACINA` | três vacinas sem parentesco |
+| `IMUNOGLOBULINA ANTI-RHO (D)` × `IMUNOGLOBULINA G` | produtos diferentes |
+| `SULFADIAZINA` × `SULFADIAZINA DE PRATA` | antibiótico oral × curativo de prata |
+
+**Isto qualifica a recomendação desta onda.** Implementar a §2.5 continua
+sendo o próximo passo certo — é o maior ganho de recall conhecido, medido
+em 8.022 linhas, a custo zero de API. Mas implementá-la **como está**
+produz casamento NOVA no produto errado, e as famílias afetadas são
+hemoderivados, interferonas, imunoglobulinas e vacinas: justamente a faixa
+de maior valor por unidade. Um falso NOVA aqui não é número levemente
+inflado — é um alerta dizendo "apareceu edital do seu FATOR VIII" quando o
+edital é de FATOR IX.
+
+A régua **não foi alterada** (mudá-la quebraria a comparabilidade com tudo
+o que a §2.5 publicou — R4). O que a varredura entrega é a medida e a
+lista: `scripts/auditar_min_token.py`, versionado, para a onda de
+implementação começar com ela na mão. Baixar o MIN_TOKEN não serve —
+traria de volta o problema que ele resolve. O caminho provável é uma regra
+específica de discriminador curto (sufixo alfanumérico, prefixo grego, par
+MAIOR/MENOR), exigindo igualdade quando os dois lados o tiverem.
+
+O Portão 1 agora reporta a **exposição** do próprio número: quantas das
+entradas cobertas estão numa base que outra entrada também ocupa.
+
+### 3. `--limite 0` virava carga completa
+
+`limite or CATMAT_MAX_PAGINAS` — zero é falsy, então caía no default. Pior
+que baixar demais: a carga saía com `escopo_completo=True` e portanto **com
+licença para marcar ausência**, a partir de um comando que pedia o
+contrário. Agora recusa. Em teste.
+
+### 4. Um padrão de lixo que nunca casava
+
+`PDM_PADROES_LIXO` tinha `"NÃO USAR"` acentuado, comparado contra um nome já
+normalizado (sem acento). Nunca casaria — cobertura aparente que não
+existia. O caso real do catálogo, `FITOTERÁPICO ( NÃO USAR)`, era pego pela
+entrada sem acento; a acentuada era código morto disfarçado de proteção.
+Removida, e o caso real virou teste.
+
+Também: um `import re` morto que a refatoração deixou em
+`medir_recall_25.py` e um parâmetro nunca usado no Portão 3. Pyflakes limpo
+nos arquivos da onda.
+
+**Suíte: 306 passando, 25 puladas.**
 
 ## O que esta onda deliberadamente NÃO fez
 

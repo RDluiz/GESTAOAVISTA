@@ -751,6 +751,24 @@ um subconjunto do que a regra desta §2.5 já resolve sozinha. Ver
 > catálogo externo. A Onda 3 foi procurar fora um recall que já está
 > quantificado dentro. **A próxima onda de recall é implementar esta seção,
 > não construir tabela de sinônimos.**
+>
+> **MAS NÃO COMO ESTÁ (medido em 03/09/2026).** A régua descarta todo token
+> com menos de 6 caracteres (`MIN_TOKEN`). O corte é deliberado — sem ele
+> "AGUA" e "VIRUS" casariam meio mundo — mas apaga junto o que separa
+> produtos de uma mesma família. Sobre o vocabulário real: **30 bases, 72
+> entradas, 5,5%** ficam indistinguíveis, e cerca de metade é confusão de
+> PRODUTO, não de grafia: `FATOR IX` × `FATOR VIII` × `FATOR XIII DE
+> COAGULACAO` (e "FATOR", com 5 letras, também cai — a base é só
+> `COAGULACAO`), `ALFA-AGALSIDASE` × `BETA-AGALSIDASE`, `ALFAINTERFERONA 2A`
+> × `2B`, `VACINA BCG` × `HPV - VACINA` × `VAQTA - VACINA`, `SULFADIAZINA` ×
+> `SULFADIAZINA DE PRATA`. São hemoderivados, interferonas, imunoglobulinas
+> e vacinas — a faixa de maior valor por unidade. Um falso NOVA aí anuncia
+> edital do FATOR VIII quando o edital é de FATOR IX.
+> A lista completa sai de `scripts/auditar_min_token.py`. Baixar o
+> `MIN_TOKEN` não resolve (traz de volta o que ele impede): o caminho
+> provável é uma regra de discriminador curto — sufixo alfanumérico, prefixo
+> grego, par MAIOR/MENOR — exigindo igualdade quando os dois lados o tiverem.
+> **Tratar isso é parte do escopo da onda de implementação, não um detalhe.**
 **T3.3** — Segundo eixo por CÓDIGO (`2_consultarItensContratacoes`,
 `codigoClasse=6505` + janela + `codItemCatalogo` dos nossos PDMs), como fonte
 COMPLEMENTAR atrás de kill-switch (R9), nunca substituindo a `/api/search/`.

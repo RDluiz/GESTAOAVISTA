@@ -166,7 +166,13 @@ def portao_1(vocab, pdms):
 
     por_ident = {}
     por_base = {}
-    for p in pdms:
+    # `sorted` pelo mesmo motivo do `medir_recall_25.py`: `pdms` é um set de
+    # strings, e sem ordenar as listas de PDM saem em ordem que muda a cada
+    # processo — o que faz o `rng.sample` do Portão 2 imprimir uma amostra
+    # diferente a cada execução, apesar da semente fixa. O defeito estava no
+    # script de recall desde 31/08 e eu o repeti aqui em 02/09; achado na
+    # varredura de 03/09.
+    for p in sorted(pdms):
         por_ident.setdefault(mn.ident(p), []).append(p)
         base = tuple(mn.base_lista(mn.norm(p)))
         if base:
@@ -210,6 +216,27 @@ def portao_1(vocab, pdms):
           "vocabulário (candidata à VOCABULARIO_EXCLUIDOS)\n")
     for v in rng.sample(sem, min(20, len(sem))):
         print(f"  ____  {v}")
+
+    # EXPOSIÇÃO DA COBERTURA (varredura de 03/09/2026).
+    # A régua casa por BASE — sal e tokens curtos removidos. Quando duas
+    # entradas nossas colapsam na mesma base e diferem só por um token curto
+    # de verdade (FATOR IX x FATOR VIII), o "casou" pode ter sido com o PDM
+    # da OUTRA. Não dá para corrigir mudando a régua sem quebrar a
+    # comparabilidade com a §2.5 (R4) — mas dá para dizer de quanto se trata.
+    ambiguas = {}
+    for v in sorted(vocab):
+        b = tuple(mn.base_lista(mn.norm(v)))
+        if b:
+            ambiguas.setdefault(b, []).append(v)
+    bases_ruins = {b for b, vs in ambiguas.items() if len(vs) > 1
+                   and len({mn.discriminadores_curtos(x) for x in vs}) > 1}
+    expostas = [v for v in list(exato) + list(normalizado)
+                if tuple(mn.base_lista(mn.norm(v))) in bases_ruins]
+    print(f"\nEXPOSIÇÃO deste número: {len(expostas)} das {casaram} entradas "
+          f"cobertas ({100*len(expostas)/max(casaram,1):.1f}%) estão numa base")
+    print("que outra entrada do vocabulário também ocupa, diferindo só por um")
+    print("token curto que a régua descarta. Nessas, o casamento pode ter sido")
+    print("com o PDM da molécula vizinha. Ver scripts/auditar_min_token.py.")
 
     if pct < 50:
         _reprovar("1 (cobertura)",
@@ -412,7 +439,7 @@ def portao_3(vocab, pares_novos):
     extra_mols = [_preparar_mol(m) for m in variantes]
     descs = [_preparar_desc(c, d) for c, d in corpus]
 
-    def contar(mols, vistos_base=None):
+    def contar(mols):
         cont = {"atual": 0, "nova": 0, "relacionada": 0, "componente": 0}
         pares = {"nova": [], "relacionada": []}
         vistos = set()

@@ -336,8 +336,16 @@ def carregar_catmat(db, classe: int = CLASSE_MEDICAMENTOS,
         return {"ok": False, "motivo": "kill-switch desligado "
                 f"({META_CATMAT_ATIVO} / {ENV_CATMAT_ATIVO})"}
 
+    if limite is not None and limite < 1:
+        # `limite or CATMAT_MAX_PAGINAS` transformaria 0 em carga COMPLETA —
+        # zero é falsy. Um `--limite 0` pedindo "não baixe nada" viraria
+        # silenciosamente uma carga inteira COM licença para marcar
+        # ausência. Recusar é a única resposta segura.
+        return {"ok": False, "motivo": f"limite inválido ({limite}): "
+                                       "use 1 ou mais páginas, ou omita"}
+
     sessao = sessao or _sessao()
-    max_paginas = min(limite or CATMAT_MAX_PAGINAS, CATMAT_MAX_PAGINAS)
+    max_paginas = min(limite, CATMAT_MAX_PAGINAS) if limite else CATMAT_MAX_PAGINAS
     escopo_completo = (limite is None) and not somente_ativos
     visto_em = _agora()
 
@@ -401,8 +409,12 @@ PDM_EXCLUIDOS = (
 #: OUTRO"). Note que o nome ainda contém a molécula — por isso a exclusão é
 #: por PADRÃO no nome, e não por `statusPdm`: há PDM ativo com nome sujo e
 #: PDM inativo com nome limpo.
+#: Comparados contra o nome já passado por `norm()` — MAIÚSCULO e SEM
+#: ACENTO. Por isso "NAO USAR" e não "NÃO USAR": a versão acentuada nunca
+#: casaria, e ficaria ali parecendo cobertura que não existe. O catálogo
+#: escreve `FITOTERÁPICO ( NÃO USAR)`, que vira `FITOTERAPICO ( NAO USAR)`.
 PDM_PADROES_LIXO = ("INATIVO TEM OUTRO", "INATIVADO TEM OUTRO",
-                    "TEM OUTRO", "NAO USAR", "NÃO USAR", "CANCELADO")
+                    "TEM OUTRO", "NAO USAR", "CANCELADO")
 
 
 def e_lixo_pdm(nome: str) -> bool:

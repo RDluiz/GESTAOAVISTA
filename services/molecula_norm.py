@@ -159,6 +159,60 @@ def contiguo(seq: list, alvo: list) -> bool:
     return any(alvo[i:i + n] == seq for i in range(len(alvo) - n + 1))
 
 
+# ── O que a régua DESCARTA (limitação medida em 03/09/2026) ──────────────
+
+#: Palavras curtas sem valor discriminante: preposições, artigos, conectivos.
+STOPWORDS_CURTAS = frozenset({
+    "DE", "DA", "DO", "DAS", "DOS", "E", "COM", "P", "PARA", "EM", "A", "O",
+    "AS", "OS", "NA", "NO", "POR", "SEM", "SOB", "FN", "OU", "AO", "N",
+})
+
+#: Unidades de dose — ruído de apresentação, não identidade de produto.
+UNIDADES = frozenset({"MG", "MCG", "G", "ML", "UI", "IU", "KG", "MM", "CM",
+                      "L", "%"})
+
+
+def discriminadores_curtos(texto: str) -> frozenset:
+    """Tokens que o MIN_TOKEN joga fora mas que AINDA distinguem produto.
+
+    A régua da §2.5 descarta todo token com menos de `MIN_TOKEN` (6)
+    caracteres. A intenção era boa — sem isso, "AGUA", "VIRUS" e "MEDICAMENTO"
+    casariam meio mundo. Mas ninguém tinha medido o que a regra DESTRÓI junto:
+
+        FATOR IX DE COAGULACAO  ·  FATOR VIII DE COAGULACAO  ·  FATOR XIII ...
+        ALFA-AGALSIDASE         ·  BETA-AGALSIDASE
+        ALFAINTERFERONA 2A      ·  ALFAINTERFERONA 2B       ·  ALFAINTERFERONA B
+        VACINA BCG              ·  HPV - VACINA             ·  VAQTA - VACINA
+        SULFADIAZINA            ·  SULFADIAZINA DE PRATA
+        ... MAIOR DE 1 ANO      ·  ... MENOR DE 1 ANO
+
+    Depois de remover o sal e os tokens curtos, cada linha dessas colapsa
+    numa base ÚNICA. São produtos diferentes, de preços diferentes — dois
+    fatores de coagulação distintos, três vacinas sem parentesco, um
+    antibiótico oral e um curativo de prata. Para a régua, são o mesmo.
+
+    Medido sobre o vocabulário curado (1.307 entradas pós-D3) em 03/09/2026:
+    **30 bases, 72 entradas, 5,5% do vocabulário** ficam indistinguíveis.
+    Cerca de metade é confusão real de produto; o resto é o mesmo princípio
+    ativo escrito de duas formas (`AMOXICILINA` × `AMOXICILINA TRI-HIDRATADA`).
+
+    Esta função devolve os tokens curtos que SOBRAM depois de tirar
+    preposição, unidade, dose numérica e sal — isto é, os que de fato
+    carregam a distinção. Serve para MEDIR a exposição, não para mudar a
+    régua: alterar o casamento aqui tornaria os números incomparáveis com a
+    §2.5 (R4). Quem for implementar a §2.5 em produção precisa desta lista
+    na mão — ver `scripts/auditar_min_token.py`.
+    """
+    fora = set()
+    for t in re.split(r"[^A-Z0-9]+", norm(texto)):
+        if not t or len(t) >= MIN_TOKEN or e_sal(t):
+            continue
+        if t in STOPWORDS_CURTAS or t in UNIDADES or t.isdigit():
+            continue
+        fora.add(t)
+    return frozenset(fora)
+
+
 # ── Vocabulário: exclusões e termos genéricos ────────────────────────────────
 
 #: Exclusão do vocabulário (decisão 31/08/2026, D3) — lista, nunca DELETE.

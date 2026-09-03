@@ -115,3 +115,53 @@ def test_as_duas_listas_de_diagnostico_sao_diferentes_de_proposito():
     assert mn.marcador_diagnostico("EXAMES") is False
     # Já a exclusão do corpus, por `ident`, é deliberadamente mais larga.
     assert mn.e_diagnostico_corpus("EXAMES") is True
+
+
+# ── A cegueira do MIN_TOKEN (limitação MEDIDA, não bug a consertar aqui) ──
+
+def test_min_token_apaga_o_que_distingue_produto():
+    """Trava a limitação medida em 03/09/2026 para que ninguém a "conserte"
+    sem querer — e para que quem for implementar a §2.5 tropece nela aqui.
+
+    A régua descarta tokens com menos de 6 caracteres. Isso é deliberado
+    (sem o corte, "AGUA" e "VIRUS" casariam meio mundo), mas apaga junto os
+    sufixos e prefixos que separam produtos de uma mesma família. Estes
+    pares são PRODUTOS DIFERENTES, de preços diferentes, e a régua os vê
+    como um só. 30 bases e 72 entradas do vocabulário (5,5%) estão nesta
+    situação — ver `scripts/auditar_min_token.py`.
+
+    Se este teste quebrar porque as bases passaram a diferir, ótimo: alguém
+    resolveu o problema. Atualize o teste e re-meça a §2.5 no mesmo commit.
+    """
+    indistinguiveis = [
+        ("FATOR IX DE COAGULACAO", "FATOR VIII DE COAGULACAO"),
+        ("ALFA-AGALSIDASE", "BETA-AGALSIDASE"),
+        ("ALFAINTERFERONA 2A", "ALFAINTERFERONA 2B"),
+        ("BETAINTERFERONA 1A", "BETAINTERFERONA 1B"),
+        ("SULFADIAZINA", "SULFADIAZINA DE PRATA"),
+    ]
+    for a, b in indistinguiveis:
+        assert mn.base_lista(mn.norm(a)) == mn.base_lista(mn.norm(b)), (
+            f"{a!r} e {b!r} deixaram de colidir — a régua mudou?")
+
+
+def test_discriminadores_curtos_separa_ruido_de_distincao():
+    """A função que MEDE a exposição: o que sobra depois de tirar
+    preposição, unidade, dose e sal é o que de fato distingue produto."""
+    # Ruído: preposição e dose não são discriminador.
+    assert mn.discriminadores_curtos("ACETATO DE ABIRATERONA") == frozenset()
+    assert mn.discriminadores_curtos("CLOBAZAM 20 MG") == frozenset()
+    # Distinção real. Repare que "FATOR" (5 letras) TAMBÉM cai no corte —
+    # a base de "FATOR VIII DE COAGULACAO" é só ["COAGULACAO"]. Não é só o
+    # numeral que some: o substantivo que nomeia a família some junto.
+    assert mn.base_lista(mn.norm("FATOR VIII DE COAGULACAO")) == ["COAGULACAO"]
+    assert mn.discriminadores_curtos("FATOR VIII DE COAGULACAO") == \
+        frozenset({"FATOR", "VIII"})
+    assert mn.discriminadores_curtos("ALFA-AGALSIDASE") == frozenset({"ALFA"})
+    assert mn.discriminadores_curtos("ALFAINTERFERONA 2B") == frozenset({"2B"})
+    # É por ISSO que os pares do teste acima são perigosos: mesma base,
+    # discriminadores diferentes.
+    a = mn.discriminadores_curtos("FATOR IX DE COAGULACAO")
+    b = mn.discriminadores_curtos("FATOR VIII DE COAGULACAO")
+    assert a != b and mn.base_lista(mn.norm("FATOR IX DE COAGULACAO")) == \
+        mn.base_lista(mn.norm("FATOR VIII DE COAGULACAO"))

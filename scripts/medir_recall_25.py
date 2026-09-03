@@ -39,7 +39,6 @@ Guardas V1: copia antes de importar; confere o caminho resolvido. Só LÊ o
 banco; nunca grava.
 """
 import os
-import re
 import sys
 import json
 import random
@@ -205,7 +204,20 @@ def main():
         for p in m["prefixos8"]:
             cands |= indice8.get(p, set())
         grupos = grupos_de_termos(mol)
-        for i in cands:
+        # `sorted` NÃO é enfeite. `cands` é um set alimentado por iteração
+        # sobre sets de STRINGS, e a ordem de iteração de string depende do
+        # PYTHONHASHSEED, que muda a cada processo. Sem ordenar aqui, a lista
+        # `candidatos` sai numa ordem diferente a cada execução — e o
+        # `rng.sample(seed=20260831)` lá embaixo, apesar da semente fixa,
+        # imprime uma AMOSTRA DIFERENTE a cada vez.
+        #
+        # Medido em 02/09/2026 no script pristino: 3 execuções, 2 saídas
+        # distintas; com PYTHONHASHSEED=0, estável. Os CONTADORES sempre
+        # foram corretos (são independentes de ordem) — o que não se
+        # sustentava era a amostra: rotular 30 casos à mão e depois re-rodar
+        # para conferir devolvia outros 30. Uma amostra que não se
+        # re-deriva não é evidência auditável.
+        for i in sorted(cands):
             if bate_algum_grupo(corpus[i][0], grupos):
                 continue          # o ESTRITO já casa — não é candidato
             regra = _regra_disparada(m, corpus[i][0])

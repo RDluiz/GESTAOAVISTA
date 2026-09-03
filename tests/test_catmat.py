@@ -321,6 +321,34 @@ def test_fonte_muda_nao_esvazia_o_catalogo(db, itens, pdms):
     assert all(l["ausente_em"] is None for l in depois)
 
 
+def test_limite_zero_e_recusado_e_nao_vira_carga_completa(db, itens, pdms):
+    """`--limite 0` pedia "não baixe nada" e virava carga INTEIRA.
+
+    O bug: `limite or CATMAT_MAX_PAGINAS` — zero é falsy, então caía no
+    default. Pior que baixar demais: a carga completa vinha com
+    `escopo_completo=True` e portanto com LICENÇA PARA MARCAR AUSÊNCIA, a
+    partir de um comando que pedia o contrário. Achado na varredura de
+    03/09/2026.
+    """
+    r = cat.carregar_catmat(db, limite=0, sessao=_SessaoFalsa(itens, pdms))
+    assert r["ok"] is False
+    assert "limite" in r["motivo"]
+    assert _linhas(db, "catmat_itens") == []
+
+
+def test_lixo_de_catalogo_reconhece_o_nome_acentuado(db):
+    """O catálogo real escreve `FITOTERÁPICO ( NÃO USAR)`, com acento.
+
+    A comparação roda sobre o nome já normalizado (sem acento), então o
+    padrão precisa ser "NAO USAR". Tinha um "NÃO USAR" acentuado na lista
+    que nunca casaria — cobertura aparente que não existia.
+    """
+    assert cat.e_lixo_pdm("FITOTERÁPICO ( NÃO USAR)") is True
+    assert cat.e_lixo_pdm("LUMIRACOXIBE -REGISTRO ANVISA CANCELADO POR PERIGO") is True
+    assert cat.e_lixo_pdm("BEZAFIBRATO INATIVO TEM OUTRO") is True
+    assert cat.e_lixo_pdm("METFORMINA CLORIDRATO") is False
+
+
 # ── Leitura para a T3.2 ──────────────────────────────────────────────────
 
 def test_nomes_pdm_ignora_ausentes_por_padrao(db, itens, pdms):
