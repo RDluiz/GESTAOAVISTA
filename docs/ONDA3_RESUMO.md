@@ -2,13 +2,13 @@
 
 Título do merge: `PNCP — Onda 3: catálogo CATMAT local (T3.1) + portões de decisão (T3.2)`
 
-> **ESTADO: T3.1 ENTREGUE. T3.2 ESCRITA E BLOQUEADA NA CARGA.**
-> O script dos três portões está pronto e exercitado ponta a ponta, mas
-> **ainda não produziu medição** — ele precisa do catálogo carregado, e a
-> carga precisa de rede para `dadosabertos.compras.gov.br`, que só a máquina
-> do Luiz tem. Nenhum portão foi avaliado. Nenhum número de cobertura,
-> sinônimo ou ganho aparece neste documento, porque não existe ainda.
-> O passo seguinte está em "Como destravar", no fim.
+> **ESTADO: T3.1 ENTREGUE E VALIDADA EM CAMPO. T3.2 RODADA — ACHADO NEGATIVO.**
+> A carga rodou no dia 02/09/2026 contra a API real: 12.372 itens e 1.892
+> PDMs, íntegra, 0% de desvio. O Portão 1 passou com folga (65,9%). **O
+> Portão 2 reprovou (3,4%) e a onda parou ali**, como projetado. Não existe
+> tabela de sinônimos, e não deve existir. O Portão 3 não rodou — seguir com
+> o portão anterior em vermelho é o anti-padrão nomeado na §6 do prompt.
+> O veredito e o que ele redireciona estão na seção "Resultado" abaixo.
 
 ---
 
@@ -155,72 +155,157 @@ motivo escrito.
 
 ---
 
-## T3.2 — os três portões (escritos, não rodados)
+## T3.2 — os três portões
 
 `scripts/medir_catmat_pdm.py`. **Medição pura**: não cria tabela, não toca no
-matcher, não grava nada.
+matcher, não grava nada. Rodado em 02/09/2026 sobre o catálogo real.
 
-- **Portão 1 — cobertura.** Vocabulário curado × `nomePdm` da 6505, em três
-  faixas (exato / pós-normalização / sem casamento), com o **lixo de catálogo
-  descontado do denominador antes da conta** — um portão reprovado por lixo
-  de catálogo é um achado negativo falso. Amostra de 20 sem-casamento para
-  rotular à mão. Piso: 50%.
-- **Portão 2 — sinônimo de verdade.** Um `nomePdm` só conta como grafia nova
-  se o matcher ESTRITO de hoje não o reconheceria a partir de **nenhuma**
-  entrada do vocabulário. Casar não é acrescentar: Portão 1 alto com Portão 2
-  baixo significa que o CATMAT concorda conosco, e concordância não move
-  número.
-- **Portão 3 — ganho projetado.** Linha de base e acréscimo na **mesma
-  passada** sobre o corpus, com amostra de 20 dos adicionados (padrão da
-  Q2b: toda regra que ADICIONA exige amostra do adicionado).
+### A carga, verificada em campo
 
-O classificador do Portão 3 repete a régua do `medir_ganho_25.py` (não dá
-para importá-lo: aquele script executa a CLI no topo do módulo). A
-equivalência foi provada por número, sobre o mesmo banco de 25 documentos:
-`atual=1485 nova=301 relacionada=24 componente=348` nos dois. Comparar
-"ganho além da base" com duas réguas diferentes é a forma mais silenciosa de
-fabricar um ganho que não existe.
-
-**Custo do Portão 3:** o corpus inteiro (147.968 itens × ~1.300 moléculas)
-leva da ordem de **35-40 minutos** numa passada — medido extrapolando uma
-fatia de 3.531 itens em 52 s. Não é travamento; é o tamanho do problema.
-
----
-
-## Como destravar (na máquina com rede)
-
-```bat
-REM 1) cópia, para experimentar sem risco
-python scripts\copiar_banco.py "C:\Users\PICHAU\t3.db"
-
-REM 2) carga do catálogo (29 requisições)
-python scripts\carregar_catmat.py "C:\Users\PICHAU\t3.db" --ativar
-
-REM 3) portões 1 e 2 — segundos
-python scripts\medir_catmat_pdm.py "C:\Users\PICHAU\t3.db" --ate 2
-
-REM 4) portão 3 — 35-40 min
-python scripts\medir_catmat_pdm.py "C:\Users\PICHAU\t3.db"
+```
+itens: recebidos=12372 novos=12372 truncado=False integra=True marcados_ausentes=0
+pdms : recebidos=1892  novos=1892  truncado=False integra=True marcados_ausentes=0
+integridade: 12372 itens (0.0% de desvio dos 12.372 medidos em 02/09/2026)
 ```
 
-Confira no passo 2 se a carga saiu **íntegra** (`integra=True`, `truncado=False`)
-e se a contagem ficou perto de 12.372 — o script avisa se o desvio passar de
-10%. Uma carga truncada não invalida a medição sozinha, mas o Portão 1 passa
-a medir cobertura contra um catálogo incompleto, e aí o número não vale.
+A contagem bateu exatamente com a validação de contrato feita horas antes,
+por outro canal e outra máquina. As 25+4 requisições previstas se
+confirmaram.
 
-Depois, os portões 1 e 2 pedem **rotulagem à mão** das duas amostras de 20.
-Sem elas o veredito não fecha: foi a amostra rotulada que derrubou a faixa
-COMPONENTE da §2.5, com o número grande na mão.
+### Portão 1 — COBERTURA: **APROVADO, 65,9%**
 
----
+| Faixa | Entradas | % |
+|---|---|---|
+| casamento EXATO | 586 | 44,8% |
+| casamento PÓS-NORMALIZAÇÃO (§2.5) | 275 | 21,0% |
+| SEM casamento | 446 | 34,1% |
+| **cobertura** | **861 / 1.307** | **65,9%** |
+
+**A R4 pagou sozinha o preço de ter sido escrita.** Os 275 casamentos da
+segunda faixa só existem porque a normalização remove o sal dos dois lados:
+`FENITOINA` × `FENITOÍNA SÓDICA`, `MESILATO DE DESFERROXAMINA` ×
+`DESFERROXAMINA MESILATO`, `ACETATO DE GANIRRELIX` × `GANIRRELIX`. Sem ela a
+cobertura teria sido 44,8% — **abaixo do piso de 50%, e o Portão 1 teria
+reprovado**. A onda teria terminado com o veredito errado: "o CATMAT não
+casa com o nosso vocabulário", quando o que não casava era a grafia do sal.
+
+**Lixo de catálogo: 12 PDMs (0,6%)**, descontados do denominador antes da
+conta. Além dos já conhecidos, a carga revelou dois que ninguém tinha visto:
+`FITOTERÁPICO ( NÃO USAR)` e `LUMIRACOXIBE -REGISTRO ANVISA CANCELADO POR
+PERIGO`. O catálogo federal escreve o motivo da desativação dentro do nome
+do princípio ativo.
+
+**Os 34,1% sem casamento não são "o CATMAT não tem".** A amostra de 20
+mostra três famílias distintas, e nenhuma delas é ausência simples:
+- **combinações com `;` ou `+`** (`SULFAMETOXAZOL + TRIMETOPRIMA`,
+  `CLORIDRATO DE METFORMINA;SAXAGLIPTINA`, `TENOFOVIR DESOPROXILA +
+  ENTRICITABINA`) — o CATMAT quase certamente tem esses produtos, com outra
+  sintaxe de combinação. É incompatibilidade de notação, não ausência;
+- **vacinas e hemoderivados** (`VARIVAX - VACINA`, `VACINA PAPILOMAVIRUS
+  HUMANO 6, 11, 16 E 18`, os rearranjos de rotavírus, os fatores de
+  coagulação) — nome longo e descritivo dos dois lados, que nenhuma
+  normalização de sal aproxima;
+- **fitoterápicos** (`AROEIRA (SCHINUS TEREBINTHIFOLIA RADDI)`, `GUACO
+  (MIKANIA GLOMERATA SPRENG.)`, `ISOFLAVONA-DE-SOJA`) — nome popular +
+  binômio latino.
+
+Isso é insumo para outra coisa, não para esta onda: **o denominador da §2.5
+tem uma faixa de combinações que a régua atual não trata**, e é onde uma
+medição futura tem chance de achar recall.
+
+### Portão 2 — SINÔNIMO DE VERDADE: **REPROVADO, 3,4%**
+
+| | Pares | % |
+|---|---|---|
+| grafia que JÁ tínhamos | 842 | 96,6% |
+| grafia NOVA | 30 | 3,4% |
+
+Piso do portão: 10%. **A onda parou aqui.**
+
+O Portão 1 alto com o Portão 2 baixo é exatamente o caso que o portão foi
+escrito para pegar: **o CATMAT concorda conosco, e concordância não move
+número nenhum.** Em 96,6% dos pares o `nomePdm` é uma string que o matcher
+estrito de hoje já reconheceria a partir do nosso próprio vocabulário.
+
+E as 30 exceções têm todas a mesma forma — o PDM traz a **base nua** onde
+nós carregamos a forma salina: `CLORIDRATO DE VENLAFAXINA` → `VENLAFAXINA`,
+`MESILATO DE OSIMERTINIBE` → `OSIMERTINIBE`, `SULFATO DE POLIMIXINA B` →
+`POLIMIXINA B`, `MEROPENEM TRI-HIDRATADO` → `MEROPENEM`. São sinônimos
+legítimos. Mas são **o mesmo fenômeno que a §2.5 já mediu e já sabe
+resolver sem catálogo nenhum**: remover o sal dos dois lados.
+
+## Resultado: o que esta onda descobriu
+
+**O CATMAT não serve como fonte de sinônimos de princípio ativo.** Não por
+estar incompleto — ele cobre 65,9% do nosso vocabulário, mais do que o
+esperado. Não serve porque **o que ele acrescenta, nós já temos**, e o
+pouco que ele acrescenta de fato é um subconjunto de um conserto já medido.
+
+E aqui está o achado que vale mais que o veredito:
+
+> **A regra da §2.5 nunca foi para produção.** Buscando por
+> `SAL_RADICAIS`, `base_lista`, `_contiguo` e `RELACIONADA` em `services/` e
+> `web/backend/`, não há uma ocorrência. O matcher que roda hoje é só o
+> `bate_algum_grupo` estrito (3 chamadas, em `pncp_service.py` e
+> `prospeccao_service.py`). A §2.5 foi medida — 8.022 linhas NOVA e 505
+> RELACIONADA sobre o corpus corrigido — e o desenho foi adotado no papel,
+> mas o código continua o de antes.
+
+Ou seja: a Onda 3 foi procurar num catálogo externo, a 29 requisições de
+API e duas tabelas novas, um recall que **já está medido em 8.022 linhas,
+custa zero requisição, e só depende de implementar o que a §2.5 decidiu.**
+As 30 grafias que o CATMAT traria são um pedaço pequeno desse mesmo bolo.
+
+**Recomendação:** a próxima onda de recall é implementar a §2.5 em
+produção, não construir tabela de sinônimos. O portão 2 não disse "não há
+recall a ganhar" — disse "não é aqui que ele está".
+
+### O que sobrevive da onda
+
+A **T3.1 continua valendo por si**, e o prompt já previa isso: o catálogo
+local não depende do Portão 2 para servir à **T3.3** (segundo eixo por
+código — `codigoClasse=6505` + `codItemCatalogo`) e à **T3.5** (PCA por
+código de catálogo, que ressuscita o `pca_service` morto). Os 12.372 itens
+com `codigoPdm`, NCM e status estão no banco, com carga idempotente e
+atualizável.
+
+E a `services/molecula_norm.py` deixou de ser detalhe de script: é a
+definição única do critério, provada equivalente, pronta para quando a §2.5
+for implementada.
+
+## Como reproduzir (na máquina com rede)
+
+```bat
+python scripts\copiar_banco.py "C:\Users\PICHAU\t3.db"
+python scripts\carregar_catmat.py "C:\Users\PICHAU\t3.db" --ativar
+python scripts\medir_catmat_pdm.py "C:\Users\PICHAU\t3.db" --ate 2
+```
+
+Executado assim em 02/09/2026. A carga leva segundos; os portões 1 e 2
+também. O Portão 3 (`sem --ate`) levaria 35-40 minutos e **não foi
+executado**, porque o Portão 2 reprovou — a parada é o comportamento
+correto, não uma pendência.
+
+O container e a VM do Cowork não alcançam `dadosabertos.compras.gov.br`
+(alcançam o PyPI — o egress é allowlist, não bloqueio). A carga só roda no
+Windows; as medições rodam em qualquer lugar, offline, sobre a cópia.
 
 ## O que esta onda deliberadamente NÃO fez
 
-- Não criou tabela de sinônimos. Ela só existe se os três portões passarem,
-  e é onda separada, com parada para aprovação antes de implementar.
+- **Não criou a tabela de sinônimos.** O Portão 2 reprovou; construí-la
+  assim mesmo seria o anti-padrão da §2.8 — tabela nova que não moveu
+  número medido.
+- **Não rodou o Portão 3.** Com o anterior em vermelho, medir o ganho
+  projetado só serviria para procurar um número grande que justificasse
+  seguir. É exatamente o "resultado promissor, vale seguir" que a §6 do
+  prompt proíbe.
 - Não mexeu no eixo da busca nem no matcher de produção (R2/R3).
 - Não começou T3.3, T3.4, T3.5 nem T3.6.
 - Não carregou outras classes do catálogo — só a 6505.
-- Não afirmou nada sobre cobertura, sinônimo ou ganho. Esses números não
-  existem ainda, e inventar expectativa aqui seria exatamente o anti-padrão
-  que a §6 do prompt nomeia.
+- **Não implementou a §2.5**, embora a medição aponte para lá. Isso é onda
+  própria, com prompt próprio, e a decisão é do Luiz.
+
+Este é o quarto achado negativo do projeto, depois da §2.2 (busca por
+órgão), da §2.8 (ingestão nacional por data) e da faixa COMPONENTE da §2.5.
+O padrão que se repete: a hipótese custava semanas de implementação e a
+medição custou um dia.

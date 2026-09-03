@@ -251,6 +251,30 @@ def portao_2(vocab, exato, normalizado):
           f"({100-pct:.1f}%)")
     print(f"  grafia NOVA ................ {len(pares_novos):5}  ({pct:.1f}%)")
 
+    # A PERGUNTA QUE DECIDE O PORQUÊ, e não só o quanto.
+    #
+    # A régua acima compara com o matcher ESTRITO — que é o que roda em
+    # produção hoje. Mas a §2.5 já mediu (e ainda não implementou) uma régua
+    # mais larga: remover sal dos dois lados e exigir a base igual. Se as
+    # grafias "novas" que o CATMAT traz forem justamente as que essa régua
+    # já cobriria, o catálogo não é uma fonte nova de recall — é um pedaço
+    # pequeno de um conserto que o projeto já tem medido em 8.022 linhas
+    # NOVA e 505 RELACIONADA, e que custa zero requisição de API.
+    #
+    # É a diferença entre "o CATMAT não serve" e "o CATMAT serve, mas para
+    # um problema que já tem solução melhor". As duas reprovam o portão; só
+    # a segunda diz o que fazer em seguida.
+    cobertas = [(v, p) for v, p in pares_novos
+                if mn.base_lista(mn.norm(v)) == mn.base_lista(mn.norm(p))]
+    fora = [par for par in pares_novos if par not in cobertas]
+    print(f"\n  dessas {len(pares_novos)} grafias novas, a regra da §2.5 "
+          f"(base sem sal) já cobre {len(cobertas)} "
+          f"({100*len(cobertas)/max(len(pares_novos),1):.0f}%)")
+    print(f"  fora do alcance da §2.5, isto é, ganho EXCLUSIVO do CATMAT: "
+          f"{len(fora)}")
+    for v, p in fora[:10]:
+        print(f"    · {v[:42]:44} | {p[:40]}")
+
     rng = random.Random(SEED)
     if pares_novos:
         print(f"\nAMOSTRA DE 20 GRAFIAS NOVAS (seed {SEED}) — rotular à mão:")
@@ -260,13 +284,29 @@ def portao_2(vocab, exato, normalizado):
             print(f"  ____  {v[:40]:42} | {p[:40]}")
 
     if pct < 10:
+        extra = ""
+        if len(fora) == 0 and pares_novos:
+            extra = ("\n\nE o pouco que ele traz não é dele: as "
+                     f"{len(pares_novos)} grafias novas estão TODAS dentro do "
+                     "que a regra da §2.5 (remover sal dos dois lados) já "
+                     "cobre — 8.022 linhas NOVA e 505 RELACIONADA, medidas, "
+                     "sem custo de API e sem catálogo externo. O CATMAT não é "
+                     "uma fonte nova de recall; é um pedaço pequeno de um "
+                     "conserto que já está medido e ainda não foi "
+                     "implementado. O próximo passo não é tabela de "
+                     "sinônimos: é levar a §2.5 para produção.")
+        elif fora:
+            extra = (f"\n\nSobram {len(fora)} grafias fora do alcance da "
+                     "§2.5 — ganho exclusivo do catálogo. É pouco para mover "
+                     "o portão, mas está listado acima e merece o olho antes "
+                     "de descartar de vez.")
         _reprovar("2 (sinônimo de verdade)",
                   f"Só {pct:.1f}% dos pares trazem grafia nova ({len(pares_novos)} "
                   f"de {total}). O catálogo confirma o que já sabíamos e não "
                   "adiciona recall.\nCasar não é o mesmo que acrescentar: um "
                   "portão 1 alto com portão 2 baixo significa exatamente que "
                   "o CATMAT concorda conosco — e concordância não move "
-                  "número nenhum.")
+                  "número nenhum." + extra)
     print(f"\nPORTÃO 2: APROVADO ({len(pares_novos)} grafias novas, {pct:.1f}%)")
     return pares_novos
 

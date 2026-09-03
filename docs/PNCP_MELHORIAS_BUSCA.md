@@ -727,15 +727,30 @@ requisições, guarda de paginação da Onda 2.5 reutilizada, e **ausência
 marcada, nunca apagada**: só carga íntegra (classe inteira, sem filtro, sem
 truncar) tem licença para marcar `ausente_em`. Detalhe em
 `docs/ONDA3_RESUMO.md`.
-**T3.2** ⏳ — Mapear o vocabulário curado (~1.307 entradas pós-D3) → PDM.
-Seria a tabela de sinônimos da §2.5 resolvida com curadoria do governo.
-**Meça o casamento antes de escrever a tabela:** se a taxa vier baixa, o
-insumo não serve e é melhor saber em um dia.
-O script dos três portões (`scripts/medir_catmat_pdm.py`) está pronto e
-exercitado ponta a ponta, **mas ainda não rodou** — depende da carga da T3.1
-numa máquina com rede para o Compras.gov.br. **Nenhum portão foi avaliado; não
-há número de cobertura, de sinônimo nem de ganho.** Enquanto não houver, a
-faixa MOLÉCULA RELACIONADA da §2.5 continua como está.
+**T3.2** ❌ **ACHADO NEGATIVO** (02/09/2026) — o PDM **não serve** como fonte
+de sinônimos. Medido com `scripts/medir_catmat_pdm.py` sobre o catálogo real:
+**Portão 1 (cobertura) passou** — 65,9% do vocabulário casa com um PDM (44,8%
+exato + 21,0% só após a normalização de sal da §2.5; sem essa normalização a
+cobertura seria 44,8% e o portão teria reprovado por grafia, não por mérito).
+**Portão 2 (sinônimo de verdade) REPROVOU** — só 3,4% dos pares (30 de 872)
+trazem grafia que o matcher estrito de hoje não reconheceria; 96,6% o
+catálogo apenas confirma. Portão 1 alto com Portão 2 baixo = o CATMAT
+concorda conosco, e concordância não move número. **Portão 3 não foi
+executado**, de propósito. **Nenhuma tabela de sinônimos foi criada.**
+As 30 exceções são todas do mesmo tipo (o PDM traz a base nua onde nós
+carregamos o sal: `CLORIDRATO DE VENLAFAXINA` → `VENLAFAXINA`) — isto é, são
+um subconjunto do que a regra desta §2.5 já resolve sozinha. Ver
+`docs/ONDA3_RESUMO.md`.
+
+> **O achado que a medição revelou de lambuja, e que vale mais que o
+> veredito: a regra desta §2.5 NUNCA FOI PARA PRODUÇÃO.** Não há uma
+> ocorrência de `SAL_RADICAIS`, `base_lista`, `_contiguo` ou `RELACIONADA` em
+> `services/` ou `web/backend/`; o matcher em uso é só o `bate_algum_grupo`
+> estrito. As 8.022 linhas NOVA e 505 RELACIONADAS medidas aqui continuam
+> sendo ganho **medido e não colhido** — a zero requisição de API e sem
+> catálogo externo. A Onda 3 foi procurar fora um recall que já está
+> quantificado dentro. **A próxima onda de recall é implementar esta seção,
+> não construir tabela de sinônimos.**
 **T3.3** — Segundo eixo por CÓDIGO (`2_consultarItensContratacoes`,
 `codigoClasse=6505` + janela + `codItemCatalogo` dos nossos PDMs), como fonte
 COMPLEMENTAR atrás de kill-switch (R9), nunca substituindo a `/api/search/`.
