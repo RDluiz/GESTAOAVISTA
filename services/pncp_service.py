@@ -1189,13 +1189,21 @@ def _detalhar_compra(client, cnpj: str, ano, seq) -> dict:
 
 
 def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: bool,
-                    estrito: bool, max_workers: int = 6) -> dict:
+                    estrito: bool, max_workers: int = 6, db=None) -> dict:
     """Abre cada contratação e devolve os itens que são do princípio ativo.
 
     Existe porque `PNCPClient.enrich_with_vencedor` guarda **um** vencedor por
     licitação (para no primeiro item que responde) e só olha os 3 primeiros
     itens. Num edital de MESALAZINA da SES-PB isso perdia dois vencedores e o
     item nº 4, que era justamente o enema ganho pela ONCOPROD.
+
+    `db` (T4.2, 08/09/2026): quando o kill-switch `pncp_matcher_25` está
+    ligado, itens que o casamento estrito (substring) NÃO achou são
+    reavaliados pela régua da §2.5 (`matcher_25.py`) — uma descrição
+    "LEVOTIROXINA 100 MG COMP" casa com a molécula "LEVOTIROXINA SODICA" como
+    'nova'. O item admitido por esse caminho ganha `_faixa` = 'nova' ou
+    'relacionada', que `_linha_cruzamento` grava na coluna `faixa`. Sem db ou
+    com o kill-switch desligado, o comportamento é byte a byte o de antes.
 
     Retorna {posição_na_lista: [item, ...]}, onde cada item já traz o seu
     próprio fornecedor, quantidade e preço homologado.
@@ -1204,6 +1212,15 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
         return {}
 
     alvo_tokens = normalize(keyword or "").split()
+    # Pré-computa o lado da molécula da §2.5 UMA vez (fora do laço de
+    # contratações) — custa caro por item se refeito a cada chamada.
+    matcher_mol = None
+    if db is not None and matcher_25_ativa(db):
+        try:
+            from services.matcher_25 import preparar_mol
+            matcher_mol = preparar_mol(keyword or "")
+        except Exception:
+            matcher_mol = None
 
     def _tarefa(par):
         pos, c = par
@@ -1263,6 +1280,28 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
         casados = [p for p in produtos
                    if alvo_tokens and all(t in normalize(p.get("descricao")) for t in alvo_tokens)]
 
+        # T4.2: itens que o estrito não casou, reavaliados pela §2.5 (kill-
+        # switch). Um edital cujo item escreve "LEVOTIROXINA 100 MG COMP" não
+        # casa por substring com "LEVOTIROXINA SODICA" — o matcher da §2.5
+        # casa a base (sal removido dos dois lados) e admite como 'nova'.
+        # `faixas_25`: {id(item): 'nova'|'relacionada'} — a faixa é anotada
+        # no dict de saída; item do estrito fica com 'atual'.
+        faixas_25: dict[int, str] = {}
+        if not casados and produtos and matcher_mol is not None:
+            from services.matcher_25 import preparar_desc, classificar
+            for p in produtos:
+                desc = normalize(p.get("descricao") or "")
+                if not desc:
+                    continue
+                try:
+                    r = classificar(matcher_mol, preparar_desc("", desc))
+                except Exception:
+                    continue
+                if r in ("nova", "relacionada"):
+                    faixas_25[id(p)] = r
+
+            casados = [p for p in produtos if id(p) in faixas_25]
+
         if not casados:
             # A conferência item a item é SEMPRE feita (o filtro `casados`
             # acima roda nos dois modos). A ÚNICA diferença que `estrito`
@@ -1296,6 +1335,9 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                         venc = resultados[0]
                 except Exception:
                     venc = {}
+            # T4.2: a faixa da §2.5 ('nova'/'relacionada') quando o item veio
+            # do matcher; 'atual' quando veio do estrito (ou sem matcher).
+            faixa = faixas_25.get(id(p), "atual")
             saida.append({
                 "abertura_proposta": abertura,
                 "encerramento_proposta": encerramento,
@@ -1309,6 +1351,7 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                 "preco_homologado": _num(venc.get("valorUnitarioHomologado")),
                 "valor_homologado": _num(venc.get("valorTotalHomologado")),
                 "contratacao_origem": "",
+                "_faixa": faixa or "atual",
             })
         return pos, saida
 
@@ -1640,6 +1683,48 @@ def _recoleta_ativa(db) -> bool:
     return bool(os.environ.get("RECOLETA_TRUNCADOS_ATIVA"))
 
 
+#: Kill-switch do matcher da §2.5 (T4.2, 08/09/2026). A régua nova
+#  (`matcher_25.py`) muda o que é considerado achado em todo o sistema — tem
+#  de poder voltar atrás em um minuto, sem deploy. Padrão: app_meta manda
+#  (`pncp_matcher_25` = "1" liga); ausente/vazio = DESLIGADO (comportamento
+#  atual, byte a byte). Nasce desligado até o portão de ganho (T4.3) passar.
+META_MATCHER_25 = "pncp_matcher_25"
+
+
+def matcher_25_ativa(db) -> bool:
+    """O matcher da §2.5 está ligado? Default DESLIGADO (kill-switch)."""
+    try:
+        v = str(db.get_meta(META_MATCHER_25, "") or "").strip()
+    except Exception:
+        return False
+    if not v:
+        return False
+    return v in ("1", "true", "True", "sim", "SIM")
+
+
+def _faixa_matcher_25(db, keyword: str, descricao: str) -> str:
+    """Classifica (keyword × descricao) pela régua da §2.5, se ligada.
+
+    Devolve 'nova' | 'relacionada' | ''. Vazio = não é caso da §2.5 (nem o
+    estrito casou — o chamador decide). Import LOCAL para não criar ciclo:
+    matcher_25 importa pncp_service no topo.
+    """
+    if not matcher_25_ativa(db):
+        return ""
+    if not descricao or not keyword:
+        return ""
+    try:
+        from services.matcher_25 import preparar_mol, preparar_desc, classificar
+        m = preparar_mol(keyword)
+        d = preparar_desc("", descricao)
+        r = classificar(m, d)
+        if r in ("nova", "relacionada"):
+            return r
+    except Exception:
+        logger.warning("matcher_25 falhou para %s", keyword, exc_info=True)
+    return ""
+
+
 def recoletar_itens_truncados(
     db,
     limite: int = 100,
@@ -1945,6 +2030,9 @@ def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
         "municipio": str(reg.get("Município") or ""),
         "objeto": str(reg.get("Objeto") or "")[:1000],
         "descricao_item": str(item.get("descricao") or "")[:1000],
+        # T4.2: faixa do matcher ('atual' | 'nova' | 'relacionada'). Vazio
+        # para registros soltos (sem_itens) e caminhos antigos.
+        "faixa": str(item.get("_faixa") or ""),
         "numero_item": str(item.get("numero_item") or ""),
         "dose_mg": float(apres.dose_mg) if apres.dose_mg is not None else None,
         "forma": apres.forma,
@@ -2183,6 +2271,7 @@ def varrer(
                     incluir_vencedor=bool(incluir_vencedor),
                     estrito=(modo is MatchMode.ITENS),
                     max_workers=6,
+                    db=db,  # T4.2: kill-switch do matcher da §2.5
                 )
             except Exception as e:
                 logger.warning("Falha na busca PNCP (%s / %s): %s", cnpj, pa, e)
@@ -2305,6 +2394,8 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
         "abertura_proposta", "encerramento_proposta",
         # T2.6.0b: a ponte para o cache de itens.
         "numero_controle_pncp",
+        # T4.2: faixa do matcher da §2.5 ('atual' | 'nova' | 'relacionada').
+        "faixa",
     ]
     chave = ("cnpj_orgao", "principio_ativo", "numero_controle", "numero_item")
     colunas_ins = colunas + ["visto"]
@@ -2415,7 +2506,10 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
             e_novidade = ja_varrido and inedito
             if e_novidade:
                 novidades += 1
-            dados.append([l[c] for c in colunas] + [0 if e_novidade else 1])
+            # `l.get` (não `l[c]`): a coluna `faixa` (T4.2) é nova — linhas de
+            # outras origens ou de testes antigos podem não trazê-la; o default
+            # '' (linha sem classificação) é o comportamento correto.
+            dados.append([l.get(c, "") for c in colunas] + [0 if e_novidade else 1])
         if dados:
             cur.executemany(sql, dados)
 
@@ -2468,6 +2562,7 @@ def carregar_cruzamentos(
     ufs_permitidas: list[str] | None = None,
     limite: int = 5000,
     empresa: str | None = None,
+    faixa: str | None = None,
 ) -> pd.DataFrame:
     """Achados gravados, prontos para a tabela da aba PNCP.
 
@@ -2476,6 +2571,10 @@ def carregar_cruzamentos(
     cliente. O nome gravado é sujo, então o corte é feito em pandas via
     `_filtrar_por_empresa` (não por LIKE no SQL); a tabela é pequena
     (~4.3k linhas) e, sem `empresa`, o caminho atual fica inalterado.
+
+    `faixa` (T4.2): filtra pela faixa do matcher da §2.5 ('atual' | 'nova' |
+    'relacionada'). O valor especial 'vazia' traz as linhas sem classificação
+    ('' — linha antiga ou registro solto). Sem `faixa`, traz tudo.
     """
     where = ["numero_controle <> ''"]
     params: list = []
@@ -2490,6 +2589,12 @@ def carregar_cruzamentos(
     if status:
         where.append("status = ?")
         params.append(_norm(status))
+    if faixa:
+        if faixa == "vazia":
+            where.append("(faixa = '' OR faixa IS NULL)")
+        else:
+            where.append("faixa = ?")
+            params.append(_norm(faixa))
     if principio_ativo:
         # Mesma convenção de `grupos_de_termos`: "," separa moléculas
         # diferentes (OU); ";"/"+" junta os ativos de uma combinação num só

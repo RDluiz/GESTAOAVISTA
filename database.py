@@ -1172,6 +1172,10 @@ class DatabaseManager:
                 encerramento_proposta TEXT DEFAULT '',
                 primeira_vez_em   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 visto             INTEGER DEFAULT 1,
+                -- T4.2: faixa do matcher da §2.5 ('atual' | 'nova' |
+                -- 'relacionada'). '' = linha antiga / registro sem
+                -- classificação (sem_itens).
+                faixa             TEXT DEFAULT '',
                 data_varredura    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(cnpj_orgao, principio_ativo, numero_controle, numero_item)
             )
@@ -1244,7 +1248,12 @@ class DatabaseManager:
                              ("visto", "INTEGER DEFAULT 1"),
                              ("abertura_proposta", "TEXT DEFAULT ''"),
                              ("encerramento_proposta", "TEXT DEFAULT ''"),
-                             ("numero_controle_pncp", "TEXT DEFAULT ''")):
+                             ("numero_controle_pncp", "TEXT DEFAULT ''"),
+                             # T4.2: faixa do matcher da §2.5 ('atual' | 'nova'
+                             # | 'relacionada'). '' = linha antiga ou registro
+                             # sem classificação (sem_itens) — nunca 'atual'
+                             # forçado, para não mentir sobre o passado.
+                             ("faixa", "TEXT DEFAULT ''")):
             try:
                 cursor.execute(f"ALTER TABLE pncp_cruzamentos ADD COLUMN {coluna} {tipo}")
             except Exception:

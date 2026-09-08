@@ -22,11 +22,15 @@ import { PNCP_STATUS, corPncp, fmtDataPncp } from '../utils/pncp'
 import { fmtBRL } from '../utils/format'
 
 const COLS = [
-  'STATUS', 'PRINCIPIO_ATIVO', 'ORGAO_CONTRATO', 'UASG', 'UF_CLIENTE', 'FORNECEDOR',
+  'STATUS', 'FAIXA', 'PRINCIPIO_ATIVO', 'ORGAO_CONTRATO', 'UASG', 'UF_CLIENTE', 'FORNECEDOR',
   'CNPJ_FORNECEDOR', 'TIPO', 'MODALIDADE', 'QTD_HOMOLOGADA',
   'PRECO_HOMOLOGADO', 'VALOR_HOMOLOGADO', 'DATA_PUBLICACAO', 'FIM_VIGENCIA',
   'CONTRATOS_NOSSOS', 'NUMERO_CONTROLE', 'OBJETO', 'DESCRICAO_ITEM',
 ]
+
+// Rótulo da faixa do matcher da §2.5 (T4.2). '' = linha antiga/sem
+// classificação; 'atual' = casou pelo matcher estrito (produção de sempre).
+const FAIXA_ROT = { atual: 'casamento atual', nova: '§2.5 nova', relacionada: '§2.5 relacionada' }
 
 /* ═══════════════════════════════════════════════════════════════
    MODAL DE DETALHE DO ACHADO
@@ -118,7 +122,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   const [error, setError]     = useState('')
   const [achado, setAchado]   = useState(null)
 
-  const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', cliente: '', status: '', tipo: '', empresa: '' })
+  const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', cliente: '', status: '', tipo: '', empresa: '', faixa: '' })
   const [config, setConfig]   = useState({
     dias: 365, limite: 50, incluir_vencedor: true, escopo: 'recentes', precisao: 'amplo',
     fora_da_carteira: false,
@@ -141,6 +145,8 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
     // Empresa filtra SÓ a listagem (fornecedor do que já coletamos) — nunca
     // vai para a varredura, que é por UF/princípio ativo/cliente.
     if (filtros.empresa)         params.empresa = filtros.empresa.trim()
+    // T4.2: faixa do matcher da §2.5 (só listagem — nunca vai à varredura).
+    if (filtros.faixa)           params.faixa = filtros.faixa
 
     Promise.all([getCruzamentos(params), getResumoPncp()])
       .then(([cruz, res]) => {
@@ -214,6 +220,8 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   /* ─── Linhas para a tabela ──────────────────────────────── */
   const tabela = useMemo(() => rows.map(r => ({
     STATUS:            PNCP_STATUS[r.status]?.celula ?? r.status,
+    // T4.2: faixa do matcher da §2.5 — vazia (linha antiga) não ganha selo.
+    FAIXA:             r.faixa ? FAIXA_ROT[r.faixa] || r.faixa : '',
     PRINCIPIO_ATIVO:   r.principio_ativo,
     ORGAO_CONTRATO:    r.orgao_contrato,
     UASG:              r.uasg || '',
@@ -361,6 +369,27 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
                   : 'bg-gray-50 text-gray-600 border-gray-200'}
                 ${filtros.tipo === t ? 'ring-2 ring-brand-500' : 'hover:opacity-80'}`}>
               {t} — {n.toLocaleString('pt-BR')}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* T4.2: faixa do matcher da §2.5 — o Luiz consegue olhar SÓ as 'nova'
+          nas primeiras semanas para calibrar confiança, e ignorá-las se vier
+          ruído. Só aparece quando há alguma linha com faixa preenchida. */}
+      {rows.some(r => r.faixa) && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-gray-500">Casamento:</span>
+          {[['', 'todos'], ['atual', 'atual'], ['nova', '§2.5 nova'], ['relacionada', '§2.5 relacionada'], ['vazia', 'sem classificação']].map(([v, rot]) => (
+            <button key={v || 'todos'} onClick={() => { setF('faixa', filtros.faixa === v ? '' : v); setTimeout(carregar, 0) }}
+              className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition
+                ${v === 'nova' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : v === 'relacionada' ? 'bg-sky-50 text-sky-700 border-sky-200'
+                  : v === 'atual' ? 'bg-gray-50 text-gray-600 border-gray-200'
+                  : v === 'vazia' ? 'bg-gray-50 text-gray-400 border-gray-200'
+                  : 'bg-gray-50 text-gray-600 border-gray-200'}
+                ${filtros.faixa === v ? 'ring-2 ring-brand-500' : 'hover:opacity-80'}`}>
+              {rot}
             </button>
           ))}
         </div>

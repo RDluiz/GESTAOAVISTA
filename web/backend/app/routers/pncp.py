@@ -151,6 +151,7 @@ def listar_cruzamentos(
     tipo: str = Query(None, description="Edital | Ata | Contrato | Empenho"),
     empresa: str = Query(None, min_length=2,
                          description="Nome ou CNPJ do fornecedor vencedor — filtra a listagem já gravada (não a varredura)"),
+    faixa: str = Query(None, description="Faixa do matcher da §2.5: atual | nova | relacionada | vazia"),
     limite: int = Query(5000, ge=1, le=50000),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
@@ -159,7 +160,7 @@ def listar_cruzamentos(
     try:
         df = _svc().carregar_cruzamentos(
             backend.db, uf=uf, status=status, principio_ativo=principio_ativo,
-            cliente=cliente, tipo=tipo, empresa=empresa,
+            cliente=cliente, tipo=tipo, empresa=empresa, faixa=faixa,
             ufs_permitidas=get_user_ufs(current_user), limite=limite,
         )
         if df.empty:
