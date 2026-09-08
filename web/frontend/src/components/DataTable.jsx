@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
-import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, Download, Printer, Eye } from 'lucide-react'
+import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, Download, Printer, Eye, CircleDot } from 'lucide-react'
 import { parseBRL, toDate, detectTipo, formatVal, cellAlign } from '../utils/format'
 
 const PAGE_SIZES = [25, 50, 100]
@@ -80,6 +80,13 @@ export default function DataTable({
   // que a tela mostra de outro jeito (ex.: o status do PNCP, que na tabela é
   // a cor do olho e na planilha precisa virar texto).
   exportExtraColumns = [],
+  // Chips de situação ao lado da busca — legenda e filtro ao mesmo tempo.
+  // [{ key, rot, qtd, cor, ponto, dica }]. O filtro em si é do chamador:
+  // aqui só se desenha e se avisa qual foi clicado.
+  chips = null,
+  chipAtivo = '',        // key do chip ligado ('' = todos)
+  onChip = null,         // (key) => void — '' quando o usuário volta para "todos"
+  chipsTitulo = '',      // rótulo curto antes dos chips (ex.: 'PNCP')
 }) {
   const [page,     setPage]     = useState(1)
   const [pageSize, setPageSize] = useState(initPageSize)
@@ -204,6 +211,7 @@ export default function DataTable({
     <div className="bg-white rounded-xl shadow-sm overflow-hidden">
       {/* Toolbar */}
       <div className="flex items-center justify-between px-4 py-3 border-b gap-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap">
         <input
           type="text"
           placeholder="Buscar em qualquer coluna…"
@@ -211,6 +219,33 @@ export default function DataTable({
           onChange={e => { setSearch(e.target.value); setPage(1) }}
           className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm w-64 focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none"
         />
+        {chips?.length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {chipsTitulo && (
+              <span className="text-[10px] font-medium text-gray-500 uppercase tracking-wide mr-0.5">
+                {chipsTitulo}
+              </span>
+            )}
+            <button type="button" onClick={() => onChip && onChip('')}
+              title="Mostrar todas as situações"
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
+                !chipAtivo ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+              }`}>todos</button>
+            {chips.map(({ key, rot, qtd, cor, ponto, dica }) => {
+              const ativo = chipAtivo === key
+              return (
+                <button key={key} type="button" title={dica || rot}
+                  onClick={() => onChip && onChip(ativo ? '' : key)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
+                    ativo ? 'ring-2 ring-brand-400 ' : ''}${cor || 'bg-gray-100 text-gray-600 border-gray-200'}`}>
+                  <CircleDot size={10} className={ponto} />{rot}
+                  {qtd !== undefined && qtd !== null && <span className="opacity-70">{qtd}</span>}
+                </button>
+              )
+            })}
+          </div>
+        )}
+        </div>
         <div className="flex items-center gap-2 text-sm text-gray-500">
           <span>{sorted.length.toLocaleString('pt-BR')} registros</span>
           <select

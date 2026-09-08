@@ -25,6 +25,9 @@ def dashboard_vendas(
     ano_comp: int = Query(None),
     mes_ref: int = Query(None),
     modo_mes: bool = Query(False),
+    modo_comp: str = Query("ano"),
+    mes_base: int = Query(None),
+    mes_comp: int = Query(None),
     uf: str = Query(None),
     consultor: str = Query(None),
     lab: str = Query(None),
@@ -37,7 +40,8 @@ def dashboard_vendas(
     user_ufs = get_user_ufs(current_user)
     from app.cache import cache as ttl_cache
     # Chave do cache: apenas parâmetros de consulta (hasháveis)
-    params_tuple = (ano_base, ano_comp, mes_ref, modo_mes, uf, consultor, lab, produto, cliente)
+    params_tuple = (ano_base, ano_comp, mes_ref, modo_mes, modo_comp, mes_base, mes_comp,
+                    uf, consultor, lab, produto, cliente)
     cache_key = f"dashboard:{hash(params_tuple)}:{hash(frozenset(user_ufs or []))}"
     cached = ttl_cache.get(cache_key)
     if cached:
@@ -76,6 +80,47 @@ def dashboard_vendas(
             df["ano"] = pd.to_numeric(df["ano"], errors="coerce")
             df["mes"] = pd.to_numeric(df["mes"], errors="coerce")
             df["valor_total"] = pd.to_numeric(df.get("total_valor"), errors="coerce").fillna(0)
+
+        # ─── Modo de comparação: ano x ano (padrão) ou mês x mês ───
+        # Em mês x mês cada lado é um par (ano, mês) independente, o que
+        # permite Ago/2026 vs Jul/2026 e também Jan/2026 vs Dez/2025.
+        _MESES_ABREV = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+                        "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
+        modo_mm = str(modo_comp or "ano").strip().lower() in ("mes", "mês", "mes_mes")
+        m1 = max(1, min(12, int(mes_base))) if mes_base is not None else mes_lim
+        m2 = max(1, min(12, int(mes_comp))) if mes_comp is not None else (m1 - 1 if m1 > 1 else 12)
+
+        # ORDEM CRONOLÓGICA OBRIGATÓRIA nos dois modos: o período mais recente
+        # é sempre a BASE (o que está sendo avaliado) e o mais antigo é a
+        # comparação. Sem isso, escolher Julho na base e Agosto na comparação
+        # calcula Jul ÷ Ago = -69% — aritmeticamente certo, mas lido como
+        # "Julho caiu", quando o fato é que Agosto cresceu sobre Julho. O mesmo
+        # vale para 2025 na base contra 2026. Invertemos aqui, no único lugar
+        # por onde todo cliente passa, em vez de confiar na ordem em que os
+        # campos foram preenchidos na tela.
+        if modo_mm:
+            if (ano2, m2) > (ano1, m1):
+                ano1, ano2 = ano2, ano1
+                m1, m2 = m2, m1
+        elif ano2 > ano1:
+            ano1, ano2 = ano2, ano1
+            # mes_lim sem mes_ref explícito significa "até o mês corrente", e
+            # isso só vale para o ano em curso — depende de qual ano ficou como
+            # base, então tem que ser recalculado depois da troca.
+            if mes_ref is None:
+                mes_lim = hoje.month if ano1 >= hoje.year else 12
+
+        if modo_mm:
+            lbl1 = f"{_MESES_ABREV[m1 - 1]}/{ano1}"
+            lbl2 = f"{_MESES_ABREV[m2 - 1]}/{ano2}"
+        else:
+            lbl1, lbl2 = str(ano1), str(ano2)
+
+        # Os dois lados viram nomes de coluna ("Valor <rótulo>"); rótulos iguais
+        # colapsariam as duas colunas numa só e o comparativo viria zerado.
+        if lbl1 == lbl2:
+            return {"dados": None,
+                    "erro": "Escolha dois períodos diferentes para comparar."}
 
         mapa = get_mapa_consultores()
         from app.utils.normalize import norm, norm_series
@@ -119,7 +164,10 @@ def dashboard_vendas(
             return {"dados": None, "erro": "Sem vendas no período selecionado"}
 
         # Separa ano base e ano comparação
-        if modo_mes:
+        if modo_mm:
+            d1 = df_rel[(df_rel["ano"] == ano1) & (df_rel["mes"] == m1)]
+            d2 = df_rel[(df_rel["ano"] == ano2) & (df_rel["mes"] == m2)]
+        elif modo_mes:
             d1 = df_rel[(df_rel["ano"] == ano1) & (df_rel["mes"] == mes_lim)]
             d2 = df_rel[(df_rel["ano"] == ano2) & (df_rel["mes"] == mes_lim)]
         else:
@@ -143,19 +191,19 @@ def dashboard_vendas(
             """Monta tabela comparativa igual ao desktop: Valor ano1, Valor ano2, Var. R$, Cresc%."""
             v1 = d1.groupby(cols_group)["valor_total"].sum()
             v2 = d2.groupby(cols_group)["valor_total"].sum()
-            juntos = pd.concat([v1.rename(f"Valor {ano1}"), v2.rename(f"Valor {ano2}")], axis=1).fillna(0)
-            juntos["Var. R$"] = juntos[f"Valor {ano1}"] - juntos[f"Valor {ano2}"]
-            juntos["Cresc%"] = juntos.apply(lambda r: calc_cresc(r[f"Valor {ano1}"], r[f"Valor {ano2}"]), axis=1)
+            juntos = pd.concat([v1.rename(f"Valor {lbl1}"), v2.rename(f"Valor {lbl2}")], axis=1).fillna(0)
+            juntos["Var. R$"] = juntos[f"Valor {lbl1}"] - juntos[f"Valor {lbl2}"]
+            juntos["Cresc%"] = juntos.apply(lambda r: calc_cresc(r[f"Valor {lbl1}"], r[f"Valor {lbl2}"]), axis=1)
             juntos = juntos.reset_index().rename(columns={cols_group[0] if len(cols_group) == 1 else cols_group[0]: col_nome})
             # Filtra linhas com pelo menos um valor > 0
-            juntos = juntos[(juntos[f"Valor {ano1}"] > 0) | (juntos[f"Valor {ano2}"] > 0)]
+            juntos = juntos[(juntos[f"Valor {lbl1}"] > 0) | (juntos[f"Valor {lbl2}"] > 0)]
             return juntos
 
         def top_cresc_queda(df_tabela, top_n=10):
             """Top N por Cresc% (prioriza faturamento >= min_fat_comp no ano2)."""
             df = df_tabela.copy()
             df = df[df["Cresc%"].notna()]
-            base_ok = df[df[f"Valor {ano2}"] >= min_fat_comp]
+            base_ok = df[df[f"Valor {lbl2}"] >= min_fat_comp]
             rank_df = base_ok if not base_ok.empty else df
             cresc = rank_df.nlargest(top_n, "Cresc%")
             queda = rank_df.nsmallest(top_n, "Cresc%")
@@ -191,7 +239,7 @@ def dashboard_vendas(
         cli_ganho_rs, cli_perda_rs = top_delta_rs(cli_full)
 
         # ─── Pareto ───
-        cols_pareto = ["Laboratório", f"Valor {ano1}", "Part.%", "Acum.%"]
+        cols_pareto = ["Laboratório", f"Valor {lbl1}", "Part.%", "Acum.%"]
 
         def pareto_lab():
             if d1.empty: return []
@@ -199,9 +247,9 @@ def dashboard_vendas(
             t = float(g.sum())
             if t <= 0: return []
             out = g.reset_index()
-            out.columns = ["Laboratório", f"Valor {ano1}"]
-            out["Part.%"] = round(out[f"Valor {ano1}"] / t * 100.0, 1)
-            out["Acum.%"] = round(out[f"Valor {ano1}"].cumsum() / t * 100.0, 1)
+            out.columns = ["Laboratório", f"Valor {lbl1}"]
+            out["Part.%"] = round(out[f"Valor {lbl1}"] / t * 100.0, 1)
+            out["Acum.%"] = round(out[f"Valor {lbl1}"].cumsum() / t * 100.0, 1)
             return out.fillna("").astype(str).to_dict(orient="records")
 
         def pareto_prod():
@@ -210,10 +258,10 @@ def dashboard_vendas(
             t = float(g["valor_total"].sum())
             if t <= 0: return []
             g["Produto"] = g["produto"].astype(str) + " (" + g["laboratorio"].astype(str) + ")"
-            g = g.rename(columns={"valor_total": f"Valor {ano1}"})
-            g["Part.%"] = round(g[f"Valor {ano1}"] / t * 100.0, 1)
-            g["Acum.%"] = round(g[f"Valor {ano1}"].cumsum() / t * 100.0, 1)
-            return g[["Produto", f"Valor {ano1}", "Part.%", "Acum.%"]].fillna("").astype(str).to_dict(orient="records")
+            g = g.rename(columns={"valor_total": f"Valor {lbl1}"})
+            g["Part.%"] = round(g[f"Valor {lbl1}"] / t * 100.0, 1)
+            g["Acum.%"] = round(g[f"Valor {lbl1}"].cumsum() / t * 100.0, 1)
+            return g[["Produto", f"Valor {lbl1}", "Part.%", "Acum.%"]].fillna("").astype(str).to_dict(orient="records")
 
         def df_to_list(df):
             if df is None or df.empty: return []
@@ -224,7 +272,7 @@ def dashboard_vendas(
         total_comp = round(float(d2["valor_total"].sum()), 2)
         pct_geral = round(((total_base - total_comp) / total_comp * 100), 1) if total_comp else 0
 
-        cols_tabela = ["Laboratório", f"Valor {ano1}", f"Valor {ano2}", "Var. R$", "Cresc%"]
+        cols_tabela = ["Laboratório", f"Valor {lbl1}", f"Valor {lbl2}", "Var. R$", "Cresc%"]
 
         # ─── Conjuntos completos (frontend faz ranking %/R$, ordenação e "ver todos") ───
         full_lab  = df_to_list(lab_full[cols_tabela])
@@ -241,6 +289,10 @@ def dashboard_vendas(
         resultado = {
             "cards": {
                 "ano_base": ano1, "ano_comp": ano2, "mes_ref": mes_lim,
+                "modo_comp": "mes" if modo_mm else "ano",
+                "mes_base": m1 if modo_mm else None,
+                "mes_comp": m2 if modo_mm else None,
+                "label_base": lbl1, "label_comp": lbl2,
                 "total_base": total_base, "total_comp": total_comp,
                 "diferenca": round(total_base - total_comp, 2),
                 "pct_geral": pct_geral,

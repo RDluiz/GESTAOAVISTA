@@ -16,7 +16,7 @@ import PcaTab from '../components/PcaTab'
 import OportunidadesTab from '../components/OportunidadesTab'
 import ProspeccaoTab from '../components/ProspeccaoTab'
 import { getFlagsPncp, contarNovidades } from '../api/pncp'
-import { flagDaLinha, celulaPncp, corPncp, olhoPncp, fmtDataPncp, diasAte, PNCP_STATUS, PNCP_LEGENDA } from '../utils/pncp'
+import { flagDaLinha, celulaPncp, corPncp, olhoPncp, fmtDataPncp, diasAte, PNCP_STATUS, PNCP_CHIPS } from '../utils/pncp'
 import { varrerItemPncp, varrerParesPncp, getStatusVarredura } from '../api/pncp'
 
 /* ═══════════════════════════════════════════════════════════════
@@ -623,6 +623,9 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
   const [modoVisita, setModoVisita] = useState(false)
   const [chipConsultor, setChipConsultor] = usePersistedState('contratos_chip_consultor', '')
   const [chipUF, setChipUF]               = usePersistedState('contratos_chip_uf', '')
+  // Situação do PNCP escolhida na barra da tabela ('' = todas). Guardada como
+  // COR do olho — é a mesma classificação que o olho da linha usa.
+  const [chipOlho, setChipOlho]           = usePersistedState('contratos_chip_olho', '')
 
   // Todos os filtros são server-side: evita carregar 40k contratos vencidos,
   // mas permite buscar qualquer contrato pelo lab/produto/doc mesmo sem vigência
@@ -672,6 +675,7 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
     setFiltrosApp(FILTROS_LIMPAR)
     setChipConsultor('')
     setChipUF('')
+    setChipOlho('')
     carregar(FILTROS_LIMPAR)
   }
 
@@ -729,6 +733,25 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
     () => rowsComPncp.filter(r => r._pncp?.status === 'ABERTO').length,
     [rowsComPncp],
   )
+
+  /* ─── Chips de situação do PNCP: legenda e filtro ao mesmo tempo ───
+     A cor vem de `olhoPncp`, a MESMA função que pinta o olho da linha —
+     assim chip e olho não têm como discordar. Chip sem nenhuma linha
+     continua aparecendo (zerado): sumir daria a impressão de que aquela
+     situação não existe, quando o certo é dizer que ela está vazia. */
+  const chipsOlho = useMemo(() => {
+    const cont = {}
+    for (const r of rowsComPncp) {
+      const c = olhoPncp(r._pncp)?.cor ?? 'cinza'
+      cont[c] = (cont[c] ?? 0) + 1
+    }
+    return PNCP_CHIPS.map(c => ({ ...c, qtd: cont[c.key] ?? 0 }))
+  }, [rowsComPncp])
+
+  const rowsVisiveis = useMemo(() => {
+    if (!chipOlho) return rowsComPncp
+    return rowsComPncp.filter(r => (olhoPncp(r._pncp)?.cor ?? 'cinza') === chipOlho)
+  }, [rowsComPncp, chipOlho])
 
   /* ─── Cor de linha por vencimento ──────────────────────── */
   const getRowClass = useMemo(() => {
@@ -981,8 +1004,10 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
         </div>
       )}
 
-      {loaded && rowsFiltrados.length > 0 && (
-        <BarraVarreduraTela rows={rowsComPncp} recarregarFlags={recarregarFlags} />
+      {/* "Nesta tela" acompanha o chip de situação: filtrar por "ainda não
+          buscado" e mandar buscar só aquilo é o caminho curto do dia a dia. */}
+      {loaded && rowsVisiveis.length > 0 && (
+        <BarraVarreduraTela rows={rowsVisiveis} recarregarFlags={recarregarFlags} />
       )}
 
       {loaded && (
@@ -1016,17 +1041,10 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
                   </span>
                 )}
               </div>
-              {/* Legenda do olho — a cor responde "quem ficou com o contrato novo" */}
-              <div className="px-4 py-2 border-b text-xs text-gray-500 flex items-center gap-3 flex-wrap">
-                <span className="font-medium text-gray-600">Olho (PNCP):</span>
-                {PNCP_LEGENDA.map(({ cor, texto }) => (
-                  <span key={texto} className="flex items-center gap-1.5">
-                    <span className={`inline-block w-2.5 h-2.5 rounded-full ${cor}`}></span>{texto}
-                  </span>
-                ))}
-              </div>
+              {/* A legenda do olho virou chip: mesma cor, mesmo texto, e agora
+                  também filtra. Fica na barra da tabela, junto da busca. */}
               <DataTable
-                rows={rowsComPncp}
+                rows={rowsVisiveis}
                 columns={cols}
                 pageSize={50}
                 exportNome="contratos"
@@ -1034,6 +1052,10 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
                 exportExtraColumns={['PNCP']}
                 onRowClick={row => setModalContrato(row)}
                 eyeStatus={row => olhoPncp(row._pncp)}
+                chips={chipsOlho}
+                chipAtivo={chipOlho}
+                onChip={setChipOlho}
+                chipsTitulo="Olho (PNCP)" 
                 colTipos={{ SALDO: 'qty', FATURADO: 'qty', QTD: 'qty', QTD_CONTRATADA: 'qty' }}
                 getRowClass={getRowClass}
               />

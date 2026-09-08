@@ -64,6 +64,21 @@ export const PNCP_LEGENDA = [
   { cor: 'bg-gray-300',    texto: 'Ainda não buscado — clique no olho' },
 ]
 
+/**
+ * Situação do olho como CHIP: legenda e filtro ao mesmo tempo, no mesmo
+ * espírito da barra "Situação atual" da aba Prospecção.
+ *
+ * A chave é a MESMA cor que `olhoPncp` devolve — assim o chip e o olho da
+ * linha nunca podem discordar: quem classifica é uma função só.
+ */
+export const PNCP_CHIPS = [
+  { key: 'azul',     rot: 'Proposta aberta',      cor: 'bg-sky-100 text-sky-800 border-sky-300',            ponto: 'text-sky-500',     dica: 'Disputa aberta agora — dá para entrar.' },
+  { key: 'verde',    rot: 'Ficou conosco',        cor: 'bg-emerald-100 text-emerald-800 border-emerald-300', ponto: 'text-emerald-600', dica: 'O contrato novo ficou conosco.' },
+  { key: 'vermelho', rot: 'Ficou com concorrente', cor: 'bg-red-100 text-red-700 border-red-300',            ponto: 'text-red-500',     dica: 'O contrato novo ficou com um concorrente.' },
+  { key: 'amarelo',  rot: 'Não achamos novo',     cor: 'bg-amber-100 text-amber-800 border-amber-300',       ponto: 'text-amber-600',   dica: 'Buscamos no PNCP e não achamos contrato novo.' },
+  { key: 'cinza',    rot: 'Ainda não buscado',    cor: 'bg-gray-100 text-gray-600 border-gray-200',          ponto: 'text-gray-400',    dica: 'Este item ainda não foi consultado no PNCP — clique no olho.' },
+]
+
 /** Texto da célula da coluna PNCP (usado no export). '—' = nunca buscado. */
 export function celulaPncp(flag) {
   if (!flag) return '—'
