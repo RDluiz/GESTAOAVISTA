@@ -239,6 +239,14 @@ _RE_LETRA = re.compile(r"^[BCDFGHJKLMNPQRSTVWXZ]$")
 SIGLAS_VACINA = frozenset({"BCG", "HPV", "VAQTA", "DTP", "VIP", "VOP", "SCR",
                            "ACWY", "HBV", "HAV"})
 
+#: Prefixos de QUANTIDADE (di- = 2, tri- = 3) que aparecem colados por hífen
+#: a um radical de sal/hidratação: DI-HIDRATADA, TRI-HIDRATADA. Não são
+#: marcador de irmã — "DI" sozinho (D e I são símbolos romanos) era pego
+#: pelo `_RE_ROMANO` e bloqueava AZITROMICINA DI-HIDRATADA × "AZITROMICINA
+#: 500 MG" (falso negativo medido no R4: 55 pares legítimos removidos).
+PREFIXOS_QUANTIDADE = frozenset({"DI", "TRI", "TETRA", "MONO", "HEMI",
+                                 "SESQUI"})
+
 
 def marcador_irma(token: str) -> bool:
     """O token curto é MARCADOR DE IRMÃ — distingue produtos da mesma família?
@@ -272,6 +280,9 @@ def marcador_irma(token: str) -> bool:
     if not token or len(token) >= MIN_TOKEN:
         return False
     if token in STOPWORDS_CURTAS or token in UNIDADES or token.isdigit():
+        return False
+    if token in PREFIXOS_QUANTIDADE:
+        # DI/TRI de DI-HIDRATADA/TRI-HIDRATADA não é irmã (ver const.).
         return False
     if _RE_ROMANO.match(token):
         return True
