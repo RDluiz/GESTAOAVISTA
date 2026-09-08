@@ -5,6 +5,7 @@ então o olho da aba Contratos não muda de cor por causa desta tela.
 """
 import logging
 import threading
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -125,19 +126,30 @@ def origem(
 def por_orgao(
     principio_ativo: str = Query(..., min_length=3),
     ufs: str = Query(None, description="Várias UFs separadas por vírgula"),
+    estagio: str = Query(None, description="Filtra pelos órgãos cujo documento representativo está no estágio"),
     limite: int = Query(500, ge=1, le=5000),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
     """Um resumo por órgão — a leitura que responde 'quem compra isto aqui'."""
     try:
+        # `hoje` calculado UMA vez aqui e passado adiante — o SQL e o Python
+        # (estagio) usam o MESMO dia; nunca cada um com a própria data.
+        hoje = date.today().isoformat()
         ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
-        df = _svc().por_orgao(backend.db, principio_ativo,
-                              ufs_permitidas=get_user_ufs(current_user),
-                              ufs=ufs_lista, limite=limite)
+        df, total_real = _svc().por_orgao(backend.db, principio_ativo,
+                                          ufs_permitidas=get_user_ufs(current_user),
+                                          ufs=ufs_lista, limite=limite,
+                                          estagio=estagio, hoje=hoje)
+        registros = df.fillna("").to_dict(orient="records")
         if df.empty:
-            return {"total": 0, "orgaos": []}
-        return {"total": len(df), "orgaos": df.fillna("").to_dict(orient="records")}
+            # Zero linhas é resposta VÁLIDA (não existe órgão nesse estágio),
+            # nunca listagem cortada — `truncado` é False (F1-BUG).
+            return {"total": total_real, "exibidos": 0, "truncado": False,
+                    "limite": limite, "orgaos": []}
+        return {"total": total_real, "exibidos": len(df),
+                "truncado": total_real > len(df), "limite": limite,
+                "orgaos": registros}
     except Exception as e:
         logger.exception("Erro em por_orgao")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))

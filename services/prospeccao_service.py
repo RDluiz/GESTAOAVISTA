@@ -1150,9 +1150,18 @@ def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
         # sem consultar a tabela CAPAG de novo.
         capag_nota=("capag_nota", "first"), capag_tipo=("capag_tipo", "first"),
     )
-    return (g.sort_values(["proposta_aberta", "ultima_compra", "valor_total"],
-                          ascending=[False, False, False])
-             .head(int(limite)).reset_index(drop=True))
+    ordenado = g.sort_values(["proposta_aberta", "ultima_compra", "valor_total"],
+                             ascending=[False, False, False])
+    if estagio:
+        # PÓS-agregação: o estágio do documento representativo do órgão.
+        ordenado = ordenado[ordenado["estagio"] == estagio]
+    # F1-BUG (08/09/2026): o total é contado sobre EXATAMENTE o recorte das
+    # linhas devolvidas — filtro de estágio INCLUÍDO. Contar antes fazia o
+    # router avisar truncagem falsa ("Mostrando 0 de 364") para estágio sem
+    # nenhum órgão. `truncado` só é verdade quando o LIMITE corta linha que
+    # existe; zero linhas nunca é truncagem.
+    total_real = int(len(ordenado))
+    return (ordenado.head(int(limite)).reset_index(drop=True), total_real)
 
 
 def limpar(db, principio_ativo: str | None = None, uf: str | None = None,
