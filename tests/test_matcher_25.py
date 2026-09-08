@@ -56,3 +56,73 @@ def test_sal_continua_casando():
 def test_mesma_molecula_continua_casando():
     assert _cls("FATOR IX DE COAGULACAO", "FATOR IX DE COAGULACAO 500 UI") == "atual"
     assert _cls("DIPIRONA MONOIDRATADA", "DIPIRONA SODICA 500MG") == "relacionada"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# T4.2 — marcador de irmã + aceites da implementação em produção (08/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_aceite_seis_pares_casam_nova():
+    """Aceite T4.2: os 6 pares do enunciado, hoje sem casamento, casam 'nova'."""
+    casos = [
+        ("DIPIRONA MONOIDRATADA", "DIPIRONA 500MG/ML"),
+        ("LEVOTIROXINA SODICA", "LEVOTIROXINA 100 MG COMP"),
+        ("ROSUVASTATINA CALCICA", "ROSUVASTATINA 10 MG COMPRIMIDO"),
+        ("MALEATO DE ENALAPRIL", "Enalapril Maleato dosagem: 20"),
+        ("CLORIDRATO DE CIPROFLOXACINO MONOIDRATADO",
+         "Ciprofloxacino Cloridrato dosagem: 500"),
+        ("ACETATO DE LEUPRORRELINA", "Leuprorrelina Acetato concentração: 22,5"),
+    ]
+    for mol, desc in casos:
+        assert _cls(mol, desc) == "nova", f"{mol} x {desc}"
+
+
+def test_irma_exigida_mesmo_sem_colisao_no_vocabulario():
+    """T4.2: a regra vale mesmo sem colisão no vocabulário — a descrição da
+    irmã que NÃO vendemos não pode casar com a nossa (FATOR VIII x FATOR IX)."""
+    # Só carregamos FATOR VIII; a descrição é de FATOR IX — NÃO pode casar.
+    assert _cls("FATOR VIII DE COAGULACAO", "FATOR IX DE COAGULACAO 500 UI") is None
+    # Descrição GENÉRICA (sem o marcador): não casa — pode ser qualquer irmã.
+    assert _cls("FATOR VIII DE COAGULACAO", "FATOR DE COAGULACAO 500 UI") is None
+    # A irmã certa, com o marcador, casa.
+    assert _cls("FATOR VIII DE COAGULACAO", "FATOR VIII DE COAGULACAO 500 UI") == "atual"
+
+
+def test_alfa_agalsidase_nao_casa_beta_sem_colisao():
+    """Só carregamos ALFA-AGALSIDASE; descrição de BETA não casa."""
+    assert _cls("ALFA-AGALSIDASE", "BETA-AGALSIDASE 3,5 MG") is None
+    assert _cls("ALFA-AGALSIDASE", "AGALSIDASE 3,5 MG") is None  # genérica
+
+
+def test_vacina_bcg_nao_casa_hpv_sem_colisao():
+    assert _cls("VACINA BCG", "VACINA HPV") is None
+    assert _cls("VACINA BCG", "VACINA") is None  # genérica sem o marcador
+
+
+def test_sulfadiazina_de_prata_nao_vira_nova():
+    """SULFADIAZINA x SULFADIAZINA DE PRATA: a molécula NÃO tem marcador de
+    irmã (a 'irmã' PRATA está só na descrição), então a regra de irmã não se
+    aplica. O casamento 'atual' por substring é PRÉ-EXISTENTE (o estrito de
+    produção já casa hoje) e o kill-switch desligado o preserva byte a byte.
+    O que esta onda não pode fazer é piorar: a descrição não pode virar
+    'nova'/'relacionada' quando o estrito não casar. (Separar PRATA de
+    TRI-HIDRATADA — mesmo padrão, que DEVE casar — exige semântica de
+    segundo-ativo, fora do alcance de regra de forma.)"""
+    r = _cls("SULFADIAZINA", "SULFADIAZINA DE PRATA POMADA")
+    assert r in (None, "atual")  # nunca 'nova'/'relacionada'
+    assert r != "nova" and r != "relacionada"
+
+
+def test_proteina_c_nao_casa_descricao_sem_marcador():
+    """PROTEINA C x descrição que contém PROTEINA mas SEM o marcador 'C' —
+    pode ser a proteína C reativa (exame) ou outra — não casa (a guarda de
+    irmã exige o C como PALAVRA na descrição)."""
+    assert _cls("PROTEINA C", "DETERMINACAO QUANTITATIVA DE PROTEINA") is None
+    # Com o marcador C presente como palavra, casa (é a molécula).
+    assert _cls("PROTEINA C", "PROTEINA C 500 UI") == "atual"
+
+
+def test_irma_certa_com_base_contigua_casa_nova():
+    """A irmã correta (marcador presente + base contígua) segue casando."""
+    assert _cls("ALFAINTERFERONA 2A", "ALFAINTERFERONA 2A 3 MUI") == "atual"
+    assert _cls("BETAINTERFERONA 1A", "BETAINTERFERONA 1A 30 MCG") == "atual"

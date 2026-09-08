@@ -213,6 +213,80 @@ def discriminadores_curtos(texto: str) -> frozenset:
     return frozenset(fora)
 
 
+#: Prefixos gregos que distinguem irmãs biológicas (ALFA- × BETA-AGALSIDASE,
+#: ALFAINTERFERONA × BETAINTERFERONA). Classe, não caso — GAMA/DELTA entram
+#: pela mesma razão se um dia o vocabulário as carregar.
+PREFIXOS_GREGOS = frozenset({"ALFA", "BETA", "GAMA", "DELTA"})
+
+#: Numeral romano — FATOR IX × VIII × XIII, IMUNOGLOBULINA ANTI-RHO (D) usa
+#: letra isolada; MENINGOCOCICA ACWY é sigla (tratada abaixo).
+_RE_ROMANO = re.compile(r"^[IVXLCDM]{1,4}$")
+
+#: Sufixo alfanumérico com dígito — ALFAINTERFERONA 2A × 2B, BETAINTERFERONA
+#: 1A × 1B (dose numérica pura já é excluída antes por `discriminadores_curtos`;
+#: aqui só entra o MISTO letra+dígito, que é marca de variante biológica).
+_RE_ALFANUM = re.compile(r"^[A-Z0-9]{2,5}$")
+
+#: Letra isolada que distingue irmã — IMUNOGLOBULINA ANTI-RHO (D) × G,
+#: MENINGOCOCICA C × ACWY, PROTEINA C. Só letras ÚNICAS, e nunca vogal
+#: isolada (A é artigo/stopword) — é a diferença entre "C" (marcador) e
+#: "A"/"E" (ruído). O `discriminadores_curtos` já removeu stopwords.
+_RE_LETRA = re.compile(r"^[BCDFGHJKLMNPQRSTVWXZ]$")
+
+#: Siglas curtas de vacina/família — VACINA BCG, HPV, VAQTA. Lista FECHADA
+#: por classe (vacina) e pequena; NÃO é heurística de "qualquer sigla" —
+#: aquilo marcaria PRATA/TRI/ACIDO como irmã e quebraria o recall.
+SIGLAS_VACINA = frozenset({"BCG", "HPV", "VAQTA", "DTP", "VIP", "VOP", "SCR",
+                           "ACWY", "HBV", "HAV"})
+
+
+def marcador_irma(token: str) -> bool:
+    """O token curto é MARCADOR DE IRMÃ — distingue produtos da mesma família?
+
+    O MIN_TOKEN (6) descarta tokens curtos; quando a base colapsa igual
+    (FATOR IX × FATOR VIII → ambos 'COAGULACAO'), o que separa os produtos é
+    exatamente o token descartado. A regra da T4.1 (`_disc_impede`) só bloqueia
+    quando os DOIS lados têm discriminadores DIFERENTES — mas o risco é
+    relativo ao MERCADO, não ao nosso vocabulário: se carregamos FATOR VIII e
+    não FATOR IX, não há colisão para detectar, e a descrição de FATOR IX
+    casaria como se fosse a nossa irmã.
+
+    Esta função reconhece a CLASSE do marcador (não o caso): numeral romano
+    (IX/VIII/XIII), sufixo alfanumérico com dígito (2A/2B/1A), prefixo grego
+    (ALFA/BETA), letra isolada consoante (C de PROTEINA C, D de ANTI-RHO(D),
+    G de IMUNOGLOBULINA G) e sigla de vacina de lista fechada (BCG/HPV).
+
+    A lista é DELIBERADAMENTE restrita: palavras curtas comuns (ACIDO, TRI,
+    PRATA, SODIO, ORAL) NÃO são marcador de irmã — marcá-las faria a molécula
+    exigir uma palavra que a descrição legítima pode não repetir, e o recall
+    da §2.5 cairia (R4: os números publicados saíram da régua SEM esta
+    exigência). Quando a molécula tem um marcador destes, o casamento passa a
+    EXIGIR que ele apareça na descrição — mesmo que a descrição não traga
+    discriminador nenhum.
+
+    Medido (03/09/2026): 40 das 114 entradas com discriminador curto
+    desprotegido são marcador de irmã com base genérica — hemoderivados,
+    interferonas, imunoglobulinas e vacinas, a faixa de maior valor da
+    carteira. Um falso positivo aí anuncia a irmã errada.
+    """
+    if not token or len(token) >= MIN_TOKEN:
+        return False
+    if token in STOPWORDS_CURTAS or token in UNIDADES or token.isdigit():
+        return False
+    if _RE_ROMANO.match(token):
+        return True
+    if _RE_ALFANUM.match(token) and any(c.isdigit() for c in token) \
+            and any(c.isalpha() for c in token):
+        return True
+    if token in PREFIXOS_GREGOS:
+        return True
+    if _RE_LETRA.match(token):
+        return True
+    if token in SIGLAS_VACINA:
+        return True
+    return False
+
+
 # ── Vocabulário: exclusões e termos genéricos ────────────────────────────────
 
 #: Exclusão do vocabulário (decisão 31/08/2026, D3) — lista, nunca DELETE.

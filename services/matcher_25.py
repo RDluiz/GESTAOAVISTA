@@ -41,6 +41,13 @@ from services import molecula_norm as mn
 from services.pncp_service import grupos_de_termos, bate_algum_grupo
 
 
+def _marcadores_irma(texto: str) -> frozenset:
+    """Marcadores de irmã presentes no texto (tokens curtos que distinguem
+    produto da mesma família — ver `molecula_norm.marcador_irma`)."""
+    return frozenset(t for t in mn.discriminadores_curtos(texto)
+                     if mn.marcador_irma(t))
+
+
 def preparar_mol(mol: str) -> dict:
     """Pré-computa o lado da MOLÉCULA (nosso vocabulário)."""
     grupos = grupos_de_termos(mol)
@@ -54,7 +61,8 @@ def preparar_mol(mol: str) -> dict:
         return {"raw": mol, "grupos": [g[0]] if g else [],
                 "base": mn.base_lista(forma), "sal": None, "form": None,
                 "e_comb": False, "componentes": [], "generico": True,
-                "disc": mn.discriminadores_curtos(forma)}
+                "disc": mn.discriminadores_curtos(forma),
+                "irma": _marcadores_irma(forma)}
     comps = [c for c in re.split(r"[;+]+", norm) if c.strip()]
     return {"raw": mol, "grupos": grupos, "base": mn.base_lista(norm),
             "sal": mn.sal_de(norm), "form": mn.form_de(norm),
@@ -62,7 +70,8 @@ def preparar_mol(mol: str) -> dict:
             "componentes": [mn.base_lista(c) for c in comps
                             if mn.base_lista(c)],
             "generico": False,
-            "disc": mn.discriminadores_curtos(norm)}
+            "disc": mn.discriminadores_curtos(norm),
+            "irma": _marcadores_irma(norm)}
 
 
 def preparar_desc(chave: str, desc: str) -> dict:
@@ -75,21 +84,37 @@ def preparar_desc(chave: str, desc: str) -> dict:
             "disc": mn.discriminadores_curtos(d)}
 
 
-def _disc_impede(m_disc: frozenset, d_disc: frozenset) -> bool:
-    """T4.1: discriminador curto impede o casamento?
+def _disc_impede(m_disc: frozenset, d_disc: frozenset,
+                 m_irma: frozenset = frozenset()) -> bool:
+    """Discriminador curto impede o casamento? (T4.1 + T4.2)
 
     A régua joga fora tokens < MIN_TOKEN. Quando a base colapsa IGUAL
     (FATOR IX DE COAGULACAO × FATOR VIII DE COAGULACAO → ambos 'COAGULACAO'),
     o que separa os produtos é exatamente o token curto que foi descartado
-    ('IX' × 'VIII'). Se AMBOS os lados têm discriminadores e eles DIFEREM,
-    são produtos distintos — não casa. Se um lado não tem (descrição sem o
-    discriminador), não podemos afirmar diferença: casa (a base domina).
+    ('IX' × 'VIII').
 
-    Medido em 03/09/2026: 30 bases / 72 entradas / 5,5% do vocabulário
-    colapsavam. Esta regra separa FATOR IX × FATOR VIII × FATOR XIII,
-    ALFA- × BETA-AGALSIDASE, ALFAINTERFERONA 2A × 2B, SULFADIAZINA ×
-    SULFADIAZINA DE PRATA — sem baixar o MIN_TOKEN global (R4).
+    T4.1 (regra existente): se AMBOS os lados têm discriminadores e eles
+    DIFEREM, são produtos distintos — não casa. Se um lado não tem
+    (descrição sem o discriminador), a base domina: casa.
+
+    T4.2 (08/09/2026, esta onda): a regra da T4.1 NÃO BASTA — ela é relativa
+    ao NOSSO vocabulário e o risco é relativo ao MERCADO. Se carregamos
+    FATOR VIII e não FATOR IX, não há colisão para detectar, e a descrição
+    da irmã que não vendemos casaria como se fosse a nossa. Por isso, quando
+    a molécula tem MARCADOR DE IRMÃ (numeral romano IX/VIII, sufixo
+    alfanumérico 2A/2B, prefixo grego ALFA/BETA, sigla de vacina BCG/HPV,
+    letra isolada — ver `molecula_norm.marcador_irma`), o casamento passa a
+    EXIGIR que o marcador apareça na descrição — haja ou não colisão no
+    vocabulário. A descrição genérica ("FATOR DE COAGULACAO") deixa de casar
+    com FATOR VIII: pode ser a IX. O falso negativo resultante (edital
+    genérico que era VIII de verdade) é medido na Fase C — o risco de
+    anunciar a irmã errada é maior que o de perder o genérico.
     """
+    if m_irma:
+        # A molécula carrega marcador de irmã: ele TEM que estar na
+        # descrição. Sem isso, qualquer descrição da família casaria.
+        if not (m_irma <= d_disc):
+            return True
     if not m_disc:
         return False                     # molécula não tem discriminador
     if not d_disc:
@@ -99,6 +124,15 @@ def _disc_impede(m_disc: frozenset, d_disc: frozenset) -> bool:
 
 def classificar(m: dict, d: dict):
     """'atual' | 'nova' | 'relacionada' | ('componente', i, comp) | None."""
+    # T4.2: a guarda de irmã vale no matcher INTEIRO, inclusive no estrito —
+    # FATOR VIII não pode casar (nem por substring) com edital de FATOR IX ou
+    # com descrição genérica da família. O marcador de irmã da molécula tem de
+    # aparecer como PALAVRA na descrição (token), não como substring solta
+    # ("C" de PROTEINA C não pode casar com o C dentro de qualquer palavra).
+    if m["irma"]:
+        palavras = set(re.split(r"[^A-Z0-9]+", d["norm"]))
+        if not (m["irma"] <= palavras):
+            return None
     if bate_algum_grupo(d["norm"], m["grupos"]):
         # Casa pelo estrito. O desempate D2 v3: exame exclui, o resto mantém.
         if d["diag"] and not d["farm"]:
@@ -109,8 +143,10 @@ def classificar(m: dict, d: dict):
     if m["generico"]:
         return None                     # só a forma completa casa (já testada)
     if m["base"] and mn.contiguo(m["base"], d["base"]):
-        # T4.1: bases colapsaram iguais — o discriminador curto decide.
-        if _disc_impede(m["disc"], d["disc"]):
+        # T4.1/T4.2: bases colapsaram iguais — o discriminador curto decide.
+        # `m["irma"]` (T4.2) exige o marcador de irmã da molécula na
+        # descrição, haja ou não colisão no vocabulário.
+        if _disc_impede(m["disc"], d["disc"], m["irma"]):
             return None
         if (m["sal"] and d["sal"] and m["sal"] != d["sal"]) or \
            (m["form"] and d["form"] and m["form"] != d["form"]):
