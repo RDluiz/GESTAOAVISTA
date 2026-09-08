@@ -365,6 +365,39 @@ def test_cache_itens_lista_vazia_nao_imutavel(db_vazio, monkeypatch):
     assert len(chamadas) == 2, "lista vazia imutável não pode ficar em cache"
 
 
+def test_confirmar_itens_falha_rede_nao_descarta(db_vazio, monkeypatch):
+    """Falha de rede ao listar itens NÃO descarta o achado (03/09/2026).
+
+    Antes, `except Exception: itens = []` fazia a falha virar "sem itens
+    legíveis" e o par legítimo era descartado — o mesmo falso-negativo do
+    `except: return []` que a Onda 2.6 eliminou. Agora a falha mantém o par
+    (sem confirmação); só a lista vazia LEGÍTIMA descarta.
+    """
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+    from services import oportunidades_service as oport
+
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+
+    def _falha(self, cnpj, ano, seq, **kw):
+        raise ConnectionError("rede caiu")
+
+    monkeypatch.setattr(PNCPClient, "listar_itens", _falha)
+
+    candidatos = {("00394429000100-1-000001/2026", "DIPIRONA", "00394429000100"): {
+        "numero_controle": "00394429000100-1-000001/2026", "principio_ativo": "DIPIRONA",
+        "cnpj_orgao": "00394429000100", "titulo": "X", "objeto": "X",
+    }}
+    resultado = oport.confirmar_moleculas_nos_itens(
+        cliente, candidatos,
+        edital_de=lambda k: k[0], molecula_de=lambda k: k[1])
+    # A falha de rede mantém o par (sem confirmação) — não descarta.
+    assert len(resultado) == 1
+    assert resultado[("00394429000100-1-000001/2026", "DIPIRONA", "00394429000100")]["descricao_item"] == ""
+
+
 def test_cache_itens_4_pontos_de_chamada(db_vazio, monkeypatch):
     """T2.1 (aceite OBRIGATÓRIO): cada um dos 4 pontos de chamada baixa itens
     UMA vez — a segunda leitura do mesmo documento NÃO gera requisição.
@@ -573,7 +606,10 @@ def test_canario_payload_valido_ok(db_vazio, monkeypatch):
                         classe.search_page.__get__(classe))
     estado = svc.verificar_saude_busca(db_vazio)
     assert estado.get("ok") is True
-    assert estado.get("total") == 240305
+    # O `total` do canário agora é quantos TIPOS responderam com item
+    # (não o total da API). O `_ClienteFalso` devolve o mesmo payload para
+    # os 4 tipos da sondagem → 4 tipos com item.
+    assert estado.get("total") == 4
     assert estado.get("campos_ausentes") == []
 
 
@@ -1195,3 +1231,186 @@ def test_marcar_suspeitas_no_teto_preexistentes_e_idempotente(db_vazio):
     finally:
         conn.close()
     assert marcadas == 2
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Conferência nos itens — D1/D2/D3 (04/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _confirmar(cliente, candidatos, descartes=None, db=None):
+    """Atalho: roda a conferência com as chaves de três partes da Prospecção.
+
+    `db` liga o interruptor do D1 (C4) à leitura real de app_meta — sem db,
+    o callable não é passado e o comportamento é o padrão (ligado).
+    """
+    from services import oportunidades_service as oport
+    return oport.confirmar_moleculas_nos_itens(
+        cliente, candidatos,
+        edital_de=lambda k: k[0], molecula_de=lambda k: k[1],
+        descartes=descartes,
+        db_aceita_objeto=(lambda: oport._aceita_objeto_por_padrao(db))
+                         if db is not None else None)
+
+
+def _candidato(controle="07620396000119-1-000015/2026", pa="SACITUZUMABE GOVITECANA",
+               cnpj="07620396000119", objeto="", titulo=""):
+    return {
+        (controle, pa, cnpj): {
+            "numero_controle": controle, "principio_ativo": pa,
+            "cnpj_orgao": cnpj, "titulo": titulo, "objeto": objeto,
+            "descricao_item": "",
+        }}
+
+
+def test_aceita_por_objeto_item_mudo(db_vazio, monkeypatch):
+    """D1 (critério 1): item 'LOTE ÚNICO - MEDICAMENTO' não cita a molécula —
+    o OBJETO do edital decide, e o achado é mantido com confirmado_por=objeto.
+
+    É o caso testemunha (BARRO/CE): a busca trouxe o edital e a conferência o
+    descartava porque a molécula está só no objeto — item nenhum a cita.
+    """
+    from services import oportunidades_service as oport
+
+    cliente = _cliente_com_itens(db_vazio, monkeypatch,
+                                 ["LOTE ÚNICO - MEDICAMENTO"])
+    objeto = ("Aquisicao de medicamento Trodelvy 200mg (Sacituzumabe Govitecan) "
+              "para atendimento de demanda administrativa recomendada pelo "
+              "Ministerio Publico do Estado do Ceara")
+    descartes = []
+    saida = _confirmar(cliente, _candidato(objeto=objeto), descartes=descartes)
+    # O achado é mantido — confirmado pelo OBJETO, com descricao_item vazio.
+    assert len(saida) == 1
+    linha = saida[("07620396000119-1-000015/2026", "SACITUZUMABE GOVITECANA",
+                   "07620396000119")]
+    assert linha["confirmado_por"] == "objeto"
+    assert linha["descricao_item"] == ""
+    assert descartes == []
+
+
+def _cliente_com_itens(db, monkeypatch, descricoes):
+    """PNCPClient com provider de cache e `listar_itens` servindo `descricoes`."""
+    import json
+    from services.pncp_service import _provedor_itens, _ContadorCacheItens
+    from pncp_api import PNCPClient
+    chamadas = []
+
+    def _http(self, cnpj, ano, seq, **kw):
+        chamadas.append(1)
+        return [{"numeroItem": i + 1, "descricao": d, "quantidade": 1.0,
+                 "valorUnitarioEstimado": 1.0}
+                for i, d in enumerate(descricoes)], False
+
+    monkeypatch.setattr(PNCPClient, "_listar_itens_http_com_flag", _http)
+    cliente = PNCPClient.__new__(PNCPClient)
+    cliente.session = None
+    cliente.timeout = 5
+    cliente._itens_provider = _provedor_itens(db, cliente)
+    return cliente
+
+
+def test_regua_d2_prefixo_govitecan(db_vazio, monkeypatch):
+    """D2 (critério 2): `GOVITECANA` casa com a descrição que escreve
+    `SACITUZUMABE/GOVITECAN` — tolerância de prefixo na régua da conferência."""
+    from services.pncp_service import grupos_de_termos, bate_grupo_tolerante
+    grupos = grupos_de_termos("SACITUZUMABE GOVITECANA")
+    # A descrição real do acervo (67995027000132-2024-394) que a regra antiga
+    # perdia: TRODELVY (SACITUZUMABE/GOVITECAN) 200MG.
+    assert bate_grupo_tolerante("TRODELVY (SACITUZUMABE/GOVITECAN) 200MG", grupos)
+
+
+def test_regua_d3_combinacao_exige_todos_os_pedacos(db_vazio, monkeypatch):
+    """D3 (critério 3): a molécula `;`/`+` vira UM grupo (E) — casa só quando
+    TODOS os pedaços aparecem; a descrição com só BUDESONIDA não casa."""
+    from services.pncp_service import grupos_de_termos, bate_grupo_tolerante
+    grupos = grupos_de_termos("BUDESONIDA;FUMARATO DE FORMOTEROL DI-HIDRATADO")
+    assert bate_grupo_tolerante(
+        "BUDESONIDA + FUMARATO DE FORMOTEROL DI-HIDRATADO 6/200MCG PO INAL",
+        grupos)
+    assert not bate_grupo_tolerante("BUDESONIDA", grupos)
+    # A frase completa (com a dosagem colada) também casa — sem quebrar token.
+    assert bate_grupo_tolerante(
+        "BUDESONIDA + FUMARATO DE FORMOTEROL DI-HIDRATADO 6/200MCG PO INAL",
+        grupos)
+
+
+def test_regua_nao_funde_influenza_e_fator_curto(db_vazio, monkeypatch):
+    """Critério 4: `INFLUENZA` NÃO casa com `INFLUENZAE` (exceção explícita da
+    auditoria) e `FATOR IX` continua distinto de `FATOR VIII` (token < 8)."""
+    from services.pncp_service import grupos_de_termos, bate_grupo_tolerante
+    # Exceção da auditoria: vacina influenza × Haemophilus influenzae.
+    assert not bate_grupo_tolerante(
+        "VACINA INFLUENZAE", grupos_de_termos("INFLUENZA"))
+    assert not bate_grupo_tolerante(
+        "VACINA INFLUENZA", grupos_de_termos("INFLUENZAE"))
+    # Token curto: MIN_TOKEN intocado → FATOR IX × FATOR VIII seguem distintos.
+    assert not bate_grupo_tolerante(
+        "FATOR VIII DE COAGULACAO", grupos_de_termos("FATOR IX"))
+    # ... mas o idêntico continua casando.
+    assert bate_grupo_tolerante(
+        "FATOR IX DE COAGULACAO", grupos_de_termos("FATOR IX"))
+
+
+def test_filtro_virgula_ou_traz_as_duas_moleculas(db_vazio):
+    """ACEITE C1 (revisão 04/09/2026): o filtro da aba recebe TEXTO LIVRE —
+    "PEMBROLIZUMABE, ELTROMBOPAGUE" tem que trazer achados das DUAS (vírgula
+    = OU). A onda tinha trocado o contrato de `grupos_de_termos` e o filtro
+    virava um grupo-AND: com as duas moléculas no campo, ZERO linhas. O botão
+    "Importar lista" enche o campo com o catálogo inteiro — esvaziar a tabela
+    seria o sintoma.
+    """
+    from services import prospeccao_service as prosp
+
+    conn = db_vazio.get_connection()
+    try:
+        for i, pa in enumerate(("PEMBROLIZUMABE", "ELTROMBOPAGUE"), start=1):
+            conn.execute(
+                "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, "
+                "tipo, titulo, objeto, cnpj_orgao, orgao, uf, data_publicacao, "
+                "link) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (f"00394429000100-1-00000{i}/2026", pa, "Edital",
+                 f"Titulo {pa}", f"Objeto {pa}", "00394429000100",
+                 "ORGAO X", "PB", "2026-09-01", "http://link"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    df = prosp.carregar(db_vazio, principio_ativo="PEMBROLIZUMABE, ELTROMBOPAGUE")
+    # As DUAS moléculas voltam — nunca zero.
+    assert set(df["principio_ativo"]) == {"PEMBROLIZUMABE", "ELTROMBOPAGUE"}, \
+        set(df["principio_ativo"])
+
+    # Sanidade: uma molécula só continua filtrando uma.
+    df1 = prosp.carregar(db_vazio, principio_ativo="PEMBROLIZUMABE")
+    assert set(df1["principio_ativo"]) == {"PEMBROLIZUMABE"}
+
+
+def test_interruptor_aceita_objeto_desligado_descarta(db_vazio, monkeypatch):
+    """PORTÃO C4 (revisão 04/09/2026): com `pncp_conferencia_aceita_objeto`
+    = '0' em app_meta, o D1 sai de cena — o item mudo que só casa no OBJETO
+    volta a ser DESCARTADO (comportamento da Onda 2.6), sem reverter a onda.
+    Ligado (padrão, sem valor) mantém o D1: o mesmo candidato é aceito por
+    objeto.
+    """
+    from services import oportunidades_service as oport
+
+    # Item mudo: a molécula está SÓ no objeto (caso BARRO/CE).
+    cliente = _cliente_com_itens(db_vazio, monkeypatch,
+                                 ["LOTE ÚNICO - MEDICAMENTO"])
+    objeto = ("Aquisicao de medicamento Trodelvy 200mg (Sacituzumabe Govitecan) "
+              "para atendimento de demanda administrativa")
+    candidatos = _candidato(objeto=objeto)
+
+    # Interruptor DESLIGADO → descarta (D1 fora).
+    db_vazio.set_meta(oport.META_ACEITA_OBJETO, "0")
+    descartes = []
+    saida = _confirmar(cliente, candidatos, descartes=descartes, db=db_vazio)
+    assert len(saida) == 0
+    assert len(descartes) == 1
+
+    # Interruptor LIGADO (padrão) → aceita por objeto (D1 dentro).
+    db_vazio.set_meta(oport.META_ACEITA_OBJETO, "")
+    saida = _confirmar(cliente, candidatos, db=db_vazio)
+    assert len(saida) == 1
+    linha = saida[("07620396000119-1-000015/2026", "SACITUZUMABE GOVITECANA",
+                   "07620396000119")]
+    assert linha["confirmado_por"] == "objeto"

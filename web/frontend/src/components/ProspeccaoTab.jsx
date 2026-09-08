@@ -108,13 +108,14 @@ export default function ProspeccaoTab() {
   const [visao, setVisao] = useState('orgaos')
   const [busca, setBusca] = useState({
     molecula: '', ufs: [], dias: 730, estrito: false,
-    fonte: 'digitada', apenas_abertos: false, limite_moleculas: 60,
+    fonte: 'digitada', apenas_abertos: false, limite_moleculas: 400,
   })
   const [contagens, setContagens] = useState({})
   const [limpando, setLimpando] = useState(false)
   const [exportandoContrato, setExportandoContrato] = useState(false)
   const [msg, setMsg] = useState('')
   const [filtros, setFiltros] = useState({ estagio: '', excluir_carteira: false })
+  const [descarteAberto, setDescarteAberto] = useState(false)
   const timerRef = useRef(null)
   const importInputRef = useRef(null)
 
@@ -246,7 +247,7 @@ export default function ProspeccaoTab() {
       moleculas, fonte: busca.fonte, ufs: busca.ufs,
       dias: Number(busca.dias) || 730, estrito: busca.estrito,
       apenas_abertos: busca.apenas_abertos,
-      limite_moleculas: Number(busca.limite_moleculas) || 60,
+      limite_moleculas: Number(busca.limite_moleculas) || 400,
     })
       .then(() => {
         setVarredura({ rodando: true, mensagem: 'Iniciando…', atual: 0, total: 0 })
@@ -719,7 +720,7 @@ export default function ProspeccaoTab() {
             {busca.fonte !== 'digitada' && (
               <div className="flex items-center gap-2">
                 <label className="text-[10px] text-gray-500 uppercase tracking-wide">Máx.</label>
-                <input type="number" min={1} max={600} value={busca.limite_moleculas}
+                <input type="number" min={1} max={1000} value={busca.limite_moleculas}
                   onChange={e => setBusca(b => ({ ...b, limite_moleculas: e.target.value }))}
                   className="w-20 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
               </div>
@@ -728,7 +729,7 @@ export default function ProspeccaoTab() {
 
           {busca.fonte !== 'digitada' && (
             <p className="text-[11px] text-gray-500 mt-2">
-              Vai varrer até <strong>{Math.min(Number(busca.limite_moleculas) || 60, contagens[busca.fonte] ?? 0).toLocaleString('pt-BR')}</strong>{' '}
+              Vai varrer até <strong>{Math.min(Number(busca.limite_moleculas) || 400, contagens[busca.fonte] ?? 0).toLocaleString('pt-BR')}</strong>{' '}
               molécula(s) de <strong>{FONTES.find(f => f.id === busca.fonte)?.rot.toLowerCase()}</strong>
               {busca.ufs.length ? <> em <strong>{busca.ufs.join(', ')}</strong></> : ' em todas as UFs'}.
               {!busca.apenas_abertos && (
@@ -787,6 +788,25 @@ export default function ProspeccaoTab() {
               <span className="text-emerald-600">
                 {' '}Conferência nos itens descartou {varredura.resultado.descartados} de{' '}
                 {varredura.resultado.brutos} que a busca trouxe por relevância.
+                {varredura.resultado.descartados_detalhe?.length > 0 && (
+                  <span className="block mt-1 text-amber-700">
+                    <button
+                      type="button"
+                      onClick={() => setDescarteAberto(!descarteAberto)}
+                      className="underline hover:text-amber-900">
+                      ver o quê e por quê
+                    </button>
+                  </span>
+                )}
+              </span>
+            )}
+            {descarteAberto && (
+              <span className="block mt-1 text-[11px] text-gray-500 border-t border-emerald-100 pt-1 max-h-40 overflow-auto">
+                {(varredura.resultado.descartados_detalhe || []).map((d, i) => (
+                  <span key={i} className="block">
+                    {d.numero_controle} · {d.principio_ativo} — {d.motivo}
+                  </span>
+                ))}
               </span>
             )}
             {varredura.truncado && (

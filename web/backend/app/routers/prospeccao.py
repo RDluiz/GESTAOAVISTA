@@ -131,7 +131,10 @@ class VarrerRequest(BaseModel):
     #: Só o que ainda recebe proposta — o portal filtra, então é rápido mesmo
     #  com centenas de moléculas.
     apenas_abertos: bool = False
-    limite_moleculas: int = 60
+    #: Teto para listas vindas da ORIGEM (contratos/prioritários/REME).
+    #  Moléculas DIGITADAS ignoram este limite (varrem todas). 400 cobre a
+    #  carteira quase toda; 60 deixava ~90% da carteira fora (Omalizumabe-PB).
+    limite_moleculas: int = 400
 
 
 @router.get("/status")

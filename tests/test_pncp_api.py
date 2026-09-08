@@ -272,3 +272,46 @@ def test_run_query_para_no_limite_da_janela(monkeypatch):
     assert [c.get("pagina") for c in chamadas] == [1, 2]
     # Só os 3 da página 1 passaram pelo filtro de data.
     assert len(itens) == 3
+
+
+def test_degradacao_apos_falhas_consecutivas(monkeypatch):
+    """Falhas de rede em série marcam o cliente como degradado (03/09/2026).
+
+    O `varrer` usa isso para abortar com aviso em vez de queimar ~30s por
+    timeout contra um PNCP instável. Uma chamada ok zera o contador.
+    """
+    client = PNCPClient.__new__(PNCPClient)
+    client.session = None
+    client.timeout = 5
+    client.falhas_consecutivas = 0
+    client.falhas_para_avisar = 5
+
+    # O contrato: `search_page` real registra a falha no except e relança.
+    # Aqui simulamos a rede caindo N vezes chamando o registro diretamente
+    # (o mock do método não passa pelo except real).
+    for _ in range(4):
+        client._registrar_falha()
+    assert client.degradado is False
+    assert client.falhas_consecutivas == 4
+
+    client._registrar_falha()
+    assert client.degradado is True
+    assert client.falhas_consecutivas == 5
+
+
+def test_sucesso_zera_contador_de_falhas(monkeypatch):
+    """Uma chamada ok zera o contador — a API voltou a responder."""
+    client = PNCPClient.__new__(PNCPClient)
+    client.session = None
+    client.timeout = 5
+    client.falhas_consecutivas = 0
+    client.falhas_para_avisar = 5
+
+    for _ in range(3):
+        client._registrar_falha()
+    assert client.falhas_consecutivas == 3
+
+    # Uma chamada ok zera.
+    client._registrar_sucesso()
+    assert client.falhas_consecutivas == 0
+    assert client.degradado is False

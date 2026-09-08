@@ -1403,6 +1403,10 @@ class DatabaseManager:
                 ja_cliente        INTEGER DEFAULT 0,
                 ja_fornecemos     INTEGER DEFAULT 0,
                 descricao_item    TEXT DEFAULT '',
+                -- De onde veio a confirmação da molécula (04/09/2026, D1):
+                -- "item" | "objeto" | "sem_leitura" (vazio = rodada sem
+                -- conferência). Ver confirmar_moleculas_nos_itens.
+                confirmado_por    TEXT DEFAULT '',
                 primeira_vez_em   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 visto             INTEGER DEFAULT 0,
                 data_varredura    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -1459,6 +1463,10 @@ class DatabaseManager:
                 -- Contexto comercial, para separar mercado novo de carteira.
                 ja_cliente        INTEGER DEFAULT 0,
                 ja_fornecemos     INTEGER DEFAULT 0,
+                -- De onde veio a confirmação da molécula (04/09/2026, D1):
+                -- "item" | "objeto" | "sem_leitura" (vazio = rodada sem
+                -- conferência). Ver confirmar_moleculas_nos_itens.
+                confirmado_por    TEXT DEFAULT '',
                 primeira_vez_em   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 visto             INTEGER DEFAULT 0,
                 data_varredura    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -1478,10 +1486,21 @@ class DatabaseManager:
         # `inicio_vigencia` acompanha `fim_vigencia` (já existia, mas nunca
         # tinha par de início) — juntos formam o período de vigência de um
         # Contrato/Empenho nos relatórios de Prospecção.
+        #
+        # `confirmado_por` (04/09/2026, D1): de onde veio a confirmação da
+        # molécula na conferência — "item" | "objeto" | "sem_leitura".
         for coluna, tipo in (("contratacao_origem", "TEXT DEFAULT ''"),
-                             ("inicio_vigencia", "TEXT DEFAULT ''")):
+                             ("inicio_vigencia", "TEXT DEFAULT ''"),
+                             ("confirmado_por", "TEXT DEFAULT ''")):
             try:
                 cursor.execute(f"ALTER TABLE pncp_prospeccao ADD COLUMN {coluna} {tipo}")
+            except Exception:
+                pass  # coluna já existe
+        # A mesma coluna, para a tabela de Oportunidades (varredura de
+        # disputas abertas, que também passa pela conferência).
+        for coluna, tipo in (("confirmado_por", "TEXT DEFAULT ''"),):
+            try:
+                cursor.execute(f"ALTER TABLE pncp_oportunidades ADD COLUMN {coluna} {tipo}")
             except Exception:
                 pass  # coluna já existe
 

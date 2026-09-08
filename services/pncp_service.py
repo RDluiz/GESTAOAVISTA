@@ -243,10 +243,20 @@ def _ident(texto) -> str:
     return re.sub(r"[^A-Z0-9]", "", _norm(texto))
 
 
-#: Mesma convenção usada em Oportunidades e Prospecção: "," (ou quebra de
-#: linha) separa moléculas DIFERENTES — um grupo por busca, ligados por OU.
-#: ";" ou "+" junta ativos da MESMA combinação num só termo — "SACUBITRIL;
+#: Convenção usada em Oportunidades e Prospecção: "," (ou quebra de linha)
+#: separa moléculas DIFERENTES — um grupo por busca, ligados por OU. ";" ou
+#: "+" junta ativos da MESMA combinação num só termo — "SACUBITRIL;
 #: VALSARTANA" é 1 produto, todos os pedaços precisam aparecer juntos (E).
+#:
+#: ALTERAR ESTA FUNÇÃO INVALIDA AS MEDIÇÕES DA §2.5 — quem mudar re-mede no
+#: mesmo commit (R4): os scripts `matcher_25.py`, `medir_ganho_25.py`,
+#: `medir_recall_25.py`, `medir_catmat_pdm.py` e `corte_rotulagem_t40.py`
+#: importam esta função de pncp_service; o número 8.022 NOVA / 505
+#: RELACIONADA sai dela. Em 04/09/2026 a vírgula deixou de separar grupos por
+#: algumas horas para resolver o DENGUE — e quebrou o filtro da tela
+#: (PEMBROLIZUMABE, ELTROMBOPAGUE virou um grupo-AND). A correção certa é a
+#: função irmã `grupos_de_uma_molecula`, para os pontos que recebem UMA
+#: molécula do vocabulário; esta aqui não muda.
 def grupos_de_termos(texto: str | None) -> list[list[str]]:
     """[[token, token, ...], ...] — cada lista interna é um E; a lista externa é um OU."""
     if not texto:
@@ -259,10 +269,189 @@ def grupos_de_termos(texto: str | None) -> list[list[str]]:
     return grupos
 
 
+#: UMA molécula vinda do vocabulário (não texto livre do usuário): a vírgula
+#: é PARTE do nome — "VACINA DENGUE 1, 2, 3 E 4 (ATENUADA)" é 1 produto, não
+#: uma lista. Quebrar por vírgula espedaçava esse nome em grupos-OU ("1" OU
+#: "2" OU "3 E 4") e a conferência admitia QUALQUER edital com um "1" solto
+#: (medido: 2.137 editais sem dengue para 144 legítimos — 93,7% de ruído).
+#: Uso: a conferência nos itens (`confirmar_moleculas_nos_itens`),
+#: `buscar_item_origem` e o `_keyword` do MatchMode.ITENS no cliente — os
+#: pontos que recebem a molécula JÁ separada do resto do sistema.
+def grupos_de_uma_molecula(texto: str | None) -> list[list[str]]:
+    """Grupos de UMA molécula: nunca quebra por "," nem por quebra de linha;
+    "," "(" ")" viram espaço; ";" e "+" seguem juntando os ativos (E)."""
+    if not texto:
+        return []
+    limpo = _norm(texto).replace(",", " ").replace("(", " ").replace(")", " ")
+    grupos = []
+    for bruto in re.split(r"\n+", limpo):
+        tokens = [t for t in re.split(r"[;+\s]+", bruto) if t]
+        if tokens:
+            grupos.append(tokens)
+    return grupos
+
+
 def bate_algum_grupo(valor: str, grupos: list[list[str]]) -> bool:
     """O valor contém TODOS os tokens de pelo menos um dos grupos?"""
     alvo = _norm(valor)
     return any(all(t in alvo for t in grupo) for grupo in grupos)
+
+
+# ── Tolerância de grafia na conferência (04/09/2026) ─────────────────────────
+#
+# A conferência nos itens casava a molécula por SUBSTRING EXATA de cada token:
+# o alvo `GOVITECANA` nunca casava com a descrição `SACITUZUMABE/GOVITECAN`
+# (o PNCP corta o "a" final), e 1 em 43 descrições de sacituzumabe era perdida.
+# Esta régua é a versão TOLERANTE A PREFIXO da mesma pergunta — usada SÓ onde
+# o custo do falso negativo é maior que o do falso positivo (a conferência),
+# NUNCA na régua da §2.5 (`matcher_25.py` — R4: mexer ali invalida as medições).
+
+#: Menor dos dois tokens para o casamento por prefixo valer. 8 é o tamanho que
+#: separa o ganho real (GOVITECAN~GOVITECANA, 10/9 chars) do acidente curto
+#: (FATOR IX × FATOR VIII ficam intocados — ver `molecula_norm.MIN_TOKEN`).
+PREFIXO_TOLERANCIA = 8
+
+#: Pares de tokens que a tolerância NÃO pode fundir (auditoria de 04/09/2026
+#: sobre as 1.257 entradas do vocabulário): `INFLUENZA~INFLUENZAE` é vacina
+#: influenza × *Haemophilus influenzae*, e `CONJUGADO~CONJUGADOS` é estrogênio
+#: conjugado × vacina conjugada. Todos os outros pares fundidos pela regra são
+#: o mesmo produto escrito de duas formas e seguem fundidos.
+PREFIXO_EXCETO = frozenset({"INFLUENZA~INFLUENZAE", "CONJUGADO~CONJUGADOS"})
+
+#: Padrões de tokenização COMPILADOS (P1, 04/09/2026): a régua nova ficou 28x
+#: mais lenta que a antiga porque `_token_no_texto` rodava `re.findall` com a
+#: string do padrão POR TOKEN, POR MOLÉCULA, POR DESCRIÇÃO — recompilando a
+#: regex e re-tokenizando o mesmo texto milhares de vezes. Compilados aqui e
+#: pré-tokenizados por texto no chamador, o custo cai para ~5x a régua antiga
+#: (o preço honesto da tolerância) SEM mudar um resultado (873 casamentos
+#: idênticos no benchmark; ver scripts/benchmark_conferencia.py).
+#: O segundo padrão (`palavras_h`, com hífen) é o do ramo do hífen — sem ele o
+#: resultado muda em 3 dos 873 casamentos (testado na revisão).
+_RE_PALAVRA = re.compile(r"[A-Z0-9]+")
+_RE_PALAVRA_HIFEN = re.compile(r"[A-Z0-9]+(?:-[A-Z0-9]+)*")
+
+
+def _tokenizar(texto: str) -> tuple[list, list]:
+    """As duas visões de palavras de um texto já normalizado (P1): a lista
+    simples (`[A-Z0-9]+`) e a que preserva hífens (`...-(?:-[A-Z0-9]+)*`).
+    Calcular UMA vez por texto, fora do laço de moléculas."""
+    return _RE_PALAVRA.findall(texto), _RE_PALAVRA_HIFEN.findall(texto)
+
+
+def _token_prefixo_casa(a: str, b: str) -> bool:
+    """Dois tokens casam por prefixo? Um é prefixo do outro e o menor tem ≥ 8
+    caracteres, fora os pares da lista de exceção."""
+    if a == b:
+        return True
+    menor, maior = (a, b) if len(a) < len(b) else (b, a)
+    if len(menor) < PREFIXO_TOLERANCIA:
+        return False
+    if not maior.startswith(menor):
+        return False
+    return f"{menor}~{maior}" not in PREFIXO_EXCETO
+
+
+def _token_no_texto(token: str, texto: str, palavras: list | None = None,
+                    palavras_h: list | None = None) -> bool:
+    """O token aparece no texto como substring OU como prefixo de um token do
+    texto (com a tolerância de grafia acima). O texto já vem normalizado.
+
+    O token PODE estar no texto como substring de um vizinho maior
+    (`GOVITECAN` dentro de `GOVITECANA`, `INFLUENZA` dentro de `INFLUENZAE`)
+    — é essa a tolerância. O texto NUNCA é quebrado em palavras aqui de
+    propósito: casar `FUMARATO` em `FUMARATO DE FORMOTEROL` tem que
+    continuar funcionando mesmo com o token colado em dose/parêntese.
+
+    Exceções desta função: token de 1 caractere só casa como PALAVRA do
+    texto — o "E" de "1, 2, 3 E 4" não pode casar com o E dentro de
+    "DENGUE"; e o par de não-fusão (INFLUENZA~INFLUENZAE) vale nos dois
+    caminhos (substring e prefixo).
+
+    P1 (04/09/2026): `palavras`/`palavras_h` são as listas pré-tokenizadas
+    por `_tokenizar(texto)` — passadas pelo chamador que já as calculou uma
+    vez (a conferência). Sem elas (chamadas avulsas, testes), calcula aqui.
+    """
+    if palavras is None:
+        palavras = _RE_PALAVRA.findall(texto)
+    if token in texto:
+        # Token presente como substring. TOKEN DE 1 CARACTERE (o "1"/"E" de
+        # "1, 2, 3 E 4"): casa só como PALAVRA do texto — um "1" dentro de
+        # "200MCG" ou um E dentro de "DENGUE" é ruído (a fração de 1% que o
+        # replay mediu quando o token solto casava por substring pura).
+        if len(token) == 1:
+            return any(v == token for v in palavras)
+        # O vizinho que contém o token pode estar na exceção de não-fusão
+        # (`INFLUENZA` é substring de `INFLUENZAE` — o par INFLUENZA~
+        # INFLUENZAE bloqueia). O startswith(token[:5]) restringe a busca à
+        # palavra que realmente contém o token.
+        if "-" in token:
+            # Hífen no token (`DI-HIDRATADO`, preservado pela função de
+            # grupos que só quebra em ";" e "+"): o texto pode escrever junto
+            # (`DIHIDRATADO`) — o sem-hífen dos dois lados é comparado.
+            if palavras_h is None:
+                palavras_h = _RE_PALAVRA_HIFEN.findall(texto)
+            sem = token.replace("-", "")
+            if len(sem) >= PREFIXO_TOLERANCIA and any(
+                    v.replace("-", "") == sem for v in palavras_h):
+                return True
+        return any(_token_prefixo_casa(token, vizinho)
+                   for vizinho in palavras
+                   if vizinho.startswith(token[:5]))
+    if len(token) < PREFIXO_TOLERANCIA:
+        return False
+    # Token fora do texto: pode ser PREFIXO de uma palavra do texto
+    # (`GOVITECANA` no alvo × `GOVITECAN` na descrição).
+    return any(_token_prefixo_casa(token, candidato)
+               for candidato in palavras
+               if candidato.startswith(token[:5]))
+
+
+def bate_grupo_tolerante(valor: str, grupos: list[list[str]],
+                         palavras: list | None = None,
+                         palavras_h: list | None = None,
+                         ja_normalizado: bool = False) -> bool:
+    """O valor contém TODOS os tokens de pelo menos um dos grupos, com
+    tolerância a prefixo (D2) — a régua da conferência nos itens.
+
+    O grupo é a unidade de casamento (nada de grupo-OU solto por vírgula
+    interna — "VACINA DENGUE 1, 2, 3 E 4" não pode admitir edital só com um
+    "1"); dentro do grupo, cada token casa por substring ou por prefixo.
+    É o que resolve o D3: `BUDESONIDA;FUMARATO DE FORMOTEROL DI-HIDRATADO`
+    vira um grupo cujos tokens TODOS precisam aparecer — nunca o token único
+    `BUDESONIDA;FUMARATO` que o `molecula.split()` produzia (combinação com
+    conferência devolvia zero por construção).
+
+    Exemplos de casamento novo (todos medidos no acervo):
+      · `GOVITECANA` casa com `GOVITECAN` (prefixo, 9 chars);
+      · `INFLUENZA` NÃO casa com `INFLUENZAE` (exceção explícita);
+      · `FATOR IX` continua distinto de `FATOR VIII` (token curto < 8).
+
+    P1 (04/09/2026 — desempenho, SEM mudança de semântica): o custo de 28x
+    sobre a régua antiga vinha de re-normalizar e re-tokenizar o mesmo texto
+    a cada par (descrição × molécula). Os parâmetros novos deixam o chamador
+    que já normalizou e tokenizou passar o trabalho pronto:
+      · `ja_normalizado=True`  → pula o `_norm(valor)` (o texto da conferência
+        já saiu de `_norm`);
+      · `palavras`/`palavras_h` → as listas de `_tokenizar(texto)`, calculadas
+        UMA vez por texto, fora do laço de moléculas.
+    Sem eles, a função calcula tudo e o resultado é o MESMO (873 casamentos
+    idênticos no benchmark — ver scripts/benchmark_conferencia.py).
+    """
+    if ja_normalizado:
+        alvo = valor
+    else:
+        alvo = _norm(valor)
+    if not alvo or not grupos:
+        return False
+    if palavras is None:
+        palavras, palavras_h = _tokenizar(alvo)
+    for grupo in grupos:
+        # O `_token_no_texto` cobre substring e prefixo com a exceção de
+        # não-fusão aplicada — `INFLUENZA` é substring E prefixo de
+        # `INFLUENZAE`, e os dois caminhos passam pela exceção.
+        if all(_token_no_texto(t, alvo, palavras, palavras_h) for t in grupo):
+            return True
+    return False
 
 
 def tokens_nossos(db=None) -> tuple[str, ...]:

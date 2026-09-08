@@ -24,12 +24,13 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import date
+from typing import Callable
 
 import pandas as pd
 
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, link_por_controle,
-    pa_ignorado, verificar_saude_busca,
+    pa_ignorado, verificar_saude_busca, _RE_PALAVRA, _RE_PALAVRA_HIFEN,
 )
 
 logger = logging.getLogger("oncoprod.oportunidades")
@@ -37,6 +38,26 @@ logger = logging.getLogger("oncoprod.oportunidades")
 SEARCH_URL = "https://pncp.gov.br/api/search/"
 #: Filtro da própria busca do PNCP: só o que ainda recebe proposta.
 STATUS_ABERTO_API = "recebendo_proposta"
+
+#: Chave em app_meta do interruptor do D1 (portão C4, 04/09/2026): "0"
+#: desliga a admissão por OBJETO na conferência — o comportamento volta ao
+#: da Onda 2.6 (item não casa ⇒ descarta). Ligado por padrão até a primeira
+#: varredura do vocabulário inteiro medir a razão objeto/total (~11% de
+#: referência). Sem valor gravado = ligado.
+META_ACEITA_OBJETO = "pncp_conferencia_aceita_objeto"
+
+
+def _aceita_objeto_por_padrao(db=None) -> bool:
+    """Lê o interruptor do D1 (C4). Ligado quando sem valor, ou valor "1"."""
+    try:
+        if db is None:
+            return True
+        v = str(db.get_meta(META_ACEITA_OBJETO, "") or "").strip()
+        if not v:
+            return True
+        return v not in ("0", "false", "False", "nao", "não")
+    except Exception:
+        return True
 
 
 def _cliente(db=None):
@@ -69,7 +90,9 @@ def buscar_abertos(client, keyword: str, ufs: list[str] | None = None,
             "tam_pagina": tam_pagina,
         }
         if ufs:
-            params["ufs"] = ",".join(ufs)
+            # Lista → parâmetro repetido (`ufs=SP&ufs=RJ`). String única
+            # separada por vírgula devolve 0 na API (medido em 03/09/2026).
+            params["ufs"] = list(ufs)
         try:
             resp = client.session.get(SEARCH_URL, params=params, timeout=client.timeout)
             if resp.status_code != 200:
@@ -193,7 +216,9 @@ def _contexto_comercial(db) -> tuple[set, set]:
 
 
 def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_de,
-                                  progresso=None, max_workers: int = 8) -> dict:
+                                  progresso=None, max_workers: int = 8,
+                                  descartes: list | None = None,
+                                  db_aceita_objeto: Callable | None = None) -> dict:
     """Mantém só os achados cuja molécula aparece nos ITENS do edital.
 
     A busca do PNCP é por relevância difusa: procurando ABATACEPTE ela devolve
@@ -206,12 +231,58 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
     itens **uma vez por edital** (1.838 requisições para aqueles 12.326 pares),
     e conferimos todas as moléculas candidatas daquele edital de uma vez.
 
+    REGRA DE CONFIRMAÇÃO (04/09/2026, três defeitos corrigidos juntos):
+      · D1 — item mudo: 3 dos 5.393 editais com itens no cache não citam a
+        molécula em item NENHUM (o caso BARRO/CE tem um único item "LOTE ÚNICO
+        - MEDICAMENTO"; a molécula está só no objeto). Aceitar também quando a
+        molécula casa no `objeto`/`titulo` da própria linha (que o chamador já
+        tem — custa zero requisição). Cada linha confirmada grava
+        `confirmado_por`: "item", "objeto" ou "sem_leitura".
+      · D2 — grafia: `GOVITECANA` não é substring de `GOVITECAN`. A régua
+        tolera prefixo (menor com ≥ 8 caracteres; ver `bate_grupo_tolerante`
+        em pncp_service.py — mesma função que o cliente do MatchMode.ITENS usa
+        desde a correção do D4).
+      · D3 — combinação `;`/`+`: o `molecula.split()` anterior separava só por
+        espaço e `BUDESONIDA;FUMARATO...` virava o token impossível
+        `BUDESONIDA;FUMARATO` — 12% do vocabulário (57 das 473 moléculas
+        prioritárias) devolvia zero por construção. Agora a molécula passa por
+        `grupos_de_uma_molecula` (";" e "+" E; a vírgula é PARTE do nome — o
+        vocabulário tem "VACINA DENGUE 1, 2, 3 E 4", que não pode virar
+        grupo-OU). É irmã de `grupos_de_termos` (vírgula = OU), usada onde o
+        texto é livre.
+
     `edital_de` e `molecula_de` extraem essas duas informações da chave do
     dicionário. Existem porque a Prospecção usa uma chave de três partes
     (edital, molécula, órgão) e o resto da lógica é idêntico — duplicar isto
     seria pedir para as duas telas divergirem com o tempo.
+
+    `descartes` (rastro do critério 6): lista opcional do chamador onde cada
+    par descartado entra como dict {numero_controle, principio_ativo, motivo}.
+    A tela passa a dizer O QUE foi descartado e por quê — "descartou 1 de 1"
+    sem detalhe foi o que deixou este defeito meses invisível.
+
+    PORTÃO C4 (04/09/2026): a admissão por OBJETO (D1) é a única mudança
+    desta onda que ainda não tem medição larga (o cache não guarda o objeto).
+    Ela roda atrás de `CONFERENCIA_ACEITA_OBJETO` (app_meta, ligado por
+    padrão): se a primeira varredura do vocabulário inteiro passar muito de
+    ~11% de linhas `confirmado_por='objeto'`, desliga-se a chave e o D1 sai
+    de cena SEM reverter a onda. Desligada, o comportamento volta ao da
+    Onda 2.6: item não casa ⇒ descarta (o objeto/título não é consultado).
     """
     from concurrent.futures import ThreadPoolExecutor
+
+    from .pncp_service import grupos_de_uma_molecula, bate_grupo_tolerante
+
+    # Interruptor do D1 (portão C4): lido uma vez por chamada (não por
+    # tarefa). `db_aceita_objeto` é um callable sem argumentos; quem chama
+    # sem banco passa `_aceita_objeto_por_padrao` com o db. O padrão é
+    # LIGADO (sem callable = ligado).
+    aceita_objeto = True
+    if db_aceita_objeto is not None:
+        try:
+            aceita_objeto = db_aceita_objeto()
+        except Exception:
+            aceita_objeto = True
 
     # Um edital pode ter sido devolvido por várias moléculas; agrupa para não
     # baixar os mesmos itens repetidas vezes.
@@ -227,13 +298,43 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
     def _tarefa(par):
         controle, pares = par
         cnpj, ano, seq = _partes_do_controle(controle)
-        itens = []
+        falhou_rede = False
+        itens: list = []
         if cnpj and ano and seq:
             try:
                 itens = client.listar_itens(cnpj, ano, seq) or []
             except Exception:
+                # Falha de rede ao listar os itens NÃO é "o edital não tem o
+                # item" — é "não consegui ver". Descartar aqui repetiria o
+                # falso-negativo do `except: return []` (Onda 2.6): o achado
+                # legítimo sumiria por uma conexão que caiu. Quem decide é o
+                # chamador (ver abaixo).
+                falhou_rede = True
                 itens = []
-        descricoes = [_norm(i.get("descricao")) for i in itens]
+        # P1 (04/09/2026 — desempenho): cada texto é normalizado e
+        # TOKENIZADO uma única vez, antes do laço de moléculas — a régua
+        # antiga re-normalizava e re-tokenizava a mesma descrição a cada par
+        # (28x mais lenta, medida; ver scripts/benchmark_conferencia.py).
+        # Cada entrada é (texto_norm, palavras, palavras_h) — as duas visões
+        # que `bate_grupo_tolerante` usa; `_tokenizar` vem de pncp_service.
+        def _preparar(texto_norm: str):
+            return (texto_norm,
+                    _RE_PALAVRA.findall(texto_norm),
+                    _RE_PALAVRA_HIFEN.findall(texto_norm))
+
+        descricoes = [_preparar(_norm(i.get("descricao"))) for i in itens]
+        # O objeto/título já estão na mão, na própria linha (D1). O título
+        # entra com peso menor que o objeto — é só um resumo do objeto.
+        corpos = [_preparar(_norm(linha.get("objeto"))) for _, linha, _ in pares]
+        titulos = [_preparar(_norm(linha.get("titulo"))) for _, linha, _ in pares]
+
+        def _casa(tt, grupos) -> bool:
+            """Texto já normalizado + palavras pré-tokenizadas (P1)."""
+            texto, palavras, palavras_h = tt
+            return bool(texto) and bate_grupo_tolerante(
+                texto, grupos, palavras=palavras, palavras_h=palavras_h,
+                ja_normalizado=True)
+
         # Oito threads incrementando o mesmo contador perdem atualizações sem
         # a trava, e a barra de progresso trava num número menor que o real.
         with trava:
@@ -243,17 +344,77 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
             progresso(f"Conferindo itens ({atual}/{total})", atual, total)
 
         confirmados = []
-        for molecula, linha, chave in pares:
-            alvo = molecula.split()
-            achou = next((d for d in descricoes
-                          if alvo and all(t in d for t in alvo)), None)
+        # P2 (04/09/2026): `enumerate` traz o índice de graça — o
+        # `pares.index((molecula, linha, chave))` anterior era O(n²) com
+        # comparação de dict inteiro por passo, no ramo mais comum.
+        for idx, (molecula, linha, chave) in enumerate(pares):
+            grupos = grupos_de_uma_molecula(molecula)
+            if not grupos:
+                linha["descricao_item"] = ""
+                linha["confirmado_por"] = "sem_leitura"
+                confirmados.append((chave, linha))
+                continue
+            achou = next((tt[0] for tt in descricoes if _casa(tt, grupos)), None)
             if achou is not None:
                 linha["descricao_item"] = achou[:300]
+                linha["confirmado_por"] = "item"
                 confirmados.append((chave, linha))
-            elif not itens:
-                # Sem itens legíveis não dá para negar nem confirmar; manter
-                # seria repetir o ruído, então descartamos.
-                pass
+            elif itens and not falhou_rede:
+                # Listou e o item NÃO está entre os itens legíveis. Com o D1
+                # ligado, cai para o objeto/título — o edital pode ser da
+                # família dos 3 que não citam a molécula em item nenhum (o
+                # Trodelvy de BARRO/CE). Desligado (C4), descarta como a
+                # Onda 2.6 fazia.
+                if aceita_objeto:
+                    if _casa(corpos[idx], grupos):
+                        linha["descricao_item"] = ""
+                        linha["confirmado_por"] = "objeto"
+                        confirmados.append((chave, linha))
+                        continue
+                    if _casa(titulos[idx], grupos):
+                        linha["descricao_item"] = ""
+                        linha["confirmado_por"] = "objeto"
+                        confirmados.append((chave, linha))
+                        continue
+                # Nem item nem objeto/título: não é o medicamento (a busca é
+                # difusa). Pode descartar.
+                if descartes is not None:
+                    descartes.append({
+                        "numero_controle": linha.get("numero_controle", controle),
+                        "principio_ativo": molecula,
+                        "motivo": "item sem leitura não cita a molécula "
+                                  "e objeto/título também não",
+                    })
+            elif falhou_rede:
+                # Não conseguiu nem listar: mantém o par SEM confirmação em
+                # vez de descartar — o achado veio da busca e custou
+                # requisição; jogá-lo fora por uma falha de rede é o erro que
+                # o conserto 1 da Onda 2.6 eliminou.
+                linha["descricao_item"] = ""
+                linha["confirmado_por"] = "sem_leitura"
+                confirmados.append((chave, linha))
+            else:
+                # listar_itens devolveu [] sem exceção (lista vazia legítima
+                # ou edital sem itens publicados). Com o D1 ligado, o
+                # objeto/título decide; desligado (C4), descarta como hoje.
+                if aceita_objeto:
+                    if _casa(corpos[idx], grupos):
+                        linha["descricao_item"] = ""
+                        linha["confirmado_por"] = "objeto"
+                        confirmados.append((chave, linha))
+                        continue
+                    if _casa(titulos[idx], grupos):
+                        linha["descricao_item"] = ""
+                        linha["confirmado_por"] = "objeto"
+                        confirmados.append((chave, linha))
+                        continue
+                if descartes is not None:
+                    descartes.append({
+                        "numero_controle": linha.get("numero_controle", controle),
+                        "principio_ativo": molecula,
+                        "motivo": "sem itens legíveis e objeto/título não cita "
+                                  "a molécula",
+                    })
         return confirmados
 
     saida: dict = {}
@@ -265,11 +426,12 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
 
 
 def _confirmar_nos_itens(client, candidatos: dict, progresso=None,
-                         max_workers: int = 8) -> dict:
+                         max_workers: int = 8, db=None) -> dict:
     """Atalho para as chaves (edital, molécula) usadas nesta tela."""
     return confirmar_moleculas_nos_itens(
         client, candidatos, edital_de=lambda k: k[0], molecula_de=lambda k: k[1],
-        progresso=progresso, max_workers=max_workers)
+        progresso=progresso, max_workers=max_workers,
+        db_aceita_objeto=(lambda: _aceita_objeto_por_padrao(db)) if db else None)
 
 
 def _partes_do_controle(controle: str):
@@ -284,7 +446,8 @@ def _partes_do_controle(controle: str):
 _COLS = ["numero_controle", "principio_ativo", "titulo", "objeto", "cnpj_orgao",
          "orgao", "unidade", "uasg", "uf", "municipio", "modalidade", "situacao",
          "abertura_proposta", "encerramento_proposta", "data_publicacao",
-         "valor_estimado", "link", "ja_cliente", "ja_fornecemos", "descricao_item"]
+         "valor_estimado", "link", "ja_cliente", "ja_fornecemos", "descricao_item",
+         "confirmado_por"]
 
 
 def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
@@ -333,6 +496,16 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 if progresso:
                     progresso(f"Cancelado em {i - 1}/{len(alvos)}", i - 1, len(alvos))
                 break
+            # API degradada (timeouts/erros em série): aborta com aviso em vez
+            # de queimar ~30s por chamada contra um PNCP instável (03/09/2026).
+            if client.degradado:
+                interrompido = True
+                if progresso:
+                    progresso(
+                        f"{client.falhas_consecutivas} falhas de rede consecutivas — "
+                        f"API do PNCP instável. ABORTADO; tente de novo em alguns minutos.",
+                        i - 1, len(alvos))
+                break
             if progresso:
                 progresso(f"Buscando {m}", i, len(alvos))
             for it in buscar_abertos(client, m, ufs):
@@ -366,17 +539,23 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                     "ja_cliente": 1 if cnpj in clientes else 0,
                     "ja_fornecemos": 1 if (cnpj, m) in pares else 0,
                     "descricao_item": "",
+                    "confirmado_por": "",
                 }
 
         brutos = len(linhas)
+        descartes: list = []
         if confirmar_itens and linhas and not interrompido:
             if progresso:
                 progresso("Conferindo itens dos editais…", len(alvos), len(alvos))
-            linhas = _confirmar_nos_itens(client, linhas, progresso)
+            # Rastro (critério 6): `descartes` entra como lista do chamador —
+            # cada par descartado sai com controle + molécula + motivo.
+            linhas = _confirmar_nos_itens(client, linhas, progresso,
+                                          descartes=descartes, db=db)
 
     r = _persistir(db, list(linhas.values()), len(alvos))
     r["brutos"] = brutos
     r["descartados"] = brutos - len(linhas)
+    r["descartados_detalhe"] = descartes
     r["cancelado"] = interrompido
     return r
 

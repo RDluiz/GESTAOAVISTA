@@ -35,7 +35,8 @@ import pandas as pd
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, _formatar_cnpj,
     classificar_fornecedor, tokens_nossos, raizes_nossas, link_por_controle,
-    pa_ignorado, vocab_ignorado, grupos_de_termos, bate_algum_grupo,
+    pa_ignorado, vocab_ignorado, grupos_de_termos, grupos_de_uma_molecula,
+    bate_algum_grupo,
     verificar_saude_busca,
 )
 
@@ -195,6 +196,10 @@ def _linha(item: dict, molecula: str, clientes: set, pares: set,
         "titulo": str(item.get("title") or "")[:300],
         "objeto": str(item.get("description") or "")[:1000],
         "descricao_item": str(item.get("_descricao_item") or "")[:500],
+        # De onde veio a confirmação: o modo TEXTO/AMPLO não passa pela
+        # conferência; "item" e "objeto" só aparecem nas rodadas que
+        # confirmam (D1, 04/09/2026).
+        "confirmado_por": "",
         "cnpj_orgao": cnpj,
         "orgao": str(item.get("orgao_nome") or ""),
         "unidade": str(item.get("unidade_nome") or ""),
@@ -276,7 +281,11 @@ def buscar_item_origem(molecula: str, numero_controle: str,
         return None
     cnpj, sequencial, ano = m.group(1), m.group(2), m.group(3)
 
-    grupos = grupos_de_termos(molecula)
+    # `grupos_de_uma_molecula`: aqui a molécula chega UMA (vinda do
+    # vocabulário) — a vírgula é parte do nome ("VACINA DENGUE 1, 2, 3 E 4"),
+    # não separador de lista. `grupos_de_termos` (vírgula = OU) é para o
+    # texto livre do filtro da tela.
+    grupos = grupos_de_uma_molecula(molecula)
     if not grupos:
         return None
 
@@ -379,7 +388,9 @@ def buscar_em_aberto(client, molecula: str, ufs: list[str] | None,
             "pagina": pagina, "tam_pagina": tam_pagina,
         }
         if ufs:
-            params["ufs"] = ",".join(ufs)
+            # Lista → parâmetro repetido (`ufs=SP&ufs=RJ`). String única
+            # separada por vírgula devolve 0 na API (medido em 03/09/2026).
+            params["ufs"] = list(ufs)
         try:
             resp = client.session.get("https://pncp.gov.br/api/search/",
                                       params=params, timeout=client.timeout)
@@ -503,7 +514,14 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     alvos = [m for m in (_norm(x) for x in (moleculas or [])) if m and not pa_ignorado(m)]
     if not alvos and fonte != FONTE_DIGITADA:
         alvos = moleculas_de(db, fonte, ufs, limite_moleculas)
-    alvos = alvos[:int(limite_moleculas or MAX_COMBINACOES)]
+    if alvos and not (moleculas or []):
+        # A lista veio da ORIGEM (contratos/prioritários/REME): o limite
+        # protege custo/duração da varredura. Lista DIGITADA (ou colada no
+        # campo de princípio ativo) varre TUDO o que veio — cortar aqui
+        # faria a varredura ignorar em silêncio parte do que o usuário
+        # pediu, e o que não for varrido também não será redescoberto
+        # depois (Omalizumabe × limite de 60 na Paraíba, 03/09/2026).
+        alvos = alvos[:int(limite_moleculas or MAX_COMBINACOES)]
     if not alvos:
         return {"ok": False, "achados": 0,
                 "erro": ("Informe um princípio ativo ou escolha uma origem "
@@ -540,6 +558,21 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 interrompido = True
                 if progresso:
                     progresso(f"Cancelado em {i - 1}/{len(alvos)}", i - 1, len(alvos))
+                break
+            # API degradada (timeouts/erros em série): avisa e aborta em vez
+            # de continuar queimando ~30s por chamada contra um PNCP
+            # instável. O contador zera sozinho quando a API volta (cada
+            # sucesso zera) — rodar de novo quando estabilizar retoma.
+            if client.degradado:
+                abortado = True
+                motivo_aborto = (
+                    f"{client.falhas_consecutivas} falhas de rede consecutivas "
+                    f"(timeouts/erros) — a API do PNCP está instável. "
+                    f"ABORTADO para não gravar resultado parcial enganoso. "
+                    f"Tente de novo em alguns minutos.")
+                logger.error("PROSPECÇÃO ABORTADA: %s", motivo_aborto)
+                if progresso:
+                    progresso(f"ABORTADO: {motivo_aborto}", i, len(alvos))
                 break
             # FURO 1: rodada longa re-verifica o canário sem cache a cada N
             # moléculas — o ok=True cacheado (30 min) não pode cegar a
@@ -600,15 +633,20 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 linhas[(controle, mol, linha["cnpj_orgao"])] = linha
 
         brutos = len(linhas)
+        descartes: list = []
         if confere_depois and linhas:
             if progresso:
                 progresso("Conferindo itens dos editais…", len(alvos), len(alvos))
-            from .oportunidades_service import confirmar_moleculas_nos_itens
+            from .oportunidades_service import (
+                confirmar_moleculas_nos_itens, _aceita_objeto_por_padrao)
             linhas = confirmar_moleculas_nos_itens(
                 client, linhas,
                 # A chave aqui é (edital, molécula, órgão).
                 edital_de=lambda k: k[0], molecula_de=lambda k: k[1],
-                progresso=progresso)
+                progresso=progresso, descartes=descartes,
+                # Interruptor do D1 (portão C4): ligado por padrão, desligado
+                # via app_meta `pncp_conferencia_aceita_objeto` = "0".
+                db_aceita_objeto=(lambda: _aceita_objeto_por_padrao(db)))
 
     # Grava mesmo interrompido: o que já foi baixado custou requisição e é
     # informação boa. Perder isso puniria quem cancelou. (Num aborto por
@@ -618,6 +656,9 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     if confere_depois:
         r["brutos"] = brutos
         r["descartados"] = brutos - len(linhas)
+        # Rastro (critério 6): cada par descartado com controle + molécula +
+        # motivo — "descartou 1 de 1" sem o quê foi o que escondeu o D1.
+        r["descartados_detalhe"] = descartes
     r["moleculas"] = len(alvos)
     r["ufs"] = ufs
     r["fonte"] = fonte
@@ -639,7 +680,7 @@ _COLS = ["numero_controle", "principio_ativo", "tipo", "titulo", "objeto",
          "status", "quantidade", "preco_unitario", "valor_total",
          "data_publicacao", "inicio_vigencia", "fim_vigencia",
          "encerramento_proposta", "link",
-         "ja_cliente", "ja_fornecemos", "contratacao_origem"]
+         "ja_cliente", "ja_fornecemos", "contratacao_origem", "confirmado_por"]
 
 
 def _moleculas_com_historico(db) -> set[str]:
@@ -709,6 +750,9 @@ def _persistir(db, linhas: list[dict]) -> dict:
                     if (l["numero_controle"], l["principio_ativo"], l["cnpj_orgao"])
                     not in conhecidos)
 
+        # O ON CONFLICT atualiza TAMBÉM o `confirmado_por` (via excluded., já
+        # que não é chave): a conferência de hoje pode dizer "item" onde
+        # ontem o modo amplo deixou "".
         marcas = ", ".join("?" * len(_COLS))
         atualiza = ", ".join(f"{c}=excluded.{c}" for c in _COLS
                              if c not in ("numero_controle", "principio_ativo", "cnpj_orgao"))
@@ -851,14 +895,16 @@ def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
     """
     where, params = ["1=1"], []
     if principio_ativo:
-        # Mesma convenção usada em todo o sistema (grupos_de_termos): ","
-        # separa moléculas DIFERENTES (OU) — "PEMBROLIZUMABE, ELTROMBOPAGUE"
-        # tem que trazer achado de qualquer uma das duas. ";"/"+" junta os
-        # ativos de uma combinação num só termo (E). Antes disso era um único
-        # "contém"; com 2+ moléculas no campo o filtro simplesmente não era
-        # aplicado (nenhuma substring bate com "PEMBROLIZUMABE, ELTROMBOPAGUE"
-        # inteiro), e a tela mostrava TODOS os achados da base, de qualquer
-        # molécula — não só as do lote digitado.
+        # `grupos_de_termos` (vírgula = OU) é o contrato CERTO aqui: o campo
+        # recebe TEXTO LIVRE do usuário — "PEMBROLIZUMABE, ELTROMBOPAGUE"
+        # tem que trazer achado de qualquer uma das duas (o botão "Importar
+        # lista" enche o campo com o catálogo inteiro do fabricante). ";"/"+"
+        # junta os ativos de uma combinação num só termo (E). Antes disso era
+        # um único "contém"; com 2+ moléculas no campo o filtro simplesmente
+        # não era aplicado (nenhuma substring bate com "PEMBROLIZUMABE,
+        # ELTROMBOPAGUE" inteiro), e a tela mostrava TODOS os achados da base.
+        # Onde a molécula chega UMA (vocabulário, conferência) o certo é
+        # `grupos_de_uma_molecula` — a vírgula é parte do nome.
         grupos = grupos_de_termos(principio_ativo)
         if grupos:
             ou_partes = []

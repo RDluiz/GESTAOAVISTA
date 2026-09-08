@@ -96,6 +96,29 @@ from urllib3.util.retry import Retry
 
 logger = logging.getLogger(__name__)
 
+# ── Régua única da conferência (D4, 04/09/2026) ──────────────────────────────
+# O cliente do monitor passa a usar a MESMA função que a varredura da aba
+# Prospecção (`bate_grupo_tolerante` sobre `grupos_de_termos` — a terceira
+# cópia da regra, aqui dentro, tinha os três defeitos da conferência: D1 item
+# mudo, D2 grafia GOVITECAN×GOVITECANA, D3 combinação `;`/`+`).
+#
+# Import atrasado de PROPÓSITO, dentro da função que o usa: `services` importa
+# `pncp_api` no bootstrap (reaproveita o cliente), e um import no topo criaria
+# um CICLO (pncp_api → services.pncp_service → pncp_api) — o módulo parcial
+# ainda não teria `ITENS_PAGE_SIZE`. O custo é uma resolução de módulo por
+# tarefa de `enrich_with_itens`, irrelevante frente às requisições HTTP.
+def _grupos_tolerantes():
+    """(grupos_de_uma_molecula, bate_grupo_tolerante) ou (None, None) sem o
+    projeto. `grupos_de_uma_molecula` (não `grupos_de_termos`): o _keyword do
+    MatchMode.ITENS é UMA molécula vinda do vocabulário — a vírgula é parte
+    do nome ("VACINA DENGUE 1, 2, 3 E 4"), não separador de lista."""
+    try:
+        from services.pncp_service import (  # import atrasado: evita ciclo
+            grupos_de_uma_molecula, bate_grupo_tolerante)
+        return grupos_de_uma_molecula, bate_grupo_tolerante
+    except Exception:  # pragma: no cover - monitor instalado isolado
+        return None, None
+
 # ── Constantes verificadas contra a API ──────────────────────────────────────
 DEFAULT_TIMEOUT = 30
 DEFAULT_MAX_RETRIES = 3
@@ -574,6 +597,25 @@ class PNCPClient:
         #: `contexto` é o item da busca quando disponível (o provider com
         #: cache usa para decidir a política de TTL).
         self._itens_provider = itens_provider
+        #: Falhas HTTP consecutivas (timeout/erro de rede). Uma chamada
+        #: bem-sucedida zera. Quando passa de `falhas_para_avisar`, o cliente
+        #: fica `degrado` — a varredura pode avisar o usuário em vez de
+        #: continuar queimando 30s por timeout contra um PNCP instável.
+        self.falhas_consecutivas = 0
+        self.falhas_para_avisar = 5
+
+    def _registrar_falha(self) -> None:
+        """Incrementa o contador de falhas consecutivas (timeout/rede)."""
+        self.falhas_consecutivas += 1
+
+    def _registrar_sucesso(self) -> None:
+        """Uma chamada ok zera o contador — a API voltou a responder."""
+        self.falhas_consecutivas = 0
+
+    @property
+    def degradado(self) -> bool:
+        """True quando a API vem falhando em série — varredura deve avisar."""
+        return self.falhas_consecutivas >= self.falhas_para_avisar
 
     # ── Sessão HTTP ──────────────────────────────────────────────────────
 
@@ -641,11 +683,20 @@ class PNCPClient:
             "tam_pagina": min(tam_pagina, 1000),
         }
         if ufs:
-            params["ufs"] = ",".join(ufs)
+            # Lista → o requests serializa como parâmetro REPETIDO
+            # (`ufs=SP&ufs=RJ`). A API devolve 0 quando as UFs vêm numa string
+            # única separada por vírgula (`ufs=SP,RJ`) — medido em 03/09/2026:
+            # 1 UF = 317 resultados; 2+ UFs em string = total=0; repetido = ok.
+            params["ufs"] = list(ufs)
 
-        resp = self.session.get(f"{self.SEARCH_BASE}/", params=params, timeout=self.timeout)
-        resp.raise_for_status()
-        payload = resp.json()
+        try:
+            resp = self.session.get(f"{self.SEARCH_BASE}/", params=params, timeout=self.timeout)
+            resp.raise_for_status()
+            payload = resp.json()
+        except requests.RequestException:
+            self._registrar_falha()
+            raise
+        self._registrar_sucesso()
         if not isinstance(payload, dict):
             return {"items": [], "total": 0}
         return payload
@@ -673,15 +724,15 @@ class PNCPClient:
         MESMA FORMA: `q` de molécula, vários tipos, UFs e janela longa (não
         precisa ser cara; precisa ser da mesma família — uma página basta).
 
-        O critério continua sendo o CONTRATO: `total > 0` e os campos que o
-        restante do cliente lê. Vale para os DOIS caminhos (prospecção e
-        cruzamentos).
+        O critério continua sendo o CONTRATO: a estrutura (`items` lista,
+        `total` int, campos presentes em pelo menos um item). Vale para os
+        DOIS caminhos (prospecção e cruzamentos). `total=0` por tipo é
+        legítimo (molécula sem aquele tipo de documento) — não é falha.
 
         Devolve {ok, total, campos_ausentes, payload_truncado, erro,
         verificada_em}. `payload_truncado` (só quando falha) existe para o
         log/estado mostrarem o que a API devolveu sem estourar a memória.
         """
-        erro = ""
         # A carga real (buscar da prospecção): q=<molécula>, tipo ESCALAR
         # (a API honra só a última ocorrência — cada tipo é uma requisição),
         # UFs. A data NÃO vai na requisição (nota 2: a API não filtra data no
@@ -691,53 +742,71 @@ class PNCPClient:
         # verde enquanto a rodada perde os outros, medido em 02/09: edital/ata
         # 200 e contrato/empenho ConnectionError no mesmo minuto). Exige que
         # TODOS respondam; qualquer falha (após o retry do cliente) derruba.
+        # q="DIPIRONA" (não "ABATACEPTE"): a molécula de teste precisa TER
+        # resultado na combinação usada — ABATACEPTE com 8 UFs filtra para 0
+        # legitimamente (medido 03/09/2026: 1 UF=46, 8 UFs=0), e o canário
+        # derrubava toda varredura por isso. DIPIRONA é comum em todas as UFs.
         tipos = ("edital", "ata", "contrato", "empenho")
         ufs = ("SP", "RJ", "RS", "DF", "PE", "MG", "BA", "PB")
-        payload = None
+        ausentes: list[str] = []
+        erros_tipos: list[str] = []
+        payloads: list[dict] = []
         for tipo in tipos:
             try:
                 payload = self.search_page(
-                    q="ABATACEPTE", tipo_documento=tipo,
+                    q="DIPIRONA", tipo_documento=tipo,
                     pagina=1, tam_pagina=50, ufs=ufs,
                 )
+                payloads.append(payload)
             except requests.RequestException as exc:
-                erro = f"HTTP: {exc}"
-                payload = None
-                break
-        if payload is None:
+                erros_tipos.append(f"{tipo}: {exc}")
+        if erros_tipos:
             # Algum tipo da carga falhou — a rodada estaria incompleta.
             return {"ok": False, "total": 0, "campos_ausentes": [],
-                    "payload_truncado": "", "erro": erro or "sem resposta",
+                    "payload_truncado": "", "erro": "HTTP: " + "; ".join(erros_tipos),
                     "verificada_em": datetime.now().isoformat(timespec="seconds")}
 
-        ausentes: list[str] = []
-        if not isinstance(payload, dict):
-            return {"ok": False, "total": 0, "campos_ausentes": ["(payload não é objeto)"],
-                    "payload_truncado": "", "erro": "Resposta da /api/search/ não é JSON.",
-                    "verificada_em": datetime.now().isoformat(timespec="seconds")}
-
-        itens = payload.get("items")
-        total = payload.get("total")
-        if not isinstance(itens, list):
-            ausentes.append("items")
-        if not isinstance(total, int) or total <= 0:
-            ausentes.append("total")
-        if isinstance(itens, list):
-            if not itens:
-                ausentes.append("items (vazia)")
-            else:
+        # Estrutura por tipo: `items` lista e `total` int (0 é legítimo —
+        # uma molécula pode não ter ata/empenho). `total<=0` NÃO é falha de
+        # contrato; era o que fazia o canário derrubar varreduras quando o
+        # tipo de teste não tinha resultado (medido 03/09/2026: ABATACEPTE
+        # tem 0 empenhos em qualquer UF).
+        com_item = 0
+        for payload in payloads:
+            if not isinstance(payload, dict):
+                ausentes.append("(payload não é objeto)")
+                continue
+            itens = payload.get("items")
+            total = payload.get("total")
+            if not isinstance(itens, list):
+                ausentes.append("items")
+            if not isinstance(total, int):
+                ausentes.append("total")
+            if isinstance(itens, list) and itens:
+                com_item += 1
+        # Os campos do contrato só podem ser validados onde há item; basta
+        # UM tipo com item (a molécula pode não ter todos os tipos).
+        for payload in payloads:
+            itens = payload.get("items")
+            if isinstance(itens, list) and itens:
                 for campo in self.CAMPOS_CONTRATO_BUSCA[2:]:
                     if campo not in itens[0]:
                         ausentes.append(campo)
+                break
+        if com_item == 0:
+            # Nenhum tipo trouxe item: ou a molécula de teste sumiu do índice
+            # (mudança real) ou a API está devolvendo vazio. Sem item não dá
+            # para validar os campos — falha ruidoso (o antigo "items vazia").
+            ausentes.append("items (vazia em todos os tipos)")
 
         ok = not ausentes
         truncado = ""
         if not ok:
             try:
-                truncado = json.dumps(payload, ensure_ascii=False)[:500]
+                truncado = json.dumps(payloads, ensure_ascii=False)[:500]
             except Exception:
-                truncado = str(payload)[:500]
-        return {"ok": ok, "total": total or 0, "campos_ausentes": ausentes,
+                truncado = str(payloads)[:500]
+        return {"ok": ok, "total": com_item, "campos_ausentes": ausentes,
                 "payload_truncado": truncado,
                 "erro": "" if ok else "Estrutura do contrato da /api/search/ mudou",
                 "verificada_em": datetime.now().isoformat(timespec="seconds")}
@@ -888,6 +957,17 @@ class PNCPClient:
                             continue
                         vistos.add(chave)
                         resultados.append(item)
+                # API degradada (timeouts/erros em série): cancela o resto e
+                # devolve o parcial — o `varrer` aborta com aviso em vez de
+                # queimar minutos em retries contra um PNCP instável.
+                if self.degradado and pendentes:
+                    for f in pendentes:
+                        f.cancel()
+                    logger.warning(
+                        "Busca ABORTADA por degradação da API (%s falhas "
+                        "consecutivas) — devolvendo %s resultado(s) parciais.",
+                        self.falhas_consecutivas, len(resultados))
+                    break
 
         if config.match_mode is MatchMode.ITENS:
             resultados = self.enrich_with_itens(resultados, config, reporter)
@@ -992,6 +1072,7 @@ class PNCPClient:
                 )
                 corpo = resp.json() if resp.status_code == 200 else None
             except (requests.RequestException, ValueError):
+                self._registrar_falha()
                 corpo = None
             if corpo is None:
                 return [], -1
@@ -1021,6 +1102,7 @@ class PNCPClient:
                     timeout=self.timeout,
                 )
             except requests.RequestException as e:
+                self._registrar_falha()
                 logger.warning("Página %s de %s falhou (%s) — devolvendo o "
                                "acumulado (T2.5.1).", pagina, url, e)
                 return [], -1
@@ -1029,7 +1111,9 @@ class PNCPClient:
             if resp.status_code == 400:
                 return [], 0
             if resp.status_code != 200:
+                self._registrar_falha()
                 return None, 0
+            self._registrar_sucesso()
             try:
                 corpo = resp.json()
             except ValueError:
@@ -1060,15 +1144,37 @@ class PNCPClient:
         reporter.drain()
 
         def _tarefa(item: dict) -> None:
+            if self.degradado:
+                # API caindo em série: não queimar mais um timeout por item.
+                item["_itens_total"] = 0
+                item["_itens"] = []
+                return
             produtos = self.listar_itens(
                 item.get("orgao_cnpj", ""), item.get("ano"), item.get("numero_sequencial"),
                 contexto=item)
 
-            alvo = normalize(item.get("_keyword") or "").split()
-            casados = [
-                p for p in produtos
-                if alvo and all(t in normalize(p.get("descricao")) for t in alvo)
-            ]
+            # D4 (04/09/2026): a conferência NÃO é mais a terceira cópia da
+            # regra (normalize + split + all(...)) — o `molecula.split()`
+            # separava só por espaço e quebrava combinações `;`/`+`
+            # (`BUDESONIDA;FUMARATO...` virava o token impossível
+            # `BUDESONIDA;FUMARATO`), e o casamento por substring exata
+            # perdia grafias como `GOVITECAN` × `GOVITECANA`. Agora a régua é
+            # a mesma da aba Prospecção (`bate_grupo_tolerante` sobre
+            # `grupos_de_uma_molecula` — o _keyword é UMA molécula do
+            # vocabulário); os grupos são pré-computados uma vez por
+            # palavra-chave no `_tarefa`, e cada produto é comparado contra
+            # eles.
+            _gd, _bt = _grupos_tolerantes()
+            _keyword = normalize(item.get("_keyword") or "")
+            if _gd is not None and _bt is not None:
+                _grupos = _gd(_keyword)
+                casados = ([p for p in produtos
+                            if _bt(normalize(p.get("descricao")), _grupos)]
+                           if _grupos else [])
+            else:  # pragma: no cover - fallback sem o restante do projeto
+                _alvo = _keyword.split()
+                casados = [p for p in produtos
+                           if _alvo and all(t in normalize(p.get("descricao")) for t in _alvo)]
             item["_itens_total"] = len(produtos)
             item["_itens"] = casados
 
@@ -1103,6 +1209,7 @@ class PNCPClient:
                 return []
             corpo = resp.json()
         except (requests.RequestException, ValueError):
+            self._registrar_falha()
             return []
         if isinstance(corpo, list):
             return corpo
@@ -1176,6 +1283,9 @@ class PNCPClient:
         reporter.drain()
 
         def _tarefa(item: dict) -> None:
+            if self.degradado:
+                # API caindo em série: não queimar mais um timeout por item.
+                return
             cnpj = item.get("orgao_cnpj", "")
             ano = item.get("ano")
             seq = item.get("numero_sequencial")
