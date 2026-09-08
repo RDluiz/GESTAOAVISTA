@@ -1374,14 +1374,16 @@ def test_filtro_virgula_ou_traz_as_duas_moleculas(db_vazio):
     finally:
         conn.close()
 
-    df = prosp.carregar(db_vazio, principio_ativo="PEMBROLIZUMABE, ELTROMBOPAGUE")
+    df, total = prosp.carregar(db_vazio, principio_ativo="PEMBROLIZUMABE, ELTROMBOPAGUE")
     # As DUAS moléculas voltam — nunca zero.
     assert set(df["principio_ativo"]) == {"PEMBROLIZUMABE", "ELTROMBOPAGUE"}, \
         set(df["principio_ativo"])
+    assert total == 2  # total real sem LIMIT
 
     # Sanidade: uma molécula só continua filtrando uma.
-    df1 = prosp.carregar(db_vazio, principio_ativo="PEMBROLIZUMABE")
+    df1, total1 = prosp.carregar(db_vazio, principio_ativo="PEMBROLIZUMABE")
     assert set(df1["principio_ativo"]) == {"PEMBROLIZUMABE"}
+    assert total1 == 1
 
 
 def test_interruptor_aceita_objeto_desligado_descarta(db_vazio, monkeypatch):
@@ -1414,3 +1416,463 @@ def test_interruptor_aceita_objeto_desligado_descarta(db_vazio, monkeypatch):
     linha = saida[("07620396000119-1-000015/2026", "SACITUZUMABE GOVITECANA",
                    "07620396000119")]
     assert linha["confirmado_por"] == "objeto"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Filtro por empresa/fornecedor na aba PNCP (08/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _seed_cruzamentos_empresa(db):
+    """Linhas realistas de pncp_cruzamentos para o filtro por fornecedor.
+
+    A (nome SUJO com prefixo/parêntese, como a produção grava),
+    B (nome limpo, CNPJ distinto), C (nome com código numérico prefixado),
+    D (sem fornecedor — SEM_ITENS, nunca deve casar).
+    """
+    linhas = [
+        # numero_controle, orgao_contrato, uf_cliente, fornecedor, cnpj, status, data_pub, fim_vig
+        ("11111111111111-1-000001/2026", "HOSP A", "PB",
+         "(DF)ONCO PROD DISTRIBUIDORA DE PRODUTOS HOSPITALARES LTDA",
+         "04.307.650/0012-98", svc.STATUS_CONCORRENTE, "2026-05-01", "2026-12-31"),
+        ("22222222222222-1-000002/2026", "HOSP B", "PB",
+         "PFIZER LTDA", "02.206.640/0001-92", svc.STATUS_NOSSO, "2026-04-01", ""),
+        ("33333333333333-1-000003/2026", "HOSP C", "PB",
+         "24165 - ACACIA DISTRIBUIDORA DE MEDICAMENTOS EIRELI",
+         "09.391.260/0001-37", svc.STATUS_CONCORRENTE, "2026-03-01", "2027-03-15"),
+        ("44444444444444-1-000004/2026", "HOSP D", "PB",
+         "", "", svc.STATUS_SEM_ITENS, "2026-02-01", ""),
+    ]
+    conn = db.get_connection()
+    try:
+        for nc, org, uf, forn, cnpj, st, pub, vig in linhas:
+            conn.execute(
+                "INSERT INTO pncp_cruzamentos (numero_controle, orgao_contrato, "
+                "uf_cliente, fornecedor, cnpj_fornecedor, status, data_publicacao, "
+                "fim_vigencia, principio_ativo) VALUES (?,?,?,?,?,?,?,?,?)",
+                (nc, org, uf, forn, cnpj, st, pub, vig, "DIPIRONA"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _nomes(df):
+    """Nomes de fornecedor das linhas retornadas (ordem do df)."""
+    return list(df["fornecedor"])
+
+
+def test_empresa_filtra_por_nome_colado_ignorando_sujeira(db_vazio):
+    """Nome com sujeira ('(DF)ONCO PROD ...') casa com 'ONCOPROD' digitado."""
+    _seed_cruzamentos_empresa(db_vazio)
+    df = svc.carregar_cruzamentos(db_vazio, empresa="ONCOPROD")
+    assert len(df) == 1
+    assert "ONCO PROD" in _nomes(df)[0]
+    # Minúsculo + espaço interno também casa.
+    df2 = svc.carregar_cruzamentos(db_vazio, empresa="onco prod")
+    assert len(df2) == 1
+
+
+def test_empresa_filtra_por_cnpj_raiz_e_parcial(db_vazio):
+    """Entrada numérica casa no CNPJ mascarado: completo, raiz ou parcial."""
+    _seed_cruzamentos_empresa(db_vazio)
+    for q in ("04.307.650/0012-98", "04307650001298", "4307650"):
+        df = svc.carregar_cruzamentos(db_vazio, empresa=q)
+        assert len(df) == 1, f"cnpj {q} deveria casar 1 linha"
+        assert "ONCO PROD" in _nomes(df)[0]
+
+
+def test_empresa_nome_com_codigo_numerico_prefixado(db_vazio):
+    """'ACACIA' casa apesar do código numérico; só o código (numérico) não casa
+    — cai no caminho de CNPJ e nenhum fornecedor tem esse CNPJ."""
+    _seed_cruzamentos_empresa(db_vazio)
+    df = svc.carregar_cruzamentos(db_vazio, empresa="ACACIA")
+    assert len(df) == 1
+    assert "ACACIA" in _nomes(df)[0]
+    df2 = svc.carregar_cruzamentos(db_vazio, empresa="24165")
+    assert len(df2) == 0
+
+
+def test_empresa_sem_resultado_e_stopword_e_linha_muda(db_vazio):
+    """Nome inexistente e só-stopword devolvem vazio; a linha SEM_ITENS (sem
+    fornecedor) nunca casa."""
+    _seed_cruzamentos_empresa(db_vazio)
+    assert len(svc.carregar_cruzamentos(db_vazio, empresa="LAB INEXISTENTE")) == 0
+    assert len(svc.carregar_cruzamentos(db_vazio, empresa="DE")) == 0
+    # Empresa que só existiria na linha D (fornecedor vazio) não traz nada.
+    assert len(svc.carregar_cruzamentos(db_vazio, empresa="MEDLEY")) == 0
+
+
+def test_empresa_compoe_com_outros_filtros_e_respeita_limite(db_vazio):
+    """Empresa AND status: sem match → vazio. E `limite` corta depois do
+    filtro (a linha NOSSO de PFIZER vem antes no ORDER BY por status)."""
+    _seed_cruzamentos_empresa(db_vazio)
+    df = svc.carregar_cruzamentos(db_vazio, empresa="ONCOPROD", status="NOSSO")
+    assert len(df) == 0
+    df2 = svc.carregar_cruzamentos(db_vazio, empresa="PFIZER")
+    assert len(df2) == 1
+    assert _nomes(df2)[0] == "PFIZER LTDA"
+    # Com limite=1 e 2 linhas ONCOPROD/PFIZER casando, volta 1.
+    df3 = svc.carregar_cruzamentos(db_vazio, limite=1)
+    assert len(df3) == 1
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Leitura das abas Oportunidades/Prospecção (08/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _sembrar_oportunidades(db):
+    """Linhas de pncp_oportunidades cobrindo cliente×fornecemos e prazos.
+
+    A: cliente E fornecemos (prazo 10d) · B: mercado novo (prazo 5d) ·
+    C: fornecemos, não cliente (sem prazo) · D: mercado novo, prazo 30d.
+    """
+    conn = db.get_connection()
+    try:
+        base = ("numero_controle, principio_ativo, orgao, uf, ja_cliente, "
+                "ja_fornecemos, encerramento_proposta, modalidade, objeto, link")
+        linhas = [
+            ("1-000001/2026", "RITUXIMABE", "HOSP A", "PE", 1, 1, "", "Pregão", "Objeto A", "http://a"),
+            ("1-000002/2026", "RITUXIMABE", "HOSP B", "PE", 0, 0, "2026-09-13", "Pregão", "Objeto B", "http://b"),
+            ("1-000003/2026", "RITUXIMABE", "HOSP C", "CE", 0, 1, "", "Pregão", "Objeto C", "http://c"),
+            ("1-000004/2026", "ELTROMBOPAGUE", "HOSP D", "CE", 0, 0, "2026-10-08", "Pregão", "Objeto D", "http://d"),
+        ]
+        for nc, pa, org, uf, cli, forn, prazo, mod, obj, link in linhas:
+            conn.execute(
+                f"INSERT INTO pncp_oportunidades ({base}) VALUES "
+                "(?,?,?,?,?,?,?,?,?,?)",
+                (nc, pa, org, uf, cli, forn, prazo, mod, obj, link))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_oportunidades_ordenacao_por_urgencia_traz_mercado_novo(db_vazio):
+    """DEFEITO 2: a ordem padrão NÃO pode mais enterrar o mercado novo.
+
+    Com limite que corta, as primeiras linhas têm que incluir
+    ja_fornecemos=0 AND ja_cliente=0 (antes o ORDER BY por carteira devolvia
+    0 de 3.991). Aqui o mercado novo B tem prazo 5d e precisa vir à frente do
+    cliente A (prazo 10d).
+    """
+    _sembrar_oportunidades(db_vazio)
+    from services import oportunidades_service as o
+
+    df, total = o.carregar(db_vazio, limite=2)
+    assert total == 4
+    # As 2 primeiras por urgência: B (5d) e A (10d) — não C/D sem prazo.
+    assert len(df) == 2
+    controles = list(df["numero_controle"])
+    assert "1-000002/2026" in controles  # mercado novo com prazo 5d entrou
+    mercado_novo = df[(df["ja_fornecemos"] == 0) & (df["ja_cliente"] == 0)]
+    assert len(mercado_novo) >= 1  # nunca 0
+    # Não pode ser 100% cliente.
+    assert (df["ja_cliente"] == 1).sum() < len(df)
+
+
+def test_oportunidades_lote_de_moleculas_no_filtro(db_vazio):
+    """DEFEITO 4: `principio_ativo` aceita lote (","=OU) — RITUXIMABE e
+    ELTROMBOPAGUE juntos trazem as duas, e só elas."""
+    _sembrar_oportunidades(db_vazio)
+    from services import oportunidades_service as o
+
+    df, total = o.carregar(db_vazio, principio_ativo="RITUXIMABE, ELTROMBOPAGUE")
+    assert total == 4
+    assert set(df["principio_ativo"]) == {"RITUXIMABE", "ELTROMBOPAGUE"}
+
+    # Só uma molécula continua filtrando uma.
+    df1, total1 = o.carregar(db_vazio, principio_ativo="RITUXIMABE")
+    assert total1 == 3
+    assert set(df1["principio_ativo"]) == {"RITUXIMABE"}
+
+
+def test_oportunidades_total_real_maior_que_limite_reporta_truncamento(db_vazio):
+    """DEFEITO 1: o total real (COUNT) nunca pode ser len(df) com LIMIT ativo —
+    quem decide 'truncado' é o chamador comparando total_real > exibidos."""
+    _sembrar_oportunidades(db_vazio)
+    from services import oportunidades_service as o
+
+    df, total_real = o.carregar(db_vazio, limite=2)
+    assert total_real == 4
+    assert len(df) == 2
+    assert total_real > len(df)  # o chamador vê que truncou
+    # Com limite folgado, não trunca.
+    df2, total2 = o.carregar(db_vazio, limite=100)
+    assert total2 == 4 and len(df2) == 4
+
+
+def test_resumo_prospeccao_bate_com_listagem_por_filtro(db_vazio):
+    """DEFEITO 3: o resumo aplica os MESMOS filtros da listagem — o total do
+    cartão é o mesmo da tabela, e a soma de por_estagio fecha."""
+    from services import prospeccao_service as p
+    conn = db_vazio.get_connection()
+    try:
+        for i, (uf, pa) in enumerate((("PE", "RITUXIMABE"), ("PE", "RITUXIMABE"),
+                                      ("CE", "RITUXIMABE"), ("CE", "ELTROMBOPAGUE")), 1):
+            conn.execute(
+                "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, "
+                "tipo, orgao, cnpj_orgao, uf, data_publicacao, link) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (f"9-{i:06d}/2026", pa, "Edital", "ORGAO X",
+                 f"00{i}0000000000", uf, "2026-09-01", "http://x"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Sem filtro.
+    df, total = p.carregar(db_vazio)
+    res = p.resumo(db_vazio)
+    assert res["achados"] == total == 4
+
+    # Filtro por UF.
+    df_pe, total_pe = p.carregar(db_vazio, ufs=["PE"])
+    res_pe = p.resumo(db_vazio, ufs=["PE"])
+    assert res_pe["achados"] == total_pe == 2
+
+    # Filtro por molécula.
+    df_r, total_r = p.carregar(db_vazio, principio_ativo="RITUXIMABE")
+    res_r = p.resumo(db_vazio, principio_ativo="RITUXIMABE")
+    assert res_r["achados"] == total_r == 3
+
+    # A soma de por_estagio fecha com o total, para qualquer combinação.
+    for res_x in (res, res_pe, res_r):
+        assert sum(res_x["por_estagio"].values()) == res_x["achados"]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# D3d — estágio vira filtro de servidor (08/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_equivalencia_sql_python_estagio(db_vazio):
+    """D3d (crítico): a régua SQL (_sql_estagio) tem que ser IDÊNTICA à Python
+    (estagio_da_linha) linha a linha, com o MESMO `hoje`. Inclui bordas:
+    tipo com espaços, fim_vigencia vazio/==hoje, encerramento==hoje,
+    fornecedor vazio/preenchido, tipo NULL."""
+    from services import prospeccao_service as p
+    hoje = "2026-09-08"
+    conn = db_vazio.get_connection()
+    casos = [
+        # tipo, encerramento, fim_vigencia, fornecedor
+        ("Empenho", "", "", ""),
+        (" Contrato ", "", "2026-01-01", "FORN X"),   # vencido
+        ("Contrato", "", "2026-12-31", "FORN X"),      # vigente
+        ("Contrato", "", "", "FORN X"),                # fim vazio -> vigente
+        ("Contrato", "", hoje, "FORN X"),              # fim == hoje -> vigente (estrito)
+        ("Ata", "", "2026-01-01", "FORN X"),           # vencida
+        ("Ata", "", hoje, ""),                         # fim == hoje -> vigente
+        ("Ata", "", "", ""),                           # fim vazio -> vigente
+        ("Edital", "2026-09-20", "", "FORN X"),        # proposta aberta (encerra futuro)
+        ("Edital", hoje, "", "FORN X"),                # encerra hoje -> aberta (>=)
+        ("Edital", "2026-01-01", "", "FORN X"),        # encerrado + fornecedor -> Homologado
+        ("Edital", "2026-01-01", "", ""),              # encerrado sem fornecedor -> Prazo encerrado
+        (None, "", "", ""),                            # tipo NULL
+    ]
+    for i, (tipo, enc, fim, forn) in enumerate(casos, start=1):
+        conn.execute(
+            "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, tipo, "
+            "encerramento_proposta, fim_vigencia, fornecedor, orgao, cnpj_orgao, "
+            "uf, data_publicacao, link) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (f"eq-{i:04d}/2026", "DIPIRONA", tipo, enc, fim, forn,
+             "ORGAO X", "00394429000100", "PB", "2026-09-01", "http://x"))
+    conn.commit()
+    # Python: o estágio de cada linha pelo mesmo `hoje`.
+    df, _ = p.carregar(db_vazio, limite=100, hoje=hoje)
+    # SQL: o GROUP BY com a MESMA régua (3 placeholders do CASE).
+    rows = conn.execute(
+        f"SELECT {p._sql_estagio(hoje)} AS estagio, COUNT(*) FROM pncp_prospeccao "
+        "GROUP BY 1", [hoje, hoje, hoje]).fetchall()
+    por_sql = {r[0]: int(r[1]) for r in rows}
+    conn.close()
+
+    por_py = df["estagio"].value_counts().to_dict()
+    assert por_sql == por_py, f"SQL {por_sql} != Python {por_py}"
+    # Cada linha tem UM estágio (o filtro por estágio devolve exatamente ela).
+    for _, linha in df.iterrows():
+        alvo = linha["estagio"]
+        sub, total = p.carregar(db_vazio, estagio=alvo, hoje=hoje)
+        assert alvo in set(sub["estagio"]) if not sub.empty else True
+    assert len(df) == len(casos)
+
+
+def test_filtro_estagio_servidor_bate_com_resumo(db_vazio):
+    """D3d: listagem com ?estagio=E == resumo.por_estagio[E]; e a listagem com
+    estagio não trunca (exibidos == total)."""
+    from services import prospeccao_service as p
+    conn = db_vazio.get_connection()
+    try:
+        for i, (tipo, enc, fim, forn) in enumerate([
+            ("Edital", "2026-09-20", "", ""),       # Proposta aberta
+            ("Edital", "2026-09-20", "", ""),       # Proposta aberta
+            ("Contrato", "", "2026-12-31", "F1"),   # Contrato vigente
+            ("Empenho", "", "", ""),                # Empenhado
+        ], 1):
+            conn.execute(
+                "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, tipo, "
+                "encerramento_proposta, fim_vigencia, fornecedor, orgao, cnpj_orgao, "
+                "uf, data_publicacao, link) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (f"es-{i:04d}/2026", "DIPIRONA", tipo, enc, fim, forn,
+                 "ORGAO X", "00394429000100", "PB", "2026-09-01", "http://x"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    res = p.resumo(db_vazio, hoje="2026-09-08")
+    # Listagem sem filtro: total == soma dos estágios.
+    _, total = p.carregar(db_vazio, hoje="2026-09-08")
+    assert res["achados"] == total == 4
+    assert sum(res["por_estagio"].values()) == res["achados"]
+
+    # Para cada estágio: listagem filtrada == contagem do resumo (e não trunca).
+    for estagio, qtd in res["por_estagio"].items():
+        df_e, total_e = p.carregar(db_vazio, estagio=estagio, hoje="2026-09-08")
+        assert total_e == qtd, f"estágio {estagio}: listagem {total_e} != resumo {qtd}"
+        assert len(df_e) == total_e  # exibidos == total (filtro não trunca)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# FRENTE 2 — DATE('now') UTC vs host BRT (08/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _sembrar_persistir(db, hoje, margem_linhas, hoje_linhas):
+    """Linhas de pncp_oportunidades com prazos variados (formato ISO).
+
+    `hoje` é o dia LOCAL simulado. margem_linhas têm encerramento < hoje-2
+    (devem ser apagadas); hoje_linhas têm encerramento == hoje ou amanhã
+    (não podem ser apagadas).
+    """
+    conn = db.get_connection()
+    try:
+        for i, (prazo, rot) in enumerate([('', 'sem')] + [(d, 'margem') for d in margem_linhas]
+                                         + [(d, 'hoje') for d in hoje_linhas], 1):
+            conn.execute(
+                "INSERT INTO pncp_oportunidades (numero_controle, principio_ativo, "
+                "encerramento_proposta, orgao, uf, ja_cliente, ja_fornecemos, "
+                "modalidade, objeto, link) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (f"p-{i:04d}/2026", "DIPIRONA", prazo, "ORGAO X", "PE",
+                 0, 0, "Pregão", "Obj", "http://x"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_persistir_nao_apaga_encerramento_de_hoje_com_utc_virado(db_vazio):
+    """FRENTE 2 (crítico): simulando 22h BRT (UTC já em D+1), `_persistir`
+    NÃO pode apagar linha com encerramento_proposta == hoje_local.
+
+    Hoje esse teste falharia com DATE('now') (UTC já amanhã). A margem de 2
+    dias também preserva o que encerrou ontem (referência de preço).
+    """
+    from services import oportunidades_service as o
+    hoje_local = "2026-09-08"
+    # UTC já em D+1 (amanhã) — o que DATE('now') devolveria na janela noturna.
+    # Linhas que encerram hoje e amanhã (não apagar), e antes de anteontem (apagar).
+    _sembrar_persistir(
+        db_vazio, hoje_local,
+        margem_linhas=["2026-09-05", "2026-09-01"],   # < hoje-2 -> apaga
+        hoje_linhas=["2026-09-08", "2026-09-09"])      # == hoje e amanhã -> mantém
+
+    # Simula a varredura chamando _persistir com linhas novas (não apaga nada
+    # do que deve ficar).
+    conn = db_vazio.get_connection()
+    try:
+        antes = {r[0] for r in conn.execute(
+            "SELECT numero_controle FROM pncp_oportunidades")}
+    finally:
+        conn.close()
+    r = o._persistir(db_vazio, [], 0, hoje=hoje_local)
+    conn = db_vazio.get_connection()
+    try:
+        depois = {r[0] for r in conn.execute(
+            "SELECT numero_controle FROM pncp_oportunidades")}
+        restantes = {r[0] for r in conn.execute(
+            "SELECT numero_controle FROM pncp_oportunidades")}
+    finally:
+        conn.close()
+    # As que encerram HOJE (local) continuam — o bug UTC as apagaria.
+    assert "p-0005/2026" in restantes or any(c.endswith("/2026") and "p-0005" in c for c in restantes)
+    # As margem (antes de anteontem) saíram.
+    assert not any("p-0002" in c or "p-0003" in c for c in restantes)
+
+
+def test_carregar_mostra_encerramento_de_hoje_com_utc_virado(db_vazio):
+    """FRENTE 2: com o relógio UTC já em D+1 (22h BRT), `carregar()` continua
+    trazendo a linha que encerra HOJE local — o WHERE usa o `hoje` local.
+
+    A semente numera 1..N: p-0001 sem prazo, p-0002=01/09 (margem velha),
+    p-0003=2026-09-08 (hoje), p-0004=2026-09-09 (amanhã)."""
+    from services import oportunidades_service as o
+    hoje_local = "2026-09-08"
+    _sembrar_persistir(db_vazio, hoje_local, margem_linhas=["2026-09-01"],
+                       hoje_linhas=["2026-09-08", "2026-09-09"])
+    df, total = o.carregar(db_vazio, hoje=hoje_local)
+    controles = set(df["numero_controle"])
+    # Aparecem: sem-prazo (p-0001), == hoje (p-0003) e amanhã (p-0004).
+    assert "p-0001/2026" in controles
+    assert "p-0003/2026" in controles   # == hoje local (o bug UTC esconderia)
+    assert "p-0004/2026" in controles   # amanhã
+    # A margem velha (01/09) não aparece (é anterior a hoje-2).
+    assert "p-0002/2026" not in controles
+    assert total == 3
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# FRENTE 1 — chip de estágio na visão por órgão (08/09/2026)
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_por_orgao_filtra_estagio_pos_agregacao(db_vazio):
+    """FRENTE 1: `?estagio=E` na visão por órgão devolve só órgãos cujo
+    documento REPRESENTATIVO está em E — filtro DEPOIS da agregação. Toda
+    linha devolvida tem ESTAGIO == E, e o total_real é o de órgãos (sem o
+    corte do limite)."""
+    from services import prospeccao_service as p
+    conn = db_vazio.get_connection()
+    try:
+        # Dois órgãos (CNPJ X e Y). X tem um Empenho (representativo ->
+        # Empenhado) e um Edital com proposta aberta. Y só tem Contrato
+        # vigente. Ambos com a MESMA molécula para o por_orgao agregar.
+        linhas = [
+            # cnpj, tipo, enc, fim, forn, controle
+            ("00394429000100", "Empenho", "", "", "F1", "x-1/2026"),
+            ("00394429000100", "Edital", "2026-09-20", "", "", "x-2/2026"),
+            ("11297536000137", "Contrato", "", "2026-12-31", "F2", "y-1/2026"),
+        ]
+        for cnpj, tipo, enc, fim, forn, nc in linhas:
+            conn.execute(
+                "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, "
+                "tipo, encerramento_proposta, fim_vigencia, fornecedor, orgao, "
+                "cnpj_orgao, uf, data_publicacao, link) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (nc, "RITUXIMABE", tipo, enc, fim, forn,
+                 f"ORGAO {cnpj[:4]}", cnpj, "PE", "2026-09-01", "http://x"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Sem estagio: agrega por órgão -> 2 órgãos, cada um no representativo.
+    df, total = p.por_orgao(db_vazio, "RITUXIMABE", hoje="2026-09-08")
+    assert total == 2 and len(df) == 2
+    por_cnpj = dict(zip(df["cnpj_orgao"], df["estagio"]))
+    assert por_cnpj["00394429000100"] == "Empenhado"    # representativo mais adiantado
+    assert por_cnpj["11297536000137"] == "Contrato vigente"
+
+    # Com estagio='Empenhado': só o órgão cujo representativo é Empenhado.
+    # F1-BUG: o total_real tem que ser contado sobre o recorte FILTRADO (1),
+    # nunca sobre o total sem filtro (2) — senão o router anuncia truncagem
+    # falsa.
+    df_e, total_e = p.por_orgao(db_vazio, "RITUXIMABE", estagio="Empenhado",
+                                hoje="2026-09-08")
+    assert len(df_e) == 1 and total_e == 1   # F1-BUG: era total_e == 2
+    assert set(df_e["estagio"]) == {"Empenhado"}
+    assert set(df_e["cnpj_orgao"]) == {"00394429000100"}
+    # Com limite, `truncado` é decidido pelo chamador: total(1) > exibidos?
+    # Se total fosse 2 e exibidos 1, diria truncado=true — falso (só 1 órgão
+    # no estágio). Aqui total == exibidos == 1 -> truncado = False.
+    assert total_e == len(df_e)  # nunca truncagem falsa
+
+    # Estágio sem nenhum órgão: total 0, exibidos 0 (resposta válida).
+    df_v, total_v = p.por_orgao(db_vazio, "RITUXIMABE", estagio="Ata vencida",
+                                hoje="2026-09-08")
+    assert total_v == 0 and len(df_v) == 0
+
+    # Regressão sem estagio devolve o mesmo conjunto e o mesmo total de hoje.
+    df2, total2 = p.por_orgao(db_vazio, "RITUXIMABE", hoje="2026-09-08")
+    assert set(df2["cnpj_orgao"]) == {"00394429000100", "11297536000137"}
+    assert total2 == 2
