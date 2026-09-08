@@ -824,15 +824,15 @@ def estagio_da_linha(tipo: str, encerramento: str, fim_vigencia: str,
     return "Prazo encerrado"
 
 
-def _anexar_estagio(df: pd.DataFrame) -> pd.DataFrame:
+def _anexar_estagio(df: pd.DataFrame, hoje: str | None = None) -> pd.DataFrame:
     """Acrescenta `estagio` e `estagio_ordem` ao resultado de uma leitura."""
     if df.empty:
         for c in ("estagio", "estagio_ordem"):
             df[c] = pd.Series(dtype="object" if c == "estagio" else "int64")
         return df
-    hoje = date.today().isoformat()
+    dia = hoje or date.today().isoformat()
     df["estagio"] = [
-        estagio_da_linha(t, e, v, f, hoje)
+        estagio_da_linha(t, e, v, f, dia)
         for t, e, v, f in zip(df.get("tipo", ""), df.get("encerramento_proposta", ""),
                               df.get("fim_vigencia", ""), df.get("fornecedor", ""))
     ]
@@ -871,40 +871,48 @@ def _anexar_capag(db, df: pd.DataFrame) -> pd.DataFrame:
 # Leitura
 # ═════════════════════════════════════════════════════════════════════════════
 
-def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
-             ufs: list[str] | None = None,
-             tipo: str | None = None, apenas_novos: bool = False,
-             excluir_carteira: bool = False,
-             ufs_permitidas: list[str] | None = None,
-             limite: int = 5000,
-             anexar_capag: bool = False) -> pd.DataFrame:
-    """Achados de prospecção, do mais recente para o mais antigo.
+def _sql_estagio(hoje: str) -> str:
+    """Expressão SQL do estágio — tradução LITERAL de `estagio_da_linha`.
 
-    `uf` é o filtro de uma UF só (compatibilidade); `ufs` é a lista de UFs
-    marcadas na tela — o mesmo recorte que a varredura usa, mas aplicado
-    também na LEITURA. Sem isso, marcar duas ou mais UFs só restringia o que
-    a próxima varredura buscava no PNCP; a tabela continuava mostrando achados
-    de UFs não marcadas, que é o oposto do que a marcação promete.
-    `ufs_permitidas` é outra coisa: o teto de UFs que o usuário PODE ver, por
-    setor — `ufs` nunca pode escapar dele.
+    A régua que roda em Python na leitura (data de hoje) precisa ser a MESMA
+    que roda no SQL quando o estágio é filtro de servidor (D3d, 08/09/2026) —
+    duas réguas divergindo é o erro clássico da casa. `hoje` é SEMPRE um
+    parâmetro recebido (nunca DATE('now')): o mesmo valor usado por
+    `_anexar_estagio` na mesma requisição, para não haver bug de virada de
+    meia-noite entre o COUNT e a listagem.
 
-    `anexar_capag=False` por padrão: `resumo()` chama `carregar()` só para
-    contar por estágio e não usa a nota — pedir a tabela CAPAG ali seria
-    trabalho parado. Quem mostra a nota na tela (a listagem "Documento a
-    documento" e `por_orgao()`) pede explicitamente.
+    Atenção à semântica do Python original: string vazia é FALSY, então
+    fim_vigencia='' -> 'Contrato vigente'/'Ata vigente' (não 'encerrado') —
+    o `COALESCE(...,'') <> ''` existe exatamente para reproduzir isso.
+    """
+    return """CASE
+        WHEN TRIM(COALESCE(tipo,'')) = 'Empenho' THEN 'Empenhado'
+        WHEN TRIM(COALESCE(tipo,'')) = 'Contrato' THEN
+          CASE WHEN COALESCE(fim_vigencia,'') <> '' AND fim_vigencia < ?
+               THEN 'Contrato encerrado' ELSE 'Contrato vigente' END
+        WHEN TRIM(COALESCE(tipo,'')) = 'Ata' THEN
+          CASE WHEN COALESCE(fim_vigencia,'') <> '' AND fim_vigencia < ?
+               THEN 'Ata vencida' ELSE 'Ata vigente' END
+        WHEN COALESCE(encerramento_proposta,'') <> ''
+             AND encerramento_proposta >= ? THEN 'Proposta aberta'
+        WHEN COALESCE(fornecedor,'') <> '' THEN 'Homologado'
+        ELSE 'Prazo encerrado' END"""
+
+
+def _where_prospeccao(principio_ativo=None, uf=None, ufs=None, tipo=None,
+                      apenas_novos=False, excluir_carteira=False,
+                      ufs_permitidas=None, estagio=None, hoje=None):
+    """Monta (where_list, params) COMUM à listagem, ao resumo e ao `contar`.
+
+    `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
+    combinação/E). Manter em UM lugar para a contagem dos cartões nunca
+    divergir da listagem (Defeito 3, 08/09/2026).
+
+    `estagio` (D3d) filtra pela MESMA régua do Python via `_sql_estagio` —
+    `hoje` precisa ser passado junto (quem chamar com estagio passa hoje).
     """
     where, params = ["1=1"], []
     if principio_ativo:
-        # `grupos_de_termos` (vírgula = OU) é o contrato CERTO aqui: o campo
-        # recebe TEXTO LIVRE do usuário — "PEMBROLIZUMABE, ELTROMBOPAGUE"
-        # tem que trazer achado de qualquer uma das duas (o botão "Importar
-        # lista" enche o campo com o catálogo inteiro do fabricante). ";"/"+"
-        # junta os ativos de uma combinação num só termo (E). Antes disso era
-        # um único "contém"; com 2+ moléculas no campo o filtro simplesmente
-        # não era aplicado (nenhuma substring bate com "PEMBROLIZUMABE,
-        # ELTROMBOPAGUE" inteiro), e a tela mostrava TODOS os achados da base.
-        # Onde a molécula chega UMA (vocabulário, conferência) o certo é
-        # `grupos_de_uma_molecula` — a vírgula é parte do nome.
         grupos = grupos_de_termos(principio_ativo)
         if grupos:
             ou_partes = []
@@ -931,33 +939,132 @@ def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
     if ufs_permitidas:
         where.append(f"uf IN ({','.join('?' * len(ufs_permitidas))})")
         params += [_norm(u) for u in ufs_permitidas]
-    params.append(int(limite))
+    if estagio:
+        hoje = hoje or date.today().isoformat()
+        # O CASE de `_sql_estagio` tem 3 placeholders (fim_vigencia < ?, < ?,
+        # encerramento >= ?) — todos recebem `hoje`; o ? final é o `= ?` do
+        # estágio pedido. A ordem dos params precisa espelhar a do texto SQL.
+        where.append(f"({_sql_estagio(hoje)}) = ?")
+        params += [hoje, hoje, hoje]
+        params.append(estagio)
+    return where, params
 
+
+def contar(db, principio_ativo=None, uf=None, ufs=None, tipo=None,
+           apenas_novos=False, excluir_carteira=False,
+           ufs_permitidas=None, estagio=None, hoje=None) -> int:
+    """Total REAL de linhas que os filtros alcançam (sem LIMIT)."""
+    where, params = _where_prospeccao(
+        principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
+        apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
     conn = db.get_connection()
     try:
-        df = pd.read_sql_query(f"""
-            SELECT * FROM pncp_prospeccao
-            WHERE {' AND '.join(where)}
-            ORDER BY data_publicacao DESC, valor_total DESC
-            LIMIT ?
-        """, conn, params=params)
+        r = conn.execute(f"SELECT COUNT(*) FROM pncp_prospeccao "
+                         f"WHERE {' AND '.join(where)}", params).fetchone()
+        return int(r[0]) if r else 0
     finally:
         conn.close()
-    df = _anexar_estagio(df)
-    if anexar_capag:
-        df = _anexar_capag(db, df)
-    return df
 
 
-def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
-    """Cartões da aba: quanto há, de quantos órgãos, quanto é mercado novo."""
-    filtro, params = "", []
-    if ufs_permitidas:
-        filtro = f"WHERE uf IN ({','.join('?' * len(ufs_permitidas))})"
-        params = [_norm(u) for u in ufs_permitidas]
+def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
+             ufs: list[str] | None = None,
+             tipo: str | None = None, apenas_novos: bool = False,
+             excluir_carteira: bool = False,
+             ufs_permitidas: list[str] | None = None,
+             limite: int = 5000, anexar_capag: bool = False,
+             estagio: str | None = None, hoje: str | None = None
+             ) -> tuple[pd.DataFrame, int]:
+    """Achados de prospecção, do mais recente para o mais antigo.
+
+    Devolve (df, total_real): `total_real` é o COUNT(*) com os MESMOS filtros,
+    sem o LIMIT — a API precisa dele para nunca mentir sobre o total quando a
+    listagem é cortada (Defeito 1, 08/09/2026).
+
+    `uf` é o filtro de uma UF só (compatibilidade); `ufs` é a lista de UFs
+    marcadas na tela — o mesmo recorte que a varredura usa, mas aplicado
+    também na LEITURA. Sem isso, marcar duas ou mais UFs só restringia o que
+    a próxima varredura buscava no PNCP; a tabela continuava mostrando achados
+    de UFs não marcadas, que é o oposto do que a marcação promete.
+    `ufs_permitidas` é outra coisa: o teto de UFs que o usuário PODE ver, por
+    setor — `ufs` nunca pode escapar dele.
+
+    `anexar_capag=False` por padrão: `resumo()` chama `carregar()` só para
+    contar por estágio e não usa a nota — pedir a tabela CAPAG ali seria
+    trabalho parado. Quem mostra a nota na tela (a listagem "Documento a
+    documento" e `por_orgao()`) pede explicitamente.
+
+    `estagio` (D3d) filtra no servidor pela mesma régua do Python; `hoje`
+    precisa acompanhar (padrão: data de hoje). O `df` retornado já vem sem o
+    estágio filtrado (as linhas são só as do estágio pedido).
+    """
+    where, params = _where_prospeccao(
+        principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
+        apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
+    clausula = " AND ".join(where)
+    dia = (hoje or date.today().isoformat())
 
     conn = db.get_connection()
     try:
+        cur = conn.execute(f"SELECT COUNT(*) FROM pncp_prospeccao "
+                           f"WHERE {clausula}", params)
+        total_real = int(cur.fetchone()[0])
+        params_lim = params + [int(limite)]
+        df = pd.read_sql_query(f"""
+            SELECT * FROM pncp_prospeccao
+            WHERE {clausula}
+            ORDER BY data_publicacao DESC, valor_total DESC
+            LIMIT ?
+        """, conn, params=params_lim)
+    finally:
+        conn.close()
+    df = _anexar_estagio(df, hoje=dia)
+    if anexar_capag:
+        df = _anexar_capag(db, df)
+    return df, total_real
+
+
+def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
+           ufs: list[str] | None = None, tipo: str | None = None,
+           apenas_novos: bool = False, excluir_carteira: bool = False,
+           ufs_permitidas: list[str] | None = None,
+           estagio: str | None = None, hoje: str | None = None) -> dict:
+    """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
+
+    `resumo()` aceita os mesmos filtros de `carregar()` e usa o mesmo
+    `_where_prospeccao`, para o cartão nunca mais anunciar um número e a
+    tabela mostrar outro. O `por_estagio` é calculado sobre o recorte filtrado
+    (D3d): agora via GROUP BY no SQL — não carrega mais 17.737 linhas em
+    pandas só para contar.
+    """
+    where, params = _where_prospeccao(
+        principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
+        apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
+    clausula = " AND ".join(where)
+    dia = (hoje or date.today().isoformat())
+
+    conn = db.get_connection()
+    try:
+        # O `por_estagio` SEM o filtro de estágio (para os chips continuarem
+        # mostrando a contagem de TODOS os estágios do recorte quando um está
+        # ativo — senão o chip ativo vira o único com número).
+        where_sem_estagio, params_sem = _where_prospeccao(
+            principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
+            apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+            ufs_permitidas=ufs_permitidas, estagio=None, hoje=dia)
+        clausula_sem = " AND ".join(where_sem_estagio)
+        # O SELECT do CASE tem 3 placeholders (`hoje`) mesmo sem o filtro de
+        # estágio ativo. No texto SQL eles vêm ANTES dos `?` do WHERE — a
+        # ordem dos binds espelha o texto: primeiro os 3 `hoje`, depois os
+        # filtros.
+        cur = conn.execute(
+            f"SELECT {_sql_estagio(dia)} AS estagio, COUNT(*) "
+            f"FROM pncp_prospeccao WHERE {clausula_sem} GROUP BY 1",
+            [dia, dia, dia] + params_sem)
+        por_estagio = {r[0]: int(r[1]) for r in cur.fetchall()}
+
         r = conn.execute(f"""
             SELECT COUNT(*),
                    COUNT(DISTINCT cnpj_orgao),
@@ -966,16 +1073,12 @@ def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
                    SUM(CASE WHEN ja_fornecemos = 0 THEN 1 ELSE 0 END),
                    SUM(CASE WHEN visto = 0 THEN 1 ELSE 0 END),
                    MAX(data_varredura)
-            FROM pncp_prospeccao {filtro}
+            FROM pncp_prospeccao WHERE {clausula}
         """, params).fetchone()
     except Exception as e:
         return {"erro": str(e), "achados": 0, "orgaos": 0}
     finally:
         conn.close()
-
-    # Contagem por estágio: calculada aqui porque depende da data de hoje.
-    df = carregar(db, ufs_permitidas=ufs_permitidas, limite=50000)
-    por_estagio = (df["estagio"].value_counts().to_dict() if not df.empty else {})
 
     return {
         "achados": r[0] or 0,
@@ -992,16 +1095,38 @@ def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
 
 
 def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
-              ufs: list[str] | None = None, limite: int = 500) -> pd.DataFrame:
+              ufs: list[str] | None = None, limite: int = 500,
+              estagio: str | None = None,
+              hoje: str | None = None) -> tuple[pd.DataFrame, int]:
     """Um resumo por órgão: é a leitura que responde 'quem compra isto'.
 
     O estágio mostrado é o do documento MAIS ADIANTADO daquele órgão — se já
     existe empenho, saber que também existiu um edital não muda nada.
+
+    Devolve (df, total_real): o total de ÓRGÃOS que o filtro alcança (sem o
+    corte do `limite`) — mesmo contrato das outras listagens (Frente 1,
+    08/09/2026).
+
+    `estagio` significa "órgãos cujo documento REPRESENTATIVO está em E" — o
+    filtro é aplicado DEPOIS da agregação, sobre a coluna `estagio` da linha
+    do órgão. Filtrar ANTES ("órgãos que têm algum documento em E") mudaria
+    qual documento representa o órgão e faria a coluna ESTAGIO da tabela
+    mostrar um valor diferente do chip clicado — o defeito que esta frente
+    fecha. Por isso a primeira semântica, nunca a segunda.
     """
-    df = carregar(db, principio_ativo=principio_ativo, ufs=ufs,
-                  ufs_permitidas=ufs_permitidas, limite=20000, anexar_capag=True)
+    df, total_docs = carregar(db, principio_ativo=principio_ativo, ufs=ufs,
+                              ufs_permitidas=ufs_permitidas, limite=20000,
+                              anexar_capag=True, hoje=hoje)
+    # Endurecimento (F1-BUG, baixa prioridade): a agregação roda sobre até
+    # 20.000 documentos; se a molécula passar disso, estaríamos agregando dado
+    # truncado sem sinalizar. Inalcançável hoje (17.737 linhas na base toda),
+    # mas é a regra 1 violada por dentro — avisa em vez de calar.
+    if total_docs > 20000:
+        logger.warning("por_orgao(%s): %s documentos excedem o teto interno de "
+                       "20000 — agregação sobre recorte truncado.",
+                       principio_ativo, total_docs)
     if df.empty:
-        return df
+        return df, 0
 
     # Ordena pelo estágio mais adiantado e, dentro dele, pelo mais recente: o
     # `first` de cada agregação passa a ser sempre o documento que representa

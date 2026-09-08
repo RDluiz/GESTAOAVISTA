@@ -36,8 +36,29 @@ def _ufs_do_pedido(pedidas, permitidas):
 
 
 @router.get("/resumo")
-def resumo(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    return _svc().resumo(backend.db, get_user_ufs(current_user))
+def resumo(
+    principio_ativo: str = Query(None),
+    uf: str = Query(None),
+    ufs: str = Query(None, description="Várias UFs separadas por vírgula — sobrepõe `uf`"),
+    tipo: str = Query(None, description="Edital | Ata | Contrato | Empenho"),
+    apenas_novos: bool = Query(False),
+    excluir_carteira: bool = Query(False, description="Esconde onde já fornecemos"),
+    estagio: str = Query(None, description="Filtra pelo estágio (régua do servidor): Proposta aberta | Prazo encerrado | Homologado | Ata vigente | Ata vencida | Contrato vigente | Contrato encerrado | Empenhado"),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Cartões — sobre o MESMO recorte da listagem (filtros aplicados).
+
+    O `por_estagio` é calculado SEM o filtro de estágio ativo (para os chips
+    continuarem mostrando todos os estágios do recorte quando um está ativo).
+    """
+    ufs_permitidas = get_user_ufs(current_user)
+    ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
+    return _svc().resumo(backend.db, principio_ativo=principio_ativo, uf=uf,
+                         ufs=ufs_lista, tipo=tipo, apenas_novos=apenas_novos,
+                         excluir_carteira=excluir_carteira,
+                         ufs_permitidas=ufs_permitidas,
+                         estagio=estagio)
 
 
 @router.get("/")
@@ -48,6 +69,7 @@ def listar(
     tipo: str = Query(None, description="Edital | Ata | Contrato | Empenho"),
     apenas_novos: bool = Query(False),
     excluir_carteira: bool = Query(False, description="Esconde onde já fornecemos"),
+    estagio: str = Query(None, description="Filtra pelo estágio (régua do servidor)"),
     limite: int = Query(5000, ge=1, le=20000),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
@@ -55,13 +77,18 @@ def listar(
     """Achados de prospecção, do mais recente para o mais antigo."""
     try:
         ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
-        df = _svc().carregar(
+        df, total_real = _svc().carregar(
             backend.db, principio_ativo=principio_ativo, uf=uf, ufs=ufs_lista, tipo=tipo,
             apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
-            ufs_permitidas=get_user_ufs(current_user), limite=limite, anexar_capag=True)
+            ufs_permitidas=get_user_ufs(current_user), limite=limite,
+            anexar_capag=True, estagio=estagio)
+        registros = df.fillna("").to_dict(orient="records")
         if df.empty:
-            return {"total": 0, "achados": []}
-        return {"total": len(df), "achados": df.fillna("").to_dict(orient="records")}
+            return {"total": 0, "exibidos": 0, "truncado": False,
+                    "limite": limite, "achados": []}
+        return {"total": total_real, "exibidos": len(df),
+                "truncado": total_real > len(df), "limite": limite,
+                "achados": registros}
     except Exception as e:
         logger.exception("Erro ao listar prospecção")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
