@@ -23,6 +23,7 @@ import re
 import sys
 import json
 import random
+import hashlib
 import unicodedata
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -85,7 +86,11 @@ def _diag(n: str) -> bool:
 
 
 def main():
+    # T4.0 (Onda 4): hash de reprodutibilidade sobre as linhas impressas —
+    # o conjunto que a exclusão D2 REALMENTE remove é o lado perigoso
+    # (falso negativo invisível); a amostra precisa conferir com o rótulo.
     rng = random.Random(20260831)
+    h = hashlib.md5()
     conn = db.get_connection()
     try:
         # 1) corpus do cache (onde o casamento roda).
@@ -120,7 +125,10 @@ def main():
         if removidas:
             print(f"  amostra 20 (seed 20260831):")
             for d in rng.sample(removidas, min(20, len(removidas))):
-                print(f"    {d[:110]!r}")
+                s = f"    {d[:110]!r}"
+                print(s)
+                h.update(s.encode("utf-8", "replace"))
+    print(f"\nREPRO_HASH (md5 das linhas de amostra acima): {h.hexdigest()}")
 
 
 if __name__ == "__main__":

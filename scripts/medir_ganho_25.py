@@ -250,17 +250,36 @@ def main():
         print(f"  {k:12} {cont[k]:6}")
     print(f"  componente (primeiro ativo): {cont_primeiro}")
 
+    # ── T4.0 (Onda 4): hash de reprodutibilidade sobre as MESMAS linhas
+    # impressas. A amostra de cada faixa sustenta uma decisão do desenho;
+    # o md5 das linhas exibidas prova que a rotulagem confere com o que o
+    # script reporta (defeito 1 da auditoria de 03/09).
+    import hashlib
+    h = hashlib.md5()
+
     rng = random.Random(20260831)
-    print(f"\namostra 20 de NOVAS (seed 20260831):")
+    def _linha(s):
+        h.update(s.encode("utf-8", "replace"))
+
+    print(f"\namostra 20 de NOVAS (seed 20260831) — faixa ADOTADA; revalidar:")
     for mol, desc in rng.sample(pares["nova"], min(20, len(pares["nova"]))):
-        print(f"  {mol[:48]:50} | {desc[:80]}")
-    print(f"\namostra 10 de RELACIONADA:")
+        s = f"  {mol[:48]:50} | {desc[:80]}"
+        print(s)
+        _linha(s)
+    print(f"\namostra 10 de RELACIONADA (seed 20260831) — faixa ADOTADA; "
+          f"revalidar:")
     for mol, desc in rng.sample(pares["relacionada"], min(10, len(pares["relacionada"]))):
-        print(f"  {mol[:48]:50} | {desc[:80]}")
-    print(f"\namostra 20 de COMPONENTE (mol | descricao | componente casado):")
+        s = f"  {mol[:48]:50} | {desc[:80]}"
+        print(s)
+        _linha(s)
+    print(f"\namostra 20 de COMPONENTE (mol | descricao | componente casado) "
+          f"— faixa SEPARADA; revalidar:")
     for mol, desc, comp in rng.sample(pares["componente"],
                                       min(20, len(pares["componente"]))):
-        print(f"  {mol[:48]:50} | {desc[:58]:60} | {comp[:30]}")
+        s = f"  {mol[:48]:50} | {desc[:58]:60} | {comp[:30]}"
+        print(s)
+        _linha(s)
+    print(f"\nREPRO_HASH (md5 das linhas de amostra acima): {h.hexdigest()}")
 
 
 if __name__ == "__main__":

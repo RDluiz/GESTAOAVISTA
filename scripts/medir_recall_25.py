@@ -42,6 +42,7 @@ import os
 import sys
 import json
 import random
+import hashlib
 
 _RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _RAIZ not in sys.path:
@@ -233,12 +234,35 @@ def main():
     for k, v in regras.most_common():
         print(f"    {k:11} {v:5}  ({100*v/max(len(candidatos),1):.1f}%)")
 
+    # ── T4.0 (Onda 4): amostras POR DECISÃO + prova de reprodutibilidade ──
+    # O sorteio único de 30 misturava as faixas e não dava a cada decisão
+    # (REJEITAR COMBINACAO/PARCIAL/RAIZ8) uma leitura limpa. Sortear por
+    # faixa com a MESMA semente, sobre a lista que o `sorted()` em `cands`
+    # já deixou em ordem estável (defeito 1 da auditoria de 03/09): a mesma
+    # execução devolve a mesma amostra, e o REPRO_HASH final prova.
+    por_faixa = {}
+    for mol, desc, regra in candidatos:
+        por_faixa.setdefault(regra, []).append((mol, desc))
+
+    repro = []
     rng = random.Random(20260831)
-    amostra = rng.sample(candidatos, min(30, len(candidatos)))
-    print(f"\n{len(amostra)} casos (amostra ALEATORIA, seed 20260831):")
-    for mol, desc, regra in amostra:
-        d = desc if len(desc) <= 120 else desc[:117] + "..."
-        print(f"{mol}  |  {d}  |  {regra}")
+    for regra in ("COMBINACAO", "PARCIAL", "RAIZ8"):
+        linhas = por_faixa.get(regra, [])
+        n = min(10, len(linhas))
+        amostra = rng.sample(linhas, n)
+        print(f"\namostra {n} de {regra} (seed 20260831) — faixa "
+              f"REJEITADA em 31/08; revalidar:")
+        for mol, desc in amostra:
+            d = desc if len(desc) <= 120 else desc[:117] + "..."
+            linha = f"{mol}  |  {d}"
+            repro.append(linha)
+            print(f"  {linha}")
+
+    h = hashlib.md5()
+    for linha in repro:
+        h.update(linha.encode("utf-8", "replace"))
+    print(f"\nREPRO_HASH (md5 das {len(repro)} linhas de amostra acima): "
+          f"{h.hexdigest()}")
 
 
 if __name__ == "__main__":
