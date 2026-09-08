@@ -753,6 +753,36 @@ def _filtrar_por_cliente(db, df: pd.DataFrame, cliente: str) -> pd.DataFrame:
     return df[cnpjs.isin(resolvidos)] if resolvidos else df.iloc[0:0]
 
 
+#: Palavras que não ajudam a decidir o fornecedor — ignoradas no filtro por
+#: empresa (o usuário pode colar o nome inteiro com "DE/DA/DO" variando).
+EMPRESA_STOPWORDS = frozenset(
+    {"A", "E", "DE", "DA", "DO", "DAS", "DOS", "EM", "AS", "OS", "AO"})
+
+
+def _filtrar_por_empresa(df: pd.DataFrame, empresa: str) -> pd.DataFrame:
+    """Achados cujo fornecedor (vencedor) casa com o que foi digitado.
+
+    O nome gravado é SUJO ("(DF)ONCO PROD DISTRIBUIDORA DE...", "24165 -
+    ACACIA..."), então o casamento é por `_ident()` (letras/dígitos contínuos):
+    "ONCOPROD" e "ONCO PROD" casam com o mesmo fornecedor. Entrada só numérica
+    (>= 4 dígitos) casa por substring no CNPJ mascarado (limpo). Sem match,
+    devolve vazio — nunca levanta.
+    """
+    bruto = (empresa or "").strip()
+    if not bruto or df.empty:
+        return df
+    digitos = _so_digitos(bruto)
+    if digitos and len(digitos) >= 4 and re.fullmatch(r"[0-9./\- ]+", bruto):
+        cnpjs = df["cnpj_fornecedor"].map(_so_digitos)
+        return df[cnpjs.str.contains(digitos, regex=False, na=False)]
+    tokens = [t for t in re.split(r"[^A-Z0-9]+", _norm(bruto))
+              if len(t) > 1 and t not in EMPRESA_STOPWORDS]
+    if not tokens:
+        return df.iloc[0:0]
+    idents = df["fornecedor"].map(_ident)
+    return df[[all(t in i for t in tokens) for i in idents]]
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # 1. ALVOS — o que monitorar, extraído da tabela de contratos
 # ═════════════════════════════════════════════════════════════════════════════
@@ -2437,8 +2467,16 @@ def carregar_cruzamentos(
     tipo: str | None = None,
     ufs_permitidas: list[str] | None = None,
     limite: int = 5000,
+    empresa: str | None = None,
 ) -> pd.DataFrame:
-    """Achados gravados, prontos para a tabela da aba PNCP."""
+    """Achados gravados, prontos para a tabela da aba PNCP.
+
+    `empresa` (nome ou CNPJ do fornecedor vencedor) filtra a LISTAGEM do que
+    já foi coletado — não participa da varredura, que é por UF/princípio/
+    cliente. O nome gravado é sujo, então o corte é feito em pandas via
+    `_filtrar_por_empresa` (não por LIKE no SQL); a tabela é pequena
+    (~4.3k linhas) e, sem `empresa`, o caminho atual fica inalterado.
+    """
     where = ["numero_controle <> ''"]
     params: list = []
 
@@ -2477,19 +2515,28 @@ def carregar_cruzamentos(
         where.append(f"uf_cliente IN ({marcas})")
         params += [_norm(u) for u in ufs_permitidas]
 
+    tem_empresa = bool((empresa or "").strip())
+    # Com `empresa`, o LIMIT sai do SQL: o filtro por fornecedor acontece em
+    # pandas (nome sujo), depois do SELECT já ordenado; o limite é reaplicado
+    # via head(). Sem `empresa`, o caminho continua byte a byte o de antes.
     sql = f"""
         SELECT * FROM pncp_cruzamentos
         WHERE {' AND '.join(where)}
         ORDER BY CASE status WHEN 'ABERTO' THEN 0 WHEN 'CONCORRENTE' THEN 1
                              WHEN 'INDEFINIDO' THEN 2 ELSE 3 END,
                  data_publicacao DESC
-        LIMIT ?
+        {'' if tem_empresa else 'LIMIT ?'}
     """
-    params.append(int(limite))
+    if not tem_empresa:
+        params.append(int(limite))
 
     conn = db.get_connection()
     try:
-        return pd.read_sql_query(sql, conn, params=params)
+        df = pd.read_sql_query(sql, conn, params=params)
+        if tem_empresa:
+            df = _filtrar_por_empresa(df, empresa)
+            df = df.head(int(limite))
+        return df
     finally:
         conn.close()
 

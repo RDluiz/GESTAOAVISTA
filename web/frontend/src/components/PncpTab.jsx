@@ -118,7 +118,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   const [error, setError]     = useState('')
   const [achado, setAchado]   = useState(null)
 
-  const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', cliente: '', status: '', tipo: '' })
+  const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', cliente: '', status: '', tipo: '', empresa: '' })
   const [config, setConfig]   = useState({
     dias: 365, limite: 50, incluir_vencedor: true, escopo: 'recentes', precisao: 'amplo',
     fora_da_carteira: false,
@@ -138,6 +138,9 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
     if (filtros.cliente)         params.cliente = filtros.cliente.trim()
     if (filtros.status)          params.status = filtros.status
     if (filtros.tipo)            params.tipo = filtros.tipo
+    // Empresa filtra SÓ a listagem (fornecedor do que já coletamos) — nunca
+    // vai para a varredura, que é por UF/princípio ativo/cliente.
+    if (filtros.empresa)         params.empresa = filtros.empresa.trim()
 
     Promise.all([getCruzamentos(params), getResumoPncp()])
       .then(([cruz, res]) => {
@@ -397,6 +400,15 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
               placeholder="Nome, CNPJ ou UASG…"
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-52 focus:ring-2 focus:ring-brand-500 outline-none" />
             <p className="text-[10px] text-gray-400 mt-0.5">{rotuloCliente}</p>
+          </div>
+          <div title="Filtra os achados JÁ gravados pelo fornecedor vencedor (nome ou CNPJ). Não afeta a varredura — ela é por princípio ativo/cliente/UF.">
+            <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">
+              Empresa / Fornecedor
+            </label>
+            <input value={filtros.empresa} onChange={e => setF('empresa', e.target.value)}
+              placeholder="Ex: ONCOPROD, PFIZER…"
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-52 focus:ring-2 focus:ring-brand-500 outline-none" />
+            <p className="text-[10px] text-gray-400 mt-0.5">Filtra a listagem — não a varredura</p>
           </div>
           <div>
             <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">Período (dias)</label>
