@@ -124,9 +124,17 @@ export default function ProspeccaoTab() {
 
   useEffect(() => {
     api.get('/prospeccao/ufs').then(r => setUfsDisp(r.data.ufs ?? [])).catch(() => setUfsDisp([]))
-    carregar()
     return () => clearInterval(timerRef.current)
   }, [])
+
+  // Filtro de tela é ESTADO; a busca é EFEITO desse estado. Nunca
+  // `setState(...)` seguido de `carregar()` no mesmo handler — o `setState` é
+  // assíncrono e o `carregar()` leria o valor ANTIGO da closure (stale
+  // closure: o chip acendia mas o parâmetro nunca chegava ao servidor).
+  // Este efeito cobre o primeiro render (o mount NÃO chama mais `carregar()`
+  // acima — senão seriam duas rodadas) e toda mudança de filtro de estágio ou
+  // de "esconder carteira".
+  useEffect(() => { carregar() }, [filtros.estagio, filtros.excluir_carteira])
 
   // A faixa de truncamento reflete a visão ativa: a listagem de documentos
   // (itens) e o agregado por órgão têm totais/limites próprios (Frente 1).
@@ -390,9 +398,9 @@ export default function ProspeccaoTab() {
   }, [itens])
 
   // A visão por órgão agrupa os documentos de um CNPJ (o estágio da linha é o
-  // do documento mais adiantado). O filtro de estágio NÃO se aplica aqui — a
-  // agregação vem de /por_orgao, sem o recorte por estágio; manter o filtro
-  // client-side sobre o agregado mostraria um número que não reflete a tabela.
+  // do documento mais adiantado). O filtro de estágio já vem aplicado no
+  // servidor (/por_orgao?estagio=...) — este useMemo NÃO re-filtra por estágio
+  // (só pelo "esconder carteira", que é client-side sobre o agregado).
   const linhasOrgaos = useMemo(() => orgaos
     .filter(o => !filtros.excluir_carteira || !o.ja_fornecemos)
     .map(o => ({
@@ -874,9 +882,10 @@ export default function ProspeccaoTab() {
             Situação atual — clique para filtrar
           </p>
           <div className="flex flex-wrap gap-2">
-            {/* D3d: o estágio é filtro de servidor — clicar no chip recarrega
-                (a contagem de TODOS os estágios vem do /resumo sem o filtro). */}
-            <button onClick={() => { setFiltros(f => ({ ...f, estagio: '' })); carregar() }}
+            {/* O clique SÓ muda o estado; quem busca é o useEffect que observa
+                filtros.estagio (nunca chamar carregar() aqui — setState é
+                assíncrono e carregar() leria o valor antigo da closure). */}
+            <button onClick={() => setFiltros(f => ({ ...f, estagio: '' }))}
               className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
                 !filtros.estagio ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200'
               }`}>todos</button>
@@ -884,7 +893,7 @@ export default function ProspeccaoTab() {
               const e = ESTAGIOS[nome] || {}
               const ativo = filtros.estagio === nome
               return (
-                <button key={nome} onClick={() => { setFiltros(f => ({ ...f, estagio: ativo ? '' : nome })); carregar() }}
+                <button key={nome} onClick={() => setFiltros(f => ({ ...f, estagio: ativo ? '' : nome }))}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
                     ativo ? 'ring-2 ring-brand-400 ' : ''}${e.cor || 'bg-gray-100 text-gray-600 border-gray-200'}`}>
                   <CircleDot size={10} className={e.ponto} />{nome}
@@ -905,7 +914,7 @@ export default function ProspeccaoTab() {
           <span className="flex items-center gap-2">
             <AlertTriangle size={15} className="flex-shrink-0" />
             Mostrando {meta.exibidos.toLocaleString('pt-BR')} de {meta.total.toLocaleString('pt-BR')}.
-            Refine o filtro ou aumente o limite.
+            Refine o filtro, ou aumente o limite e clique em Filtrar.
           </span>
         </div>
       )}
