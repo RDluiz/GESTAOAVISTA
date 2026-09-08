@@ -703,16 +703,18 @@ export default function ProspeccaoTab() {
               className="rounded border-gray-300" />
             Conferir itens
           </label>
-          <button onClick={carregar} disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition">
-            <Search size={14} /> Filtrar
-          </button>
+          {/* Limite pertence ao grupo de LEITURA — junto dos filtros, antes do
+              Filtrar (não colado no botão de varredura). */}
           <div title="Linhas carregadas por vez — a base pode ser maior; a faixa âmbar avisa quando a listagem corta.">
             <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">Limite</label>
             <input type="number" min={500} max={20000} step={500} value={limite}
               onChange={e => setLimite(Number(e.target.value) || 5000)}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-24 focus:ring-2 focus:ring-brand-500 outline-none" />
           </div>
+          <button onClick={carregar} disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition">
+            <Search size={14} /> Filtrar
+          </button>
           <button onClick={limpar} disabled={limpando || varredura?.rodando || !resumo?.achados}
             title={busca.molecula.trim()
               ? `Apaga só os achados de "${busca.molecula.trim()}"`
@@ -721,19 +723,27 @@ export default function ProspeccaoTab() {
             {limpando ? <RefreshCw size={14} className="animate-spin" /> : <Trash2 size={14} />}
             {limpando ? 'Limpando…' : busca.molecula.trim() ? 'Limpar esta molécula' : 'Limpar tudo'}
           </button>
-          {varredura?.rodando ? (
-            <button onClick={cancelar} disabled={varredura?.cancelar}
-              title="Para na próxima molécula. O que já foi encontrado é gravado."
-              className="flex items-center gap-2 px-5 py-2 bg-red-600 text-white text-sm rounded-lg hover:bg-red-700 transition disabled:opacity-60">
-              <StopCircle size={14} />
-              {varredura?.cancelar ? 'Parando…' : 'Cancelar'}
-            </button>
-          ) : (
-            <button onClick={varrer}
-              className="flex items-center gap-2 px-5 py-2 bg-brand-600 text-white text-sm rounded-lg hover:bg-brand-700 transition">
-              <Compass size={14} /> Varrer PNCP
-            </button>
-          )}
+
+          {/* Bloco de VARREDURA no PNCP — separado visualmente dos filtros de
+              leitura para um clique aqui não ser confundido com "Filtrar". */}
+          <div className="ml-auto flex items-end gap-2 border-l border-gray-200 pl-4">
+            <div className="mr-1 hidden sm:block text-[10px] text-gray-400 uppercase tracking-wide self-center pr-1">
+              Buscar no PNCP
+            </div>
+            {varredura?.rodando ? (
+              <button onClick={cancelar} disabled={varredura?.cancelar}
+                title="Para na próxima molécula. O que já foi encontrado é gravado."
+                className="flex items-center gap-2 px-5 py-2 bg-red-600 text-white text-sm rounded-lg hover:bg-red-700 transition disabled:opacity-60">
+                <StopCircle size={14} />
+                {varredura?.cancelar ? 'Parando…' : 'Cancelar'}
+              </button>
+            ) : (
+              <button onClick={varrer}
+                className="flex items-center gap-2 px-5 py-2 bg-brand-600 text-white text-sm rounded-lg hover:bg-brand-700 transition">
+                <Compass size={14} /> Varrer PNCP
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Origem das moléculas — evita digitar uma a uma quando a pergunta é

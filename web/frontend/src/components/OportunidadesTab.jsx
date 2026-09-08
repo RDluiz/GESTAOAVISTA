@@ -291,18 +291,25 @@ export default function OportunidadesTab() {
               onChange={e => setFiltros(f => ({ ...f, apenas_clientes: e.target.checked }))} className="rounded" />
             Só onde já sou cliente
           </label>
-          <button onClick={carregar} disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition disabled:opacity-50">
-            <Search size={14} /> Filtrar
-          </button>
+          {/* Limite pertence ao grupo de LEITURA — vem junto dos filtros,
+              antes do Filtrar (não colado no botão de varredura). */}
           <div title="Linhas carregadas por vez — a base pode ser maior; a faixa âmbar avisa quando a listagem corta.">
             <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">Limite</label>
             <input type="number" min={100} max={20000} step={500} value={limite}
               onChange={e => setLimite(Number(e.target.value) || 2000)}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-24 focus:ring-2 focus:ring-brand-500 outline-none" />
           </div>
+          <button onClick={carregar} disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition disabled:opacity-50">
+            <Search size={14} /> Filtrar
+          </button>
 
-          <div className="ml-auto flex items-end gap-2">
+          {/* Bloco de VARREDURA no PNCP — separado visualmente dos filtros de
+              leitura para um clique aqui não ser confundido com "Filtrar". */}
+          <div className="ml-auto flex items-end gap-2 border-l border-gray-200 pl-4">
+            <div className="mr-1 hidden sm:block text-[10px] text-gray-400 uppercase tracking-wide self-center pr-1">
+              Buscar no PNCP
+            </div>
             {fonte?.fonte !== 'prioritarios' && (
               <label className="flex items-center gap-2 text-xs text-gray-600 pb-2"
                      title="Restringe às moléculas com contrato nos últimos 24 meses. Só se aplica quando não há lista de prioritários.">
@@ -351,7 +358,7 @@ export default function OportunidadesTab() {
           <span className="flex items-center gap-2">
             <AlertTriangle size={15} className="flex-shrink-0" />
             Mostrando {meta.exibidos.toLocaleString('pt-BR')} de {meta.total.toLocaleString('pt-BR')}.
-            Refine o filtro ou aumente o limite.
+            Refine o filtro, ou aumente o limite e clique em Filtrar.
           </span>
         </div>
       )}
