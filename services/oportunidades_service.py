@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable
 
 import pandas as pd
@@ -31,6 +31,7 @@ import pandas as pd
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, link_por_controle,
     pa_ignorado, verificar_saude_busca, _RE_PALAVRA, _RE_PALAVRA_HIFEN,
+    grupos_de_termos,
 )
 
 logger = logging.getLogger("oncoprod.oportunidades")
@@ -560,17 +561,31 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     return r
 
 
-def _persistir(db, linhas: list[dict], qtd_moleculas: int) -> dict:
-    """Grava preservando `primeira_vez_em` e o que já foi lido."""
+def _persistir(db, linhas: list[dict], qtd_moleculas: int,
+               hoje: str | None = None) -> dict:
+    """Grava preservando `primeira_vez_em` e o que já foi lido.
+
+    `hoje` é a data de NEGÓCIO no fuso do host (America/Sao_Paulo), injetável
+    para teste. Proibido DATE('now') aqui (Frente 2, 08/09/2026): o SQLite
+    resolve em UTC e, entre 21h e 00h BRT, DATE('now') já é AMANHÃ — o DELETE
+    abaixo apagaria o que encerra HOJE, o mais acionável da aba.
+    """
+    hoje = hoje or date.today().isoformat()
     conn = db.get_connection()
     try:
         cur = conn.cursor()
         conhecidos = {(r[0], r[1]) for r in cur.execute(
             "SELECT numero_controle, principio_ativo FROM pncp_oportunidades")}
 
-        # Some o que fechou o prazo — deixa a tela só com o acionável.
+        # Remove o que fechou o prazo HÁ MAIS DE DOIS DIAS — deixa a tela só
+        # com o acionável, com uma margem deliberada (Frente 2): um edital que
+        # encerrou ONTEM ainda tem valor de referência de preço e de
+        # concorrente; apagá-lo no minuto seguinte ao prazo não tem ganho e
+        # tem risco. O limite é o `hoje` LOCAL menos 2 dias, nunca DATE('now').
+        margem = (date.fromisoformat(hoje) - timedelta(days=2)).isoformat()
         cur.execute("DELETE FROM pncp_oportunidades "
-                    "WHERE encerramento_proposta <> '' AND encerramento_proposta < DATE('now')")
+                    "WHERE encerramento_proposta <> '' AND encerramento_proposta < ?",
+                    (margem,))
 
         novas = sum(1 for l in linhas
                     if (l["numero_controle"], l["principio_ativo"]) not in conhecidos)
@@ -593,48 +608,138 @@ def _persistir(db, linhas: list[dict], qtd_moleculas: int) -> dict:
 
 # ── Leitura ─────────────────────────────────────────────────────────────────
 
-def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
-             apenas_clientes: bool = False, dias_max: int | None = None,
-             ufs_permitidas: list[str] | None = None, limite: int = 2000) -> pd.DataFrame:
-    where = ["(encerramento_proposta = '' OR encerramento_proposta >= DATE('now'))"]
-    params: list = []
+#: Campos de filtro aceitos por `carregar`/`resumo`/`contar` da aba
+#  Oportunidades. Manter em UM lugar para a contagem dos cartões nunca divergir
+#  da listagem (Defeito 3, 08/09/2026).
+_FILTROS = ("uf", "principio_ativo", "apenas_clientes", "dias_max",
+            "ufs_permitidas")
+
+
+def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
+                         dias_max=None, ufs_permitidas=None,
+                         hoje: str | None = None):
+    """Monta (where_list, params) COMUM à listagem e ao resumo.
+
+    `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
+    combinação/E) — idêntico ao da Prospecção. Antes era um único "contém";
+    com 2+ moléculas o filtro não casava e a tela exibia a base inteira
+    (Defeito 4, 08/09/2026).
+
+    `hoje` (Frente 2, 08/09/2026) é a data de NEGÓCIO local, injetável para
+    teste — o SQLite DATE('now') resolve em UTC e, entre 21h e 00h BRT, já é
+    amanhã: um edital que encerra HOJE seria escondido da listagem.
+    """
+    hoje = hoje or date.today().isoformat()
+    where = ["(encerramento_proposta = '' OR encerramento_proposta >= ?)"]
+    params: list = [hoje]
     if uf:
         where.append("uf = ?")
         params.append(_norm(uf))
     if principio_ativo:
-        where.append("principio_ativo LIKE ?")
-        params.append(f"%{_norm(principio_ativo)}%")
+        grupos = grupos_de_termos(principio_ativo)
+        if grupos:
+            ou_partes = []
+            for grupo in grupos:
+                e_partes = []
+                for t in grupo:
+                    e_partes.append("UPPER(principio_ativo) LIKE ?")
+                    params.append(f"%{t}%")
+                ou_partes.append("(" + " AND ".join(e_partes) + ")")
+            where.append("(" + " OR ".join(ou_partes) + ")")
     if apenas_clientes:
         where.append("ja_cliente = 1")
     if dias_max:
-        where.append("encerramento_proposta <= DATE('now', ?)")
-        params.append(f"+{int(dias_max)} days")
+        where.append("encerramento_proposta <= date(?, ?)")
+        params += [hoje, f"+{int(dias_max)} days"]
     if ufs_permitidas:
         marcas = ",".join("?" * len(ufs_permitidas))
         where.append(f"uf IN ({marcas})")
         params += [_norm(u) for u in ufs_permitidas]
-    params.append(int(limite))
+    return where, params
 
+
+def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
+           dias_max=None, ufs_permitidas=None, hoje: str | None = None) -> int:
+    """Total REAL de linhas que os filtros alcançam (sem LIMIT).
+
+    A listagem corta no `limite`; o total que a API reporta não pode ser
+    `len(df)` quando houve corte (Defeito 1, 08/09/2026).
+    """
+    where, params = _where_oportunidades(
+        uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje)
     conn = db.get_connection()
     try:
-        return pd.read_sql_query(f"""
-            SELECT * FROM pncp_oportunidades WHERE {' AND '.join(where)}
-            ORDER BY ja_fornecemos DESC, ja_cliente DESC, encerramento_proposta ASC
-            LIMIT ?
-        """, conn, params=params)
-    except Exception:
-        return pd.DataFrame()
+        r = conn.execute(
+            f"SELECT COUNT(*) FROM pncp_oportunidades "
+            f"WHERE {' AND '.join(where)}", params).fetchone()
+        return int(r[0]) if r else 0
     finally:
         conn.close()
 
 
-def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
-    where = ["(encerramento_proposta = '' OR encerramento_proposta >= DATE('now'))"]
-    params: list = []
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
+             apenas_clientes: bool = False, dias_max: int | None = None,
+             ufs_permitidas: list[str] | None = None,
+             limite: int = 2000, hoje: str | None = None
+             ) -> tuple[pd.DataFrame, int]:
+    """Disputas abertas, das mais urgentes para as mais distantes.
+
+    Devolve (df, total_real): `total_real` é o COUNT(*) com os MESMOS filtros,
+    sem o LIMIT — a API precisa dele para nunca mentir sobre o total quando a
+    listagem é cortada.
+
+    Ordenação por URGÊNCIA (Defeito 2, 08/09/2026): antes era
+    `ja_fornecemos DESC, ja_cliente DESC` ANTES do LIMIT — o corte caía 100%
+    em cima dos clientes atuais e a aba, que existe para mostrar o mercado
+    novo, entregava 0 linhas de `ja_fornecemos=0 AND ja_cliente=0` (medido:
+    0 de 3.991). Hoje o prazo decide quem sobrevive; `ja_fornecemos`/
+    `ja_cliente` seguem como colunas e filtro, nunca critério implícito.
+
+    `hoje` (Frente 2, 08/09/2026): data de negócio LOCAL injetável — o
+    DATE('now') do SQLite é UTC e esconderia o que encerra hoje à noite.
+    """
+    where, params = _where_oportunidades(
+        uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje)
+    clausula = " AND ".join(where)
+
+    conn = db.get_connection()
+    try:
+        cur = conn.execute(f"SELECT COUNT(*) FROM pncp_oportunidades "
+                           f"WHERE {clausula}", params)
+        total_real = int(cur.fetchone()[0])
+        params_lim = params + [int(limite)]
+        df = pd.read_sql_query(f"""
+            SELECT * FROM pncp_oportunidades WHERE {clausula}
+            ORDER BY (encerramento_proposta = '') ASC,
+                     encerramento_proposta ASC
+            LIMIT ?
+        """, conn, params=params_lim)
+    except Exception:
+        return pd.DataFrame(), 0
+    finally:
+        conn.close()
+    return df, total_real
+
+
+def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
+           apenas_clientes: bool = False, dias_max: int | None = None,
+           ufs_permitidas: list[str] | None = None,
+           hoje: str | None = None) -> dict:
+    """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
+
+    `resumo()` aceita os mesmos filtros de `carregar()` e usa o mesmo
+    `_where_oportunidades`, para o cartão nunca mais anunciar um número e a
+    tabela mostrar outro.
+
+    `hoje` (Frente 2): data de negócio LOCAL injetável — o cartão "Encerra em
+    7 dias" também não pode usar DATE('now') (UTC).
+    """
+    hoje = hoje or date.today().isoformat()
+    where, params = _where_oportunidades(
+        uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje)
     clausula = " AND ".join(where)
 
     conn = db.get_connection()
@@ -642,12 +747,12 @@ def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
         cur = conn.execute(f"""
             SELECT COUNT(*), SUM(ja_cliente), SUM(ja_fornecemos),
                    SUM(CASE WHEN encerramento_proposta <> ''
-                             AND encerramento_proposta <= DATE('now','+7 days')
+                             AND encerramento_proposta <= date(?, '+7 days')
                         THEN 1 ELSE 0 END),
                    SUM(CASE WHEN visto = 0 THEN 1 ELSE 0 END),
                    COALESCE(MAX(data_varredura),'')
             FROM pncp_oportunidades WHERE {clausula}
-        """, params)
+        """, [hoje] + params)
         total, clientes, fornecemos, urgentes, novas, atualizado = cur.fetchone()
     except Exception as e:
         return {"erro": str(e), "total": 0, "clientes": 0, "fornecemos": 0,
