@@ -375,3 +375,154 @@ def test_change_password_limpa_flag(tmp_path):
     row = conn.execute("SELECT deve_trocar_senha FROM users WHERE username='LUIZ'").fetchone()
     conn.close()
     assert row[0] == 0
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Isolamento por UF nos caminhos NOVOS da onda (estagio/por_orgao) — 08/09/2026
+# ═════════════════════════════════════════════════════════════════════════════
+# Lacuna 1: a onda reescreveu _where_prospeccao e criou /por_orgao, mas nenhum
+# teste exercia o isolamento do consultor (só admin via smoke test). Risco:
+# consultor de PE ver carteira de outro setor.
+
+def _sembrar_isolamento(db):
+    """Linhas em PE (permitida ao consultor) e PB (de outro setor), com
+    estágios variados para exercitar carregar/resumo/por_orgao com estagio."""
+    conn = db.get_connection()
+    try:
+        linhas = [
+            # uf, cnpj, tipo, enc, fim, forn, controle
+            ("PE", "00394429000100", "Edital", "2026-09-20", "", "", "pe-1/2026"),
+            ("PE", "00394429000100", "Empenho", "", "", "F1", "pe-2/2026"),     # repres. Empenhado
+            ("PE", "11297536000137", "Contrato", "", "2026-12-31", "F2", "pe-3/2026"),  # Contrato vigente
+            ("PB", "09876543000111", "Edital", "2026-09-20", "", "", "pb-1/2026"),
+            ("PB", "09876543000111", "Contrato", "", "2026-01-01", "F3", "pb-2/2026"),  # encerrado
+        ]
+        for uf, cnpj, tipo, enc, fim, forn, nc in linhas:
+            conn.execute(
+                "INSERT INTO pncp_prospeccao (numero_controle, principio_ativo, "
+                "tipo, encerramento_proposta, fim_vigencia, fornecedor, orgao, "
+                "cnpj_orgao, uf, data_publicacao, link) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (nc, "RITUXIMABE", tipo, enc, fim, forn,
+                 f"ORGAO {uf}", cnpj, uf, "2026-09-01", "http://x"))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_isolamento_prospeccao_estagio_so_uf_permitida(db_vazio):
+    """(a)+(d)+(f): com ufs_permitidas=['PE'] e estagio, a listagem devolve SÓ
+    linhas de PE, o total é o de PE no estágio, e bate com resumo.por_estagio.
+    Admin (sem ufs_permitidas) vê conjunto DIFERENTE (maior)."""
+    from services import prospeccao_service as p
+    _sembrar_isolamento(db_vazio)
+    hoje = "2026-09-08"
+
+    # Consultor restrito a PE.
+    df, total = p.carregar(db_vazio, estagio="Empenhado", ufs_permitidas=["PE"],
+                           hoje=hoje)
+    assert total == 1 and len(df) == 1
+    assert set(df["uf"]) == {"PE"}
+    assert set(df["numero_controle"]) == {"pe-2/2026"}
+
+    # Resumo restrito: por_estagio conta SÓ a UF permitida (clausula_sem
+    # preserva ufs_permitidas) e a invariante vale.
+    res = p.resumo(db_vazio, ufs_permitidas=["PE"], hoje=hoje)
+    assert res["achados"] == 3   # PE tem 3 documentos
+    assert sum(res["por_estagio"].values()) == 3
+    assert res["por_estagio"]["Empenhado"] == 1
+    assert res["por_estagio"].get("Contrato encerrado", 0) == 0  # é de PB
+
+    # Invariante da onda sob isolamento: listagem(?estagio=E) == resumo[E].
+    for estagio in res["por_estagio"]:
+        df_e, total_e = p.carregar(db_vazio, estagio=estagio,
+                                   ufs_permitidas=["PE"], hoje=hoje)
+        assert total_e == res["por_estagio"][estagio], estagio
+
+    # (f) Admin vê MAIS do que o consultor (conjuntos diferentes). O estágio
+    # "Contrato encerrado" só existe em PB — o consultor de PE vê 0, o admin 1.
+    df_admin, total_admin = p.carregar(db_vazio, estagio="Contrato encerrado",
+                                       hoje=hoje)
+    assert total_admin == 1
+    assert set(df_admin["uf"]) == {"PB"}
+    df_cons, total_cons = p.carregar(db_vazio, estagio="Contrato encerrado",
+                                     ufs_permitidas=["PE"], hoje=hoje)
+    assert total_cons == 0
+    assert total_admin != total_cons  # se derem iguais, o filtro não aplicou
+
+
+def test_isolamento_prospeccao_resumo_sem_filtro_estagio_conta_so_uf(db_vazio):
+    """(b): o por_estagio é montado com clausula_sem (SEM o filtro de estágio),
+    mas ufs_permitidas TEM que continuar dentro — senão o chip mostraria a
+    contagem de outro setor."""
+    from services import prospeccao_service as p
+    _sembrar_isolamento(db_vazio)
+    hoje = "2026-09-08"
+
+    # Resumo com estágio ativo + restrito: por_estagio (clausula_sem) só de PE.
+    res = p.resumo(db_vazio, estagio="Empenhado", ufs_permitidas=["PE"], hoje=hoje)
+    assert res["achados"] == 1                      # com o filtro de estágio
+    assert sum(res["por_estagio"].values()) == 3    # sem o filtro, mas SÓ PE
+    assert "PB" not in str(res["por_estagio"])
+    # Nenhum estágio pode ter contagem que exija as linhas de PB.
+    assert res["por_estagio"].get("Contrato encerrado", 0) == 0
+
+
+def test_isolamento_por_orgao_estagio_so_uf_permitida(db_vazio):
+    """(c): por_orgao com estagio e ufs_permitidas — nenhum órgão de fora da UF,
+    total/truncado calculados só sobre a UF permitida."""
+    from services import prospeccao_service as p
+    _sembrar_isolamento(db_vazio)
+    hoje = "2026-09-08"
+
+    # PE tem 2 órgãos (00394429000100 e 11297536000137); PB tem 1.
+    df, total = p.por_orgao(db_vazio, "RITUXIMABE", ufs_permitidas=["PE"],
+                            hoje=hoje)
+    assert total == 2 and len(df) == 2
+    assert set(df["uf"]) == {"PE"}
+
+    # Com estagio='Empenhado' (só o órgão 00394429000100 de PE).
+    df_e, total_e = p.por_orgao(db_vazio, "RITUXIMABE", ufs_permitidas=["PE"],
+                                estagio="Empenhado", hoje=hoje)
+    assert total_e == 1 and len(df_e) == 1
+    assert set(df_e["cnpj_orgao"]) == {"00394429000100"}
+    assert set(df_e["uf"]) == {"PE"}
+
+    # Admin vê 3 órgãos; o consultor 2 — conjuntos diferentes.
+    df_adm, total_adm = p.por_orgao(db_vazio, "RITUXIMABE", hoje=hoje)
+    assert total_adm == 3
+    assert set(df_adm["cnpj_orgao"]) == {"00394429000100", "11297536000137",
+                                         "09876543000111"}
+
+
+def test_isolamento_oportunidades_hoje_e_uf_permitida(db_vazio):
+    """(e): Oportunidades sob isolamento com o `hoje` da Frente 2 injetado —
+    ufs_permitidas restringe e o hoje local decide o que está aberto."""
+    from services import oportunidades_service as o
+    hoje = "2026-09-08"
+    conn = db_vazio.get_connection()
+    try:
+        for i, (uf, prazo) in enumerate([("PE", "2026-09-09"), ("PE", ""),
+                                         ("PB", "2026-09-09")], 1):
+            conn.execute(
+                "INSERT INTO pncp_oportunidades (numero_controle, principio_ativo, "
+                "encerramento_proposta, orgao, uf, ja_cliente, ja_fornecemos, "
+                "modalidade, objeto, link) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (f"iso-{i:04d}/2026", "RITUXIMABE", prazo, f"ORGAO {uf}", uf,
+                 0, 0, "Pregão", "Obj", "http://x"))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Consultor de PE: vê as 2 de PE (com o hoje local), não a de PB.
+    df, total = o.carregar(db_vazio, ufs_permitidas=["PE"], hoje=hoje)
+    assert total == 2 and len(df) == 2
+    assert set(df["uf"]) == {"PE"}
+
+    # Admin vê 3.
+    df_adm, total_adm = o.carregar(db_vazio, hoje=hoje)
+    assert total_adm == 3
+    assert set(df_adm["uf"]) == {"PE", "PB"}
+
+    # Resumo restrito também respeita.
+    res = o.resumo(db_vazio, ufs_permitidas=["PE"], hoje=hoje)
+    assert res["total"] == 2
