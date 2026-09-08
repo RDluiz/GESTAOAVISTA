@@ -115,6 +115,9 @@ export default function ProspeccaoTab() {
   const [exportandoContrato, setExportandoContrato] = useState(false)
   const [msg, setMsg] = useState('')
   const [filtros, setFiltros] = useState({ estagio: '', excluir_carteira: false })
+  const [limite, setLimite] = useState(5000)
+  // Total REAL do recorte (a base pode ser maior que o limite) e se cortou.
+  const [meta, setMeta] = useState({ total: 0, exibidos: 0, truncado: false })
   const [descarteAberto, setDescarteAberto] = useState(false)
   const timerRef = useRef(null)
   const importInputRef = useRef(null)
@@ -124,6 +127,14 @@ export default function ProspeccaoTab() {
     carregar()
     return () => clearInterval(timerRef.current)
   }, [])
+
+  // A faixa de truncamento reflete a visão ativa: a listagem de documentos
+  // (itens) e o agregado por órgão têm totais/limites próprios (Frente 1).
+  const [totaisVisao, setTotaisVisao] = useState({ itens: null, orgaos: null })
+  useEffect(() => {
+    const t = visao === 'orgaos' ? totaisVisao.orgaos : totaisVisao.itens
+    if (t) setMeta(t)
+  }, [visao, totaisVisao])
 
   // As contagens dependem da UF: "contratos" em PB é o que vendemos em PB.
   useEffect(() => {
@@ -216,22 +227,49 @@ export default function ProspeccaoTab() {
     // varredura — senão marcar uma UF só limita o que a próxima busca no
     // PNCP traz, e a tabela continua mostrando achados de UFs não marcadas.
     if (busca.ufs.length) params.ufs = busca.ufs.join(',')
+    params.limite = limite
+    // Estágio é filtro de SERVIDOR (D3d) — o backend entrega só o estágio
+    // pedido; a tabela não filtra mais no cliente (o dado cortado pelo limite
+    // nunca chegava ao navegador e o chip anunciava um número que a tabela
+    // não entregava).
+    if (filtros.estagio) params.estagio = filtros.estagio
+    // Os cartões recebem os MESMOS filtros da listagem (sem o limite) — o
+    // cartão nunca anuncia um total diferente do da tabela (Defeito 3).
+    const paramsResumo = { ...params }
+    delete paramsResumo.limite
     const pedidos = [
       api.get('/prospeccao/', { params }).then(r => r.data),
-      api.get('/prospeccao/resumo').then(r => r.data),
+      api.get('/prospeccao/resumo', { params: paramsResumo }).then(r => r.data),
     ]
     if (alvoUnico) {
       const paramsOrgao = { principio_ativo: alvoUnico }
       if (busca.ufs.length) paramsOrgao.ufs = busca.ufs.join(',')
+      // Frente 1: o chip de estágio também filtra a visão por órgão (no
+      // servidor, sobre o documento representativo de cada órgão).
+      if (filtros.estagio) paramsOrgao.estagio = filtros.estagio
       pedidos.push(api.get('/prospeccao/por_orgao', {
         params: paramsOrgao,
-      }).then(r => r.data).catch(() => ({ orgaos: [] })))
+      }).then(r => r.data).catch(() => ({ orgaos: [], total: 0, exibidos: 0, truncado: false, limite: 0 })))
     }
     Promise.all(pedidos)
       .then(([lista, res, agrup]) => {
         setItens(lista.achados ?? [])
         setResumo(res)
         setOrgaos(agrup?.orgaos ?? [])
+        // Guarda os totais de CADA visão; o useEffect acima escolhe o da
+        // visão ativa (e ao alternar, o aviso de truncamento acompanha).
+        setTotaisVisao({
+          itens: {
+            total: lista.total ?? 0,
+            exibidos: lista.exibidos ?? (lista.achados?.length ?? 0),
+            truncado: !!lista.truncado,
+          },
+          orgaos: agrup ? {
+            total: agrup.total ?? 0,
+            exibidos: agrup.exibidos ?? (agrup.orgaos?.length ?? 0),
+            truncado: !!agrup.truncado,
+          } : null,
+        })
       })
       .catch(e => setErro(e.response?.data?.detail || String(e)))
       .finally(() => setLoading(false))
@@ -307,7 +345,8 @@ export default function ProspeccaoTab() {
                      : (o.capag_tipo === 'federal' || o.capag_tipo === 'consorcio') ? '—' : ''
 
   const linhasItens = useMemo(() => {
-    const filtrados = itens.filter(o => !filtros.estagio || o.estagio === filtros.estagio)
+    // D3d: o filtro de estágio é do SERVIDOR — `itens` já chegam filtrados.
+    const filtrados = itens
 
     // Achado mais recente (maior PUBLICADO) de cada TIPO nesta lista — é o
     // "o que mudou por último" de Edital, Ata, Contrato e Empenho, todos
@@ -348,10 +387,13 @@ export default function ProspeccaoTab() {
         _tipo: o.tipo,
       }
     })
-  }, [itens, filtros.estagio])
+  }, [itens])
 
+  // A visão por órgão agrupa os documentos de um CNPJ (o estágio da linha é o
+  // do documento mais adiantado). O filtro de estágio NÃO se aplica aqui — a
+  // agregação vem de /por_orgao, sem o recorte por estágio; manter o filtro
+  // client-side sobre o agregado mostraria um número que não reflete a tabela.
   const linhasOrgaos = useMemo(() => orgaos
-    .filter(o => !filtros.estagio || o.estagio === filtros.estagio)
     .filter(o => !filtros.excluir_carteira || !o.ja_fornecemos)
     .map(o => ({
       ESTAGIO: rotuloEstagio(o.estagio),
@@ -370,7 +412,7 @@ export default function ProspeccaoTab() {
       LINK: o.link || '',
       _link: o.link,
       _estagio: o.estagio,
-    })), [orgaos, filtros])
+    })), [orgaos, filtros.excluir_carteira])
 
   const fmtQtde = v => {
     const n = Number(v) || 0
@@ -657,6 +699,12 @@ export default function ProspeccaoTab() {
             className="flex items-center gap-2 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition">
             <Search size={14} /> Filtrar
           </button>
+          <div title="Linhas carregadas por vez — a base pode ser maior; a faixa âmbar avisa quando a listagem corta.">
+            <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">Limite</label>
+            <input type="number" min={500} max={20000} step={500} value={limite}
+              onChange={e => setLimite(Number(e.target.value) || 5000)}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-24 focus:ring-2 focus:ring-brand-500 outline-none" />
+          </div>
           <button onClick={limpar} disabled={limpando || varredura?.rodando || !resumo?.achados}
             title={busca.molecula.trim()
               ? `Apaga só os achados de "${busca.molecula.trim()}"`
@@ -826,7 +874,9 @@ export default function ProspeccaoTab() {
             Situação atual — clique para filtrar
           </p>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => setFiltros(f => ({ ...f, estagio: '' }))}
+            {/* D3d: o estágio é filtro de servidor — clicar no chip recarrega
+                (a contagem de TODOS os estágios vem do /resumo sem o filtro). */}
+            <button onClick={() => { setFiltros(f => ({ ...f, estagio: '' })); carregar() }}
               className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
                 !filtros.estagio ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200'
               }`}>todos</button>
@@ -834,7 +884,7 @@ export default function ProspeccaoTab() {
               const e = ESTAGIOS[nome] || {}
               const ativo = filtros.estagio === nome
               return (
-                <button key={nome} onClick={() => setFiltros(f => ({ ...f, estagio: ativo ? '' : nome }))}
+                <button key={nome} onClick={() => { setFiltros(f => ({ ...f, estagio: ativo ? '' : nome })); carregar() }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
                     ativo ? 'ring-2 ring-brand-400 ' : ''}${e.cor || 'bg-gray-100 text-gray-600 border-gray-200'}`}>
                   <CircleDot size={10} className={e.ponto} />{nome}
@@ -843,6 +893,20 @@ export default function ProspeccaoTab() {
               )
             })}
           </div>
+        </div>
+      )}
+
+      {/* Aviso de listagem cortada pelo limite (a base é maior que o exibido).
+          Só quando há linha cortada de verdade: `exibidos === 0` é "não existe
+          nada neste recorte", não truncagem (F1-BUG) — zero linha nunca é
+          "aumente o limite". */}
+      {meta.truncado && meta.exibidos > 0 && (
+        <div className="flex items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm text-amber-800">
+          <span className="flex items-center gap-2">
+            <AlertTriangle size={15} className="flex-shrink-0" />
+            Mostrando {meta.exibidos.toLocaleString('pt-BR')} de {meta.total.toLocaleString('pt-BR')}.
+            Refine o filtro ou aumente o limite.
+          </span>
         </div>
       )}
 
