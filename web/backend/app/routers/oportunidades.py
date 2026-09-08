@@ -31,8 +31,19 @@ def _svc():
 
 
 @router.get("/resumo")
-def resumo(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    return _svc().resumo(backend.db, get_user_ufs(current_user))
+def resumo(
+    uf: str = Query(None),
+    principio_ativo: str = Query(None),
+    apenas_clientes: bool = Query(False),
+    dias_max: int = Query(None, ge=1, le=365),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Cartões — sobre o MESMO recorte da listagem (filtros aplicados)."""
+    ufs = get_user_ufs(current_user)
+    return _svc().resumo(backend.db, uf=uf, principio_ativo=principio_ativo,
+                         apenas_clientes=apenas_clientes, dias_max=dias_max,
+                         ufs_permitidas=ufs)
 
 
 @router.get("/")
@@ -47,16 +58,21 @@ def listar(
 ):
     """Disputas abertas, das mais urgentes para as mais distantes."""
     try:
-        df = _svc().carregar(
+        df, total_real = _svc().carregar(
             backend.db, uf=uf, principio_ativo=principio_ativo,
             apenas_clientes=apenas_clientes, dias_max=dias_max,
             ufs_permitidas=get_user_ufs(current_user), limite=limite)
+        registros = df.fillna("").to_dict(orient="records")
         if df.empty:
-            return {"total": 0, "oportunidades": []}
-        return {"total": len(df), "oportunidades": df.fillna("").to_dict(orient="records")}
+            return {"total": 0, "exibidos": 0, "truncado": False,
+                    "limite": limite, "oportunidades": []}
+        return {"total": total_real, "exibidos": len(df),
+                "truncado": total_real > len(df), "limite": limite,
+                "oportunidades": registros}
     except Exception as e:
         logger.exception("Erro em listar oportunidades")
-        return {"total": 0, "oportunidades": [], "erro": str(e)}
+        return {"total": 0, "exibidos": 0, "truncado": False,
+                "limite": limite, "oportunidades": [], "erro": str(e)}
 
 
 class VarrerRequest(BaseModel):

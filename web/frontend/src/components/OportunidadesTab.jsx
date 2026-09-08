@@ -33,6 +33,9 @@ export default function OportunidadesTab() {
   const [msg, setMsg] = useState('')
   const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', apenas_clientes: false, dias_max: '' })
   const [config, setConfig] = useState({ apenas_vigentes: true, limite_moleculas: 400 })
+  const [limite, setLimite] = useState(2000)
+  // Total REAL (a base pode ser maior que o limite) e se a listagem cortou.
+  const [meta, setMeta] = useState({ total: 0, exibidos: 0, truncado: false })
   const timerRef = useRef(null)
 
   // "," separa moléculas DIFERENTES (lote); ";" ou "+" junta ativos da MESMA
@@ -45,20 +48,28 @@ export default function OportunidadesTab() {
 
   function carregar() {
     setLoading(true); setErro('')
-    const params = {}
-    if (filtros.uf.trim()) params.uf = filtros.uf.trim()
-    // O filtro de leitura é um "contém" único; com lote (mais de um termo)
-    // não dá pra restringir por um só sem esconder os outros achados.
-    const alvosLeitura = alvosDigitados(filtros.principio_ativo)
-    if (alvosLeitura.length === 1) params.principio_ativo = alvosLeitura[0]
-    if (filtros.apenas_clientes) params.apenas_clientes = true
-    if (filtros.dias_max) params.dias_max = filtros.dias_max
+    const filtroParams = {}
+    if (filtros.uf.trim()) filtroParams.uf = filtros.uf.trim()
+    // O backend entende a convenção do campo ("," separa moléculas/OU, ";" ou
+    // "+" combina/E) — manda o texto cru SEMPRE. Antes, com 2+ moléculas o
+    // filtro não era enviado e a tela exibia a base inteira (Defeito 4).
+    if (filtros.principio_ativo.trim()) filtroParams.principio_ativo = filtros.principio_ativo.trim()
+    if (filtros.apenas_clientes) filtroParams.apenas_clientes = true
+    if (filtros.dias_max) filtroParams.dias_max = filtros.dias_max
+    // Mesmos filtros para a LISTAGEM e para os cartões (o /resumo ignora o
+    // limite) — o cartão nunca anuncia um total diferente do da tabela.
+    const params = { ...filtroParams, limite }
     Promise.all([
       api.get('/oportunidades/', { params }).then(r => r.data),
-      api.get('/oportunidades/resumo').then(r => r.data),
+      api.get('/oportunidades/resumo', { params: filtroParams }).then(r => r.data),
     ])
       .then(([lista, res]) => {
         setItens(lista.oportunidades ?? []); setResumo(res)
+        setMeta({
+          total: lista.total ?? 0,
+          exibidos: lista.exibidos ?? (lista.oportunidades?.length ?? 0),
+          truncado: !!lista.truncado,
+        })
         if (lista.erro) setErro(lista.erro)
       })
       .catch(e => setErro(e.response?.data?.detail || String(e)))
@@ -284,6 +295,12 @@ export default function OportunidadesTab() {
             className="flex items-center gap-2 px-4 py-2 border border-gray-200 text-gray-600 text-sm rounded-lg hover:bg-gray-50 transition disabled:opacity-50">
             <Search size={14} /> Filtrar
           </button>
+          <div title="Linhas carregadas por vez — a base pode ser maior; a faixa âmbar avisa quando a listagem corta.">
+            <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">Limite</label>
+            <input type="number" min={100} max={20000} step={500} value={limite}
+              onChange={e => setLimite(Number(e.target.value) || 2000)}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-24 focus:ring-2 focus:ring-brand-500 outline-none" />
+          </div>
 
           <div className="ml-auto flex items-end gap-2">
             {fonte?.fonte !== 'prioritarios' && (
@@ -328,6 +345,16 @@ export default function OportunidadesTab() {
           </p>
         )}
       </div>
+
+      {meta.truncado && (
+        <div className="flex items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm text-amber-800">
+          <span className="flex items-center gap-2">
+            <AlertTriangle size={15} className="flex-shrink-0" />
+            Mostrando {meta.exibidos.toLocaleString('pt-BR')} de {meta.total.toLocaleString('pt-BR')}.
+            Refine o filtro ou aumente o limite.
+          </span>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-10 text-gray-400 text-sm gap-2">
