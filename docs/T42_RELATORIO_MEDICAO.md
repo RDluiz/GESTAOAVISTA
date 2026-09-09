@@ -8,21 +8,39 @@ Implementação da §2.5 no matcher de PRODUÇÃO, atrás do kill-switch
 A Fase A alterou a classificação (marcador de irmã exigido). Re-medição sobre
 o **MESMO corpus canônico** (`C:\Users\PICHAU\t25.db`, 55.048 itens / 1.210
 documentos / 1.307 moléculas), via `scripts/medir_r4_irma.py` (usa
-`chaves_de_prefiltro`, ~4 min):
+`chaves_de_prefiltro`, ~4 min).
+
+### R4-BASELINE — por que a 1ª coluna "ANTERIOR" não reproduziu 31/08
+
+**Diagnóstico (08/09/2026):** a 1ª versão do `medir_r4_irma` chamou de
+"ANTERIOR" uma régua que **incluía a T4.1** (`_disc_impede`, discriminador
+curto de DOIS lados) — mas a T4.1 foi adicionada ao matcher em **03/09,
+DEPOIS** da medição de 31/08. O baseline de 31/08 (`medir_ganho_25.py`, que
+tem cópia local da régua e NÃO importa o matcher_25) **não tem** a T4.1.
+A diferença de ~608 pares é o **custo da T4.1**, não da regra de irmã.
+
+Medido com as 3 réguas no mesmo corpus (prefiltro exato):
 
 | Régua | nova | relacionada |
 |---|---|---|
-| **ANTERIOR** (sem marcador de irmã) | 3.843 | 272 |
-| **ATUAL** (com marcador de irmã) | 3.830 | 272 |
-| **Delta (removidos pela regra)** | **-13** | 0 |
+| **Baseline 31/08** (medir_ganho_25: sem T4.1, sem irmã) | 4.451* | 339* |
+| +T4.1 (discriminador 2 lados, 03/09) | 3.839 | 276 |
+| **Atual** (T4.1 + irmã) | 3.826 | 276 |
+| Custo da T4.1 | **-~720 nova / -~69 rel** | |
+| Custo da regra de irmã (sobre a +T4.1) | **-13** | 0 |
 
-*(Nota: o número absoluto difere dos 8.022/505 publicados em 31/08 porque a
-contagem aqui é por PAR (documento×molécula) com o `chaves_de_prefiltro`
-(exato p/ nova/relacionada) — o 8.022 era a projeção do ganho no corpus
-maior. O que importa para o R4 é o DELTA entre as duas réguas no mesmo
-corpus.)*
+*Valores do `medir_ganho_25.py` original (baseline publicado). A contagem
+separada por faixa dá 4.561/345; a diferença de ~110 é o `vistos`
+compartilhado entre faixas daquele script (um par 'atual' não é recontado).
 
-### Veredito dos 13 removidos (amostra de 12 + 1)
+**Consequência (dita com todas as letras):** a régua que está em PRODUÇÃO
+hoje (matcher_25 com T4.1) é **~720 pares 'nova' mais pobre** que a medida
+em agosto — a T4.1 custou isso, e o custo nunca foi reportado como número
+próprio. Não é um bug da T4.1 (ela separa FATOR VIII×IX de verdade), mas é
+um custo real de recall que estava implícito. Decisão sobre aceitá-lo ou
+mitigá-lo é do Luiz.
+
+### Veredito dos 13 removidos pela regra de irmã (sobre a +T4.1)
 | Par removido | Veredito |
 |---|---|
 | FATOR IX/VIII/XIII × "COAGULACAO FIBRINOGENIO 100 TESTES" | ✅ **correto** (reagente de lab, não o fator) |
@@ -30,7 +48,8 @@ corpus.)*
 | PROTEINA C × "ELETROFORESE DE PROTEINA" | ✅ **correto** (exame) |
 | HILANO G-F 20 × "Hilano" | ❌ **falso negativo** (mesmo produto sem o sufixo) |
 
-A regra de irmã custou **~12 acertos e 1 falso negativo** no corpus canônico.
+A regra de irmã custou **~12 acertos e 1 falso negativo** no corpus canônico
+(sobre a régua +T4.1).
 
 ### Correção durante a medição (DI/TRI)
 A 1ª rodada mostrou 55 removidos, todos AZITROMICINA DI-HIDRATADA ×

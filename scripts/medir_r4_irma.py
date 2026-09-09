@@ -94,10 +94,14 @@ def _corpus():
 
 
 def _classificar_anterior(m, d):
-    """A régua ANTERIOR à Fase A (sem marcador de irmã) — o `classificar`
-    do matcher_25 como era: estrito, depois base contígua com _disc_impede
-    (T4.1, dois lados), depois componente. Copiada AQUI de propósito para
-    não importar a versão alterada."""
+    """A régua de 31/08 (baseline canônico) — o `_classificar` do
+    `medir_ganho_25.py`, que NÃO tinha a T4.1 (`_disc_impede`, adicionada em
+    03/09) nem a regra de irmã da T4.2. Estrito, depois base contígua com
+    sal/form. É esta a régua que produziu 4.451 nova / 339 relacionada.
+
+    R4-BASELINE (08/09/2026): a 1ª versão deste script incluiu a T4.1 no
+    "anterior" — por isso não reproduziu o baseline (3.843 vs 4.451). A
+    diferença de ~608 pares é o custo da T4.1, não da regra de irmã."""
     from services.pncp_service import bate_algum_grupo
     if bate_algum_grupo(d["norm"], m["grupos"]):
         if d["diag"] and not d["farm"]:
@@ -108,10 +112,6 @@ def _classificar_anterior(m, d):
     if m["generico"]:
         return None
     if m["base"] and mn.contiguo(m["base"], d["base"]):
-        # T4.1 (sem a extensão de irmã da T4.2): bloqueia só quando os DOIS
-        # lados têm discriminadores e diferem.
-        if m["disc"] and d["disc"] and not (m["disc"] <= d["disc"]):
-            return None
         if (m["sal"] and d["sal"] and m["sal"] != d["sal"]) or \
            (m["form"] and d["form"] and m["form"] != d["form"]):
             return "relacionada"
