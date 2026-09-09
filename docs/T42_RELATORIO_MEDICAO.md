@@ -182,3 +182,36 @@ IV) foi removido. `PREFIXOS_QUANTIDADE` mantido como cinto de segurança.
   INJETAVEIS × Atropina** — são termos genéricos/lixo de vocabulário que o
   matcher não filtra (LITIO/AGUA), NÃO efeito da T4.1. Sinal para uma
   limpeza futura de vocabulário, não para reverter o afrouxamento.
+
+## BASE-VIRA-O-SAL (09/09/2026) — a base virava o ânion; correção
+
+**Mecanismo (achado):** o descarte de ROCURÔNIO (9 letras, acima do MIN_TOKEN)
+tem um SEGUNDO caminho além do MIN_TOKEN — `tokens_lista`/`base_lista` fazem
+`re.split(r"[^A-Z0-9]+")` sobre o texto CRU (sem normalizar): "ROCURÔNIO"
+parte no "Ô" em "ROCUR"(5) + "NIO"(3), ambos < MIN_TOKEN → o princípio some e
+sobra o ânion. Em produção `preparar_mol` normaliza antes (então ROCURÔNIO
+fica), mas o problema real era outro: **os ânions de sais neutros (BROMETO,
+CARBONATO, CLORETO) não estavam na lista de remoção de sal** — "CARBONATO DE
+LITIO" tinha base ['CARBONATO'] (LITIO cai no MIN_TOKEN, CALCIO é catião
+removido) e lítio casava com cálcio.
+
+**Correção (2 partes):**
+1. `SAL_RADICAIS` += BROMET/CARBONAT/CLORET — o ânion é removido dos DOIS
+   lados ("BROMETO DE ROCURÔNIO" ≡ "ROCURONIO BROMETO", a ordem do PNCP).
+2. `CLASSES_BASE` (IMUNOGLOBULINA, VACINA, ALBUMINA) — quando a base final é
+   SÓ classe e não há marcador de irmã, a entrada não produz nova/relacionada
+   (como os genéricos). "IMUNOGLOBULINA G" (G é unidade) não casa com IgA/IgM.
+
+**Delta (t25.db canônico, `medir_t41_analise.py`):**
+| Config | nova |
+|---|---|
+| antes da correção (T4.1 estreitada) | 6.053 |
+| depois (ânions/classes) | 6.022 |
+| **removidos** | **-186** |
+
+**Julgamento dos removidos:** 186/186 são **CARBONATO DE LITIO × CARBONATO
+DE CALCIO** — 100% falso positivo de ânion, zero casamento legítimo perdido
+(a lista não está larga). Os 6 pares originais (DIPIRONA, LEVOTIROXINA,
+ROSUVASTATINA, ENALAPRIL, CIPROFLOXACINO, LEUPRORRELINA) continuam casando
+'nova'. MEROPENEM × "diluente cloreto de sódio" continua casando
+'relacionada' (não foi vítima da correção).

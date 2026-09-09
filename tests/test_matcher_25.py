@@ -146,3 +146,26 @@ def test_t41_afrouxada_irmas_continuam_bloqueadas():
     assert _cls("PROTEINA C", "DETERMINACAO QUANTITATIVA DE PROTEINA") is None
     # A irmã certa continua casando.
     assert _cls("FATOR VIII DE COAGULACAO", "FATOR VIII DE COAGULACAO 500 UI") == "atual"
+
+
+def test_brometo_rocuronio_nao_casa_brometo_tiotropio():
+    """BASE-VIRA-O-SAL: ânion BROMETO removido dos dois lados — ROCURÔNIO
+    (bloqueador neuromuscular) não casa com TIOTRÓPIO (broncodilatador)."""
+    assert _cls("BROMETO DE ROCURÔNIO", "BROMETO DE TIOTROPIO 2,5 MCG") is None
+
+
+def test_carbonato_litio_nao_casa_carbonato_calcio():
+    """BASE-VIRA-O-SAL: CARBONATO não pode ser a base — lítio não casa com cálcio."""
+    assert _cls("CARBONATO DE LITIO", "CARBONATO DE CALCIO 500MG COMPRIMIDO") is None
+
+
+def test_imunoglobulina_g_nao_casa_anti_rho():
+    """BASE-VIRA-O-SAL: classe IMUNOGLOBULINA sozinha não casa (G é unidade)."""
+    assert _cls("IMUNOGLOBULINA G", "IMUNOGLOBULINA ANTI-RHO (D) 300MCG") is None
+
+
+def test_brometo_rocuronio_casa_rocuronio_brometo():
+    """BASE-VIRA-O-SAL: com o ânion removível dos dois lados, a ordem do PNCP
+    ('Rocurônio Brometo') casa com a nossa ('BROMETO DE ROCURÔNIO') como 'nova'
+    — a correção não pode ser cega demais."""
+    assert _cls("BROMETO DE ROCURÔNIO", "Rocurônio Brometo 10 MG/ML") == "nova"

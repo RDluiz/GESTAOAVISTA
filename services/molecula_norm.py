@@ -63,7 +63,24 @@ SAL_RADICAIS = [
     "FOSFAT", "SULFAT", "MESILAT", "BESILAT", "TARTRAT", "BROMIDRAT",
     "SODIC", "SODIO", "POTASS", "CALCIC", "CALCIO", "MAGNESIC",
     "MAGNESIO", "HIDRATAD", "MONOIDRAT", "DIIDRAT",
+    # ÂNIONS que faltavam (BASE-VIRA-O-SAL, 09/09/2026). A lista cobria os
+    # ânions ácidos (CLORIDRAT/SULFAT/ACETAT...) mas não os ânions de sais
+    # neutros: "BROMETO DE ROCURÔNIO" e "ROCURONIO BROMETO" (a ordem que o
+    # PNCP usa) não colapsavam — o ânion BROMETO sobrevivia e virava a base.
+    # Sem isto, a base de "CARBONATO DE LITIO" era ['CARBONATO'] (o catião
+    # LITIO cai no MIN_TOKEN, CALCIO é removido como catião) e lítio casava
+    # com cálcio. Remover o ânion dos DOIS lados deixa o princípio.
+    "BROMET", "CARBONAT", "CLORET",
 ]
+
+#: CLASSES que nunca podem ser a BASE sozinhas (BASE-VIRA-O-SAL, 09/09/2026).
+#: Diferente dos ânions (removidos como sal), uma classe é o PRÓPRIO domínio
+#: do fármaco: "IMUNOGLOBULINA G" tem base ['IMUNOGLOBULINA'] porque G é
+#: unidade — a classe sozinha casaria com IMUNOGLOBULINA A/M/ANTI-RHO. Quando
+#: a base final da molécula for composta SÓ destas (e sem marcador de irmã),
+#: a entrada não produz 'nova'/'relacionada' — cai em sem casamento, como os
+#: genéricos (LITIO/SODIO). Lista explícita e extensível, nunca heurística.
+CLASSES_BASE = frozenset({"IMUNOGLOBULINA", "VACINA", "ALBUMINA"})
 
 #: Radicais de FORMULAÇÃO — não são sal, mas distinguem produtos da mesma
 #: base (anfotericina desoxicolato x lipossomal). Contam para RELACIONADA

@@ -61,17 +61,26 @@ def preparar_mol(mol: str) -> dict:
         return {"raw": mol, "grupos": [g[0]] if g else [],
                 "base": mn.base_lista(forma), "sal": None, "form": None,
                 "e_comb": False, "componentes": [], "generico": True,
+                "so_classe": False,
                 "disc": mn.discriminadores_curtos(forma),
                 "irma": _marcadores_irma(forma)}
     comps = [c for c in re.split(r"[;+]+", norm) if c.strip()]
-    return {"raw": mol, "grupos": grupos, "base": mn.base_lista(norm),
+    base = mn.base_lista(norm)
+    irma = _marcadores_irma(norm)
+    # BASE-VIRA-O-SAL (09/09/2026): se a base final for composta SÓ de classes
+    # (IMUNOGLOBULINA, VACINA...) e a molécula não tiver marcador de irmã que
+    # a especifique, ela não pode casar pela base — "IMUNOGLOBULINA G" (G é
+    # unidade) teria base ['IMUNOGLOBULINA'] e casaria com IgA/IgM/anti-Rho.
+    # Quem tem irmã (ANTI-RHO(D)) fica de fora: a irmã é o especificador.
+    so_classe = bool(base) and not irma and all(t in mn.CLASSES_BASE for t in base)
+    return {"raw": mol, "grupos": grupos, "base": base,
             "sal": mn.sal_de(norm), "form": mn.form_de(norm),
             "e_comb": len(comps) > 1,
             "componentes": [mn.base_lista(c) for c in comps
                             if mn.base_lista(c)],
-            "generico": False,
+            "generico": False, "so_classe": so_classe,
             "disc": mn.discriminadores_curtos(norm),
-            "irma": _marcadores_irma(norm)}
+            "irma": irma}
 
 
 def preparar_desc(chave: str, desc: str) -> dict:
@@ -126,6 +135,11 @@ def _disc_impede(m_disc: frozenset, d_disc: frozenset,
 
 def classificar(m: dict, d: dict):
     """'atual' | 'nova' | 'relacionada' | ('componente', i, comp) | None."""
+    # BASE-VIRA-O-SAL (09/09/2026): a base virou só classe/ânion (a entrada
+    # não tem princípio identificável) — sem casamento, como os genéricos.
+    # "IMUNOGLOBULINA G" não pode casar com IgA/IgM/anti-Rho por substring.
+    if m.get("so_classe"):
+        return None
     # T4.2: a guarda de irmã vale no matcher INTEIRO, inclusive no estrito —
     # FATOR VIII não pode casar (nem por substring) com edital de FATOR IX ou
     # com descrição genérica da família. O marcador de irmã da molécula tem de
