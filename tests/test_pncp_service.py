@@ -1958,3 +1958,21 @@ def test_grupos_uma_molecula_remove_stopword_de():
     # FATOR VIII DE COAGULACAO x 'DA COAGULACAO' também casa:
     g2 = svc.grupos_de_uma_molecula("FATOR VIII DE COAGULACAO")
     assert svc.bate_grupo_tolerante("FATOR VIII DA COAGULACAO 500 UI", g2, ja_normalizado=True)
+
+
+def test_grupos_uma_molecula_remove_sal_obrigatorio():
+    """09/09/2026: o sal (SODICA) virava token obrigatório e a conferência
+    descartava o item legítimo que o PNCP escreve sem o sal: ENOXAPARINA
+    SODICA x 'ENOXAPARINA 40 MG/0,4 ML', LEVOTIROXINA SODICA x 'LEVOTIROXINA
+    100 MCG', HEPARINA SODICA x 'HEPARINA 5000UI'. 448 descartes injustos no
+    log (13%). O sal nunca decide o produto (mesmo princípio da §2.5)."""
+    import services.pncp_service as svc
+    for mol, desc in [
+        ("ENOXAPARINA SODICA", "ENOXAPARINA 40 MG/0,4 ML SOLUCAO INJETAVEL"),
+        ("LEVOTIROXINA SODICA", "LEVOTIROXINA 100 MCG COMPRIMIDO"),
+        ("HEPARINA SODICA", "HEPARINA 5000UI/0,25 ML AMPOLA"),
+        ("VARFARINA SODICA", "VARFARINA 5 MG COMPRIMIDO"),
+    ]:
+        g = svc.grupos_de_uma_molecula(mol)
+        assert "SODICA" not in g[0], f"sal não pode ser obrigatório: {g}"
+        assert svc.bate_grupo_tolerante(desc, g, ja_normalizado=True), f"{mol} x {desc}"

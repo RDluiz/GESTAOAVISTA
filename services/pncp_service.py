@@ -251,6 +251,24 @@ _STOPW_GRUPOS = frozenset({
     "NA", "NO", "PARA", "POR", "O", "OS", "OU", "SEM", "SOB",
 })
 
+#: Radicais de sal/éster que NÃO podem virar token obrigatório num grupo de
+#  casamento da conferência (09/09/2026): "ENOXAPARINA SODICA" exigia
+#  "SODICA" na descrição, mas o PNCP escreve só "ENOXAPARINA 40 MG". O sal
+#  nunca decide o produto (mesmo princípio da §2.5). Espelha
+#  molecula_norm.SAL_RADICAIS (por radical, cobre SODICA/SODIO/POTASSICO).
+_SAL_RADICAIS_GRUPOS = (
+    "ACETAT", "CLORIDRAT", "SUCCINAT", "FUMARAT", "MALEAT", "CITRAT",
+    "FOSFAT", "SULFAT", "MESILAT", "BESILAT", "TARTRAT", "BROMIDRAT",
+    "SODIC", "SODIO", "POTASS", "CALCIC", "CALCIO", "MAGNESIC",
+    "MAGNESIO", "HIDRATAD", "MONOIDRAT", "DIIDRAT", "BROMET", "CARBONAT",
+    "CLORET",
+)
+
+
+def _e_sal_token(token: str) -> bool:
+    """O token é palavra de sal/éster (por radical)?"""
+    return any(token.startswith(r) for r in _SAL_RADICAIS_GRUPOS)
+
 
 def _ident(texto) -> str:
     """Só letras e dígitos, maiúsculo e sem acento.
@@ -299,14 +317,17 @@ def grupos_de_uma_molecula(texto: str | None) -> list[list[str]]:
     """Grupos de UMA molécula: nunca quebra por "," nem por quebra de linha;
     "," "(" ")" viram espaço; ";" e "+" seguem juntando os ativos (E).
 
-    Remove STOPWORDS (DE/DA/DO/COM...) dos tokens — 09/09/2026. O "DE" de
-    "CLORIDRATO DE OLODATEROL" virava token OBRIGATÓRIO e a conferência
-    descartava o item real que o PNCP escreve "OLODATEROL, CLORIDRATO 2,5MG"
-    (sem o DE) — medido: 919 descartes injustos no log da Prospecção (26%),
-    incluindo TIOTROPIO+OLODATEROL (Spiolto) e FATOR VIII DE COAGULACAO. "DE"
-    é conectivo, nunca distingue produto. NÃO remover aqui palavras que
-    distinguem (o "E" de "1, 2, 3 E 4" fica — é token >= 1 e não está nas
-    stopwords de tamanho).
+    Remove dos tokens (09/09/2026):
+      · STOPWORDS (DE/DA/DO/COM...) — o "DE" de "CLORIDRATO DE OLODATEROL"
+        virava token OBRIGATÓRIO e a conferência descartava o item real que o
+        PNCP escreve "OLODATEROL, CLORIDRATO 2,5MG" (sem o DE);
+      · RADICAIS DE SAL (SODIC/CLORIDRAT/FOSFAT...) — "ENOXAPARINA SODICA"
+        virava exigência de "SODICA" na descrição, mas o PNCP escreve só
+        "ENOXAPARINA 40 MG" (sal omitido). O sal nunca decide o produto —
+        mesmo princípio da §2.5. Medido no log da Prospecção: 448 descartes
+        (13%) eram de moléculas com sal no nome, com o item legítimo no
+        cache (ex.: ENOXAPARINA × "Enoxaparina 40mg/0,4ml", LEVOTIROXINA ×
+        "Levotiroxina 100mcg", HEPARINA × "HEPARINA 5000UI").
     """
     if not texto:
         return []
@@ -314,7 +335,7 @@ def grupos_de_uma_molecula(texto: str | None) -> list[list[str]]:
     grupos = []
     for bruto in re.split(r"\n+", limpo):
         tokens = [t for t in re.split(r"[;+\s]+", bruto)
-                  if t and t not in _STOPW_GRUPOS]
+                  if t and t not in _STOPW_GRUPOS and not _e_sal_token(t)]
         if tokens:
             grupos.append(tokens)
     return grupos
