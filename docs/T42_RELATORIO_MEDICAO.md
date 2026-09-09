@@ -40,6 +40,63 @@ próprio. Não é um bug da T4.1 (ela separa FATOR VIII×IX de verdade), mas é
 um custo real de recall que estava implícito. Decisão sobre aceitá-lo ou
 mitigá-lo é do Luiz.
 
+## T4.1 — análise dos ~720 (09/09/2026): a T4.1 paga o próprio preço?
+
+`scripts/medir_t41_analise.py` roda 4 configurações sobre o t25.db canônico
+e cruza os CONJUNTOS de pares (não os totais):
+
+| Config | nova | relacionada |
+|---|---|---|
+| base (31/08) | 6.382* | 623* |
+| base + T4.1 | 5.112 | 430 |
+| base + irmã | 6.053 | 623 |
+| **atual** (T4.1+irmã) | 5.096 | 430 |
+
+*contagem por par-descrição (inflada vs o baseline por documento 4.451); o
+que importa são os CONJUNTOS cruzados abaixo.
+
+### Sobreposição (removidos vs base, por documento×molécula)
+| Conjunto | Tamanho |
+|---|---|
+| removidos **só pela T4.1** | **607** |
+| removidos só pela irmã | 11 |
+| removidos pelas duas | 184 |
+| removidos na produção (T4.1+irmã) | 804 |
+
+### Julgamento (amostra aleatória, seed 20260909 — `t41_amostra30.json`)
+**15 de "só T4.1"** (a irmã não pega): **12 falso negativos / 3 fronteira /
+0 corretos**. Padrão: molécula comum cujo token curto é lixo ou quantidade
+(DI/TRI de hidratado, SUINA, L/MERR de autor botânico) × descrição com token
+curto de FORMA/APRESENTAÇÃO (ORAL, PO, IV) — a T4.1 bloqueia produtos
+IDÊNTICOS: AZITROMICINA DI-HIDRATADA × "AZITROMICINA 500 MG", MEROPENEM
+TRI-HIDRATADO × "MEROPENEM 500MG PÓ SOL INJ", HEPARINA SUINA × "HEPARINA 5ML
+IV", ISOFLAVONA × "ISOFLAVONA GLYCINE MAX" (perdeu o "(L.) MERR.").
+Os 3 fronteira são combinações AMOXICILINA+CLAVULONATO (perder é defensável).
+**~80% de falso negativo.**
+
+**15 de "ambas"** (T4.1 e irmã): **15/15 corretos** — FATOR VIII×genérico,
+IMUNOGLOBULINA ANTI-RHO(D)×IgA/IgM/exames, VAQTA×band-aid, FATOR XIII×FATOR
+IX/VIII/I, ALFA×BETA-agalsidase. São exatamente os bloqueios que a **regra de
+irmã já cobre sozinha**.
+
+### Famílias dos 791 removidos pela T4.1
+| Família | N |
+|---|---|
+| outra (molécula comum) | 619 (78%) |
+| hemoderivado | 133 |
+| vacina | 36 |
+| interferona | 3 |
+
+A T4.1 cobra ~78% do preço FORA da faixa de risco que ela existe para
+proteger — e, dentro da faixa, é redundante com a regra de irmã.
+
+### Recomendação (uma frase)
+**Afrouxar: a T4.1 remove ~607 pares que a irmã não remove, com ~80% de
+falso negativo na amostra (AZITROMICINA DI-HIDRATADA × "AZITROMICINA 500 MG"
+etc.), enquanto a regra de irmã já cobre sozinha os bloqueios corretos
+(15/15 na amostra de 'ambas') — remover a T4.1 recuperaria ~485 casamentos
+legítimos sem perder nenhum bloqueio real de irmã.** A decisão é do Luiz.
+
 ### Veredito dos 13 removidos pela regra de irmã (sobre a +T4.1)
 | Par removido | Veredito |
 |---|---|
