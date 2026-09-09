@@ -172,6 +172,22 @@ VOCABULARIO_EXCLUIDOS = (
     "CLOBAZAM 20 MG",
     "GLAXOSMITHKLINE BRASIL LTDA DICLORIDRATO DE MOMELOTINIBE",
     "PEGCETACOPLANA 54 MG/ML - 1080 MG",
+    # Limpeza de 09/09/2026 (simulação da conferência sobre 820 mil itens):
+    # entradas de CONTRATO com SAL ABREVIADO/TRUNCADO no nome — não servem
+    # como princípio ativo de busca (o sal vira token obrigatório
+    # irreconhecível: METFORMINA, CLORI DE exige 'CLORI' na descrição).
+    # As versões bem formadas (CLORIDRATO DE METFORMINA etc.) continuam.
+    "METFORMINA, CLORI DE",
+    "MICONAZOL, NIT DE",
+    "CLOR DE PAROXETINA",
+    "PINAVÉRIO, BROM DE",
+    "RASAGILINA, MESIL DE",
+    "VONOPRAZANA, FUM DE",
+    "NALOXONA, CLORI DE + OXICODONA",
+    "FORMOTEROL, FUM DE + BUDESONID",
+    "ANLODIPINO, BESIL DE + OLMESAR",
+    "DICLORIDRATO DE MOMELOTINIBE M",
+    "IRINOTECANO TRII, CLORIDRATO D",
 )
 
 #: Termos extras via app_meta, separados por ";".
