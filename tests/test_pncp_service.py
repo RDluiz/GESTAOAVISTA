@@ -1941,3 +1941,20 @@ def test_kill_switch_matcher_25_liga_e_desliga(db_vazio, monkeypatch):
     df_off = svc.carregar_cruzamentos(db_vazio)
     achado_off = df_off[df_off["descricao_item"] == "LEVOTIROXINA 100 MG COMPRIMIDO"]
     assert achado_off.empty, "sem a flag, o item da §2.5 NÃO pode entrar"
+
+
+def test_grupos_uma_molecula_remove_stopword_de():
+    """09/09/2026: o 'DE' de 'CLORIDRATO DE OLODATEROL' virava token
+    obrigatório e a conferência descartava o item real que o PNCP escreve
+    'OLODATEROL, CLORIDRATO' (sem o DE). 919 descartes injustos no log da
+    Prospecção (26%), incluindo TIOTROPIO+OLODATEROL (Spiolto). Conectivo
+    não distingue produto — não pode ser exigência."""
+    import services.pncp_service as svc
+    g = svc.grupos_de_uma_molecula("TIOTROPIO MONOIDRATADO + CLORIDRATO DE OLODATEROL")
+    assert "DE" not in g[0], f"'DE' não pode ser token obrigatório: {g}"
+    # A descrição real (sem o DE entre OLODATEROL e CLORIDRATO) casa:
+    desc = "TIOTROPIO MONOIDRATADO, BROMETO 2,5MCG + OLODATEROL, CLORIDRATO 2,5MG FRASCO"
+    assert svc.bate_grupo_tolerante(desc, g, ja_normalizado=True)
+    # FATOR VIII DE COAGULACAO x 'DA COAGULACAO' também casa:
+    g2 = svc.grupos_de_uma_molecula("FATOR VIII DE COAGULACAO")
+    assert svc.bate_grupo_tolerante("FATOR VIII DA COAGULACAO 500 UI", g2, ja_normalizado=True)

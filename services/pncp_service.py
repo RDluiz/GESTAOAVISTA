@@ -241,6 +241,17 @@ def _norm(texto) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
 
 
+#: Stopwords que NÃO podem virar token obrigatório num grupo de casamento
+#  (09/09/2026): "DE" de "CLORIDRATO DE OLODATEROL" virava exigência e a
+#  conferência descartava o item que o PNCP escreve sem o DE. Conectivos não
+#  distinguem produto. Espelha molecula_norm.STOPWORDS_CURTAS (sem FN, que é
+#  marca de formulação e fica).
+_STOPW_GRUPOS = frozenset({
+    "A", "AO", "AS", "COM", "DA", "DAS", "DE", "DO", "DOS", "E", "EM",
+    "NA", "NO", "PARA", "POR", "O", "OS", "OU", "SEM", "SOB",
+})
+
+
 def _ident(texto) -> str:
     """Só letras e dígitos, maiúsculo e sem acento.
 
@@ -286,13 +297,24 @@ def grupos_de_termos(texto: str | None) -> list[list[str]]:
 #: pontos que recebem a molécula JÁ separada do resto do sistema.
 def grupos_de_uma_molecula(texto: str | None) -> list[list[str]]:
     """Grupos de UMA molécula: nunca quebra por "," nem por quebra de linha;
-    "," "(" ")" viram espaço; ";" e "+" seguem juntando os ativos (E)."""
+    "," "(" ")" viram espaço; ";" e "+" seguem juntando os ativos (E).
+
+    Remove STOPWORDS (DE/DA/DO/COM...) dos tokens — 09/09/2026. O "DE" de
+    "CLORIDRATO DE OLODATEROL" virava token OBRIGATÓRIO e a conferência
+    descartava o item real que o PNCP escreve "OLODATEROL, CLORIDRATO 2,5MG"
+    (sem o DE) — medido: 919 descartes injustos no log da Prospecção (26%),
+    incluindo TIOTROPIO+OLODATEROL (Spiolto) e FATOR VIII DE COAGULACAO. "DE"
+    é conectivo, nunca distingue produto. NÃO remover aqui palavras que
+    distinguem (o "E" de "1, 2, 3 E 4" fica — é token >= 1 e não está nas
+    stopwords de tamanho).
+    """
     if not texto:
         return []
     limpo = _norm(texto).replace(",", " ").replace("(", " ").replace(")", " ")
     grupos = []
     for bruto in re.split(r"\n+", limpo):
-        tokens = [t for t in re.split(r"[;+\s]+", bruto) if t]
+        tokens = [t for t in re.split(r"[;+\s]+", bruto)
+                  if t and t not in _STOPW_GRUPOS]
         if tokens:
             grupos.append(tokens)
     return grupos
