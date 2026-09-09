@@ -86,40 +86,42 @@ def preparar_desc(chave: str, desc: str) -> dict:
 
 def _disc_impede(m_disc: frozenset, d_disc: frozenset,
                  m_irma: frozenset = frozenset()) -> bool:
-    """Discriminador curto impede o casamento? (T4.1 + T4.2)
+    """Discriminador curto impede o casamento? (T4.1 ESTREITADA + T4.2)
 
     A régua joga fora tokens < MIN_TOKEN. Quando a base colapsa IGUAL
     (FATOR IX DE COAGULACAO × FATOR VIII DE COAGULACAO → ambos 'COAGULACAO'),
     o que separa os produtos é exatamente o token curto que foi descartado
     ('IX' × 'VIII').
 
-    T4.1 (regra existente): se AMBOS os lados têm discriminadores e eles
-    DIFEREM, são produtos distintos — não casa. Se um lado não tem
-    (descrição sem o discriminador), a base domina: casa.
+    T4.1 ORIGINAL (03/09/2026): se AMBOS os lados têm discriminadores e eles
+    DIFEREM, não casa. Medida em 09/09/2026: custava ~607 pares 'nova' com
+    ~80% de falso negativo na amostra julgada (15 julgados: 12 FN, 3
+    fronteira, 0 corretos) — bloqueava AZITROMICINA DI-HIDRATADA ×
+    "AZITROMICINA 500 MG" porque o token curto da molécula (DI/TRI/SUINA/
+    lixo botânico) diferia do token curto de FORMA da descrição (ORAL/PO/IV).
+    Os bloqueios corretos (184, todos de irmã) já eram cobertos pela T4.2.
 
-    T4.2 (08/09/2026, esta onda): a regra da T4.1 NÃO BASTA — ela é relativa
-    ao NOSSO vocabulário e o risco é relativo ao MERCADO. Se carregamos
-    FATOR VIII e não FATOR IX, não há colisão para detectar, e a descrição
-    da irmã que não vendemos casaria como se fosse a nossa. Por isso, quando
-    a molécula tem MARCADOR DE IRMÃ (numeral romano IX/VIII, sufixo
-    alfanumérico 2A/2B, prefixo grego ALFA/BETA, sigla de vacina BCG/HPV,
-    letra isolada — ver `molecula_norm.marcador_irma`), o casamento passa a
-    EXIGIR que o marcador apareça na descrição — haja ou não colisão no
-    vocabulário. A descrição genérica ("FATOR DE COAGULACAO") deixa de casar
-    com FATOR VIII: pode ser a IX. O falso negativo resultante (edital
-    genérico que era VIII de verdade) é medido na Fase C — o risco de
-    anunciar a irmã errada é maior que o de perder o genérico.
+    DECISÃO DO LUIZ (09/09/2026): estreitar a T4.1, subordinando-a ao
+    `marcador_irma`. O bloqueio de dois lados SÓ vale quando o token curto da
+    molécula é marcador de irmã de verdade (romano IX/VIII, 2A/2B, ALFA/BETA,
+    sigla de vacina, letra isolada — ver `molecula_norm.marcador_irma`).
+    Token curto que não é marcador (DI, TRI, SUINA, ORAL, PO, IV) deixa de
+    bloquear. O `m_disc` fica retido na assinatura só para compatibilidade de
+    chamada; quem decide é `m_irma`.
+
+    T4.2 (08/09/2026): além de estreitar, a regra vale mesmo SEM colisão no
+    vocabulário — se carregamos FATOR VIII e não FATOR IX, a descrição da
+    irmã que não vendemos não pode casar. Quando a molécula tem marcador de
+    irmã, o casamento EXIGE que ele apareça na descrição.
     """
     if m_irma:
         # A molécula carrega marcador de irmã: ele TEM que estar na
         # descrição. Sem isso, qualquer descrição da família casaria.
         if not (m_irma <= d_disc):
             return True
-    if not m_disc:
-        return False                     # molécula não tem discriminador
-    if not d_disc:
-        return False                     # descrição não tem — base domina
-    return not (m_disc <= d_disc)        # molécula exige algo que falta
+    # T4.1 estreitada: sem marcador de irmã, token curto não bloqueia mais
+    # (decisão do Luiz). Os `m_disc`/`d_disc` de dois lados deixaram de agir.
+    return False
 
 
 def classificar(m: dict, d: dict):

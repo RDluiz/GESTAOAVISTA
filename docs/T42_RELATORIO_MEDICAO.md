@@ -144,3 +144,41 @@ irmã. Após a correção: 13 removidos legítimos.
   (pré-existente) — separar exigiria semântica de 2º ativo.
 - BUILD: `web/frontend/dist/` é de 11/08 — reconstruir antes de outro aparelho
   usar o app.
+
+## Decisão do Luiz (09/09/2026) — T4.1 estreitada, subordinada ao marcador_irma
+
+Os 3 casos de fronteira dos 15 "só T4.1" foram resolvidos: nenhum tem
+marcador de irmã (AMOXICILINA TRI-HIDRATADA × combinações com CLAVULONATO,
+OLMESARTANA × ASSOCIAÇÕES) — não são bloqueio legítimo que só a T4.1 pega.
+**Desenho confirmado: estreitar.**
+
+`_disc_impede` agora SÓ bloqueia via `m_irma` (marcador de irmã); o
+bloqueio de dois lados por qualquer token curto (DI, TRI, SUINA, ORAL, PO,
+IV) foi removido. `PREFIXOS_QUANTIDADE` mantido como cinto de segurança.
+
+### Delta medido (t25.db canônico, `medir_t41_analise.py`)
+| Config | nova | relacionada |
+|---|---|---|
+| base (31/08) | 6.382 | 623 |
+| T4.1 antiga (2 lados) | 5.112 | 430 |
+| **atual (T4.1 estreitada + irmã)** | **6.053** | **623** |
+
+- **Recuperados: +957** (5.096 → 6.053; contagem por par-descrição). Os 607
+  "só T4.1" voltaram todos.
+- Removidos na produção caíram de **804 → 195** (= 184 "ambas" + 11 "só
+  irmã" — os bloqueios de irmã que devem permanecer).
+- **Aceite crítico**: 50/50 dos pares "ambas" (FATOR VIII×IX etc.) continuam
+  bloqueados pela regra de irmã.
+
+### Julgamento de 20 recuperados (seed 20260909)
+**10 legítimos / 4 fronteira / 6 ruído (~30% de ruído)**:
+- Legítimos: LEVOFLOXACINO HEMI-HIDRATADO × "750mg", AZITROMICINA
+  DI-HIDRATADA × "500mg cpr", MEROPENEM TRI-HIDRATADO × "1g PÓ SOL INJ",
+  AMOXICILINA TRI-HIDRATADA × suspensões, HEPARINA SUINA × "5000UI/ML SOL
+  INJ".
+- Fronteira: AMOXICILINA+CLAVULANATO (combinação), ESTRADIOL HEMI-HIDRATADO
+  × VALERATO, HEPARINA × "solução tópica".
+- **Ruído: CARBONATO DE LITIO × CARBONATO DE CALCIO (4×), AGUA PARA
+  INJETAVEIS × Atropina** — são termos genéricos/lixo de vocabulário que o
+  matcher não filtra (LITIO/AGUA), NÃO efeito da T4.1. Sinal para uma
+  limpeza futura de vocabulário, não para reverter o afrouxamento.

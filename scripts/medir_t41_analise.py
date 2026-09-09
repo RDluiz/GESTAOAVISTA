@@ -52,7 +52,19 @@ print(f"BANCO RESOLVIDO: {db.db_path}")
 
 
 def regra(m, d, com_t41, com_irma):
-    """Classifica com a combinação de réguas pedida."""
+    """Classifica com a combinação de réguas pedida.
+
+    ATENÇÃO (09/09/2026): a config 'atual' (com_t41=True, com_irma=True) usa o
+    `classificar` REAL do matcher_25 — que hoje tem a T4.1 ESTREITADA
+    (subordinada ao marcador_irma). As configs intermediárias (t41 sem irmã,
+    irmã sem t41) usam a réplica local para o cruzamento de conjuntos.
+    """
+    if com_t41 and com_irma:
+        from services.matcher_25 import classificar as _cls_real
+        r = _cls_real(m, d)
+        if isinstance(r, tuple):
+            return None
+        return r
     if bate_algum_grupo(d["norm"], m["grupos"]):
         if d["diag"] and not d["farm"]:
             return None

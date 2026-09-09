@@ -126,3 +126,23 @@ def test_irma_certa_com_base_contigua_casa_nova():
     """A irmã correta (marcador presente + base contígua) segue casando."""
     assert _cls("ALFAINTERFERONA 2A", "ALFAINTERFERONA 2A 3 MUI") == "atual"
     assert _cls("BETAINTERFERONA 1A", "BETAINTERFERONA 1A 30 MCG") == "atual"
+
+
+def test_t41_afrouxada_azitromicina_volta():
+    """Decisão do Luiz (09/09): com a T4.1 subordinada ao marcador_irma,
+    AZITROMICINA DI-HIDRATADA x 'AZITROMICINA 500 MG' volta a casar 'nova'
+    (o DI/TRI não é marcador de irmã — era falso negativo da T4.1)."""
+    assert _cls("AZITROMICINA DI-HIDRATADA", "AZITROMICINA 500 MG COMPRIMIDO") == "nova"
+    assert _cls("HEPARINA SODICA SUINA", "HEPARINA SODICA 5 ML IV SOLUCAO INJETAVEL 5000UI/ML") == "nova"
+    assert _cls("MEROPENEM TRI-HIDRATADO", "MEROPENEM 500 MG PO PARA SOLUCAO INJETAVEL") == "nova"
+
+
+def test_t41_afrouxada_irmas_continuam_bloqueadas():
+    """O aceite crítico: os bloqueios de irmã (que a T4.2 cobre) continuam —
+    FATOR VIII x FATOR IX NÃO pode voltar a casar."""
+    assert _cls("FATOR VIII DE COAGULACAO", "FATOR IX DE COAGULACAO 500 UI") is None
+    assert _cls("ALFA-AGALSIDASE", "BETA-AGALSIDASE 3,5 MG") is None
+    assert _cls("VACINA BCG", "VACINA HPV") is None
+    assert _cls("PROTEINA C", "DETERMINACAO QUANTITATIVA DE PROTEINA") is None
+    # A irmã certa continua casando.
+    assert _cls("FATOR VIII DE COAGULACAO", "FATOR VIII DE COAGULACAO 500 UI") == "atual"
