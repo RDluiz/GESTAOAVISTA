@@ -56,6 +56,26 @@ FONTE_PRIORITARIOS = "prioritarios"  # o catálogo LICITASYS
 FONTE_REME = "reme"               # o que o SUS lista
 FONTES = (FONTE_DIGITADA, FONTE_CONTRATOS, FONTE_PRIORITARIOS, FONTE_REME)
 
+#: Entradas da REME que NÃO valem como alvo de varredura (09/09/2026).
+#: São "medicamentos de verdade" (decisão 31/08: não saem do catálogo), mas a
+#: PALAVRA SOLTA casa meio mundo na busca do PNCP — AGUA, ZINCO, OLEO MINERAL
+#: trazem dezenas de editais irrelevantes e geram descarte. Medido no log da
+#: Prospecção: ~50% dos descartes vêm destas. Exclusão SÓ como alvo da fonte
+#: REME — nunca DELETE, nunca mudança de régua, catálogo intocado.
+REME_NAO_ALVO = frozenset({
+    "AGUA PARA INJETAVEIS", "ZINCO", "HIDROXIDO DE ALUMINIO", "OLEO MINERAL",
+    "DIMETILA", "SOLUCAO RINGER + LACTATO", "GLICOSE", "CARVAO VEGETAL ATIVADO",
+    "SAIS PARA REIDRATACAO ORAL", "ALCOOL ETILICO", "IODOPOVIDONA",
+    "AGUA OXIGENADA", "ALCOOL GEL", "SORO FISIOLOGICO", "SABONETE",
+    "XAMPU", "CREME HIDRATANTE", "PROTETOR SOLAR", "LUBRIFICANTE",
+    "GEL LUBRIFICANTE", "ESCOVA", "COPO", "FRALDA",
+})
+
+
+def _reme_nao_alvo(m: str) -> bool:
+    """A molécula normalizada é uma entrada REME que não serve como alvo?"""
+    return m in REME_NAO_ALVO
+
 
 def moleculas_de(db, fonte: str, ufs: list[str] | None = None,
                  limite: int = MAX_COMBINACOES) -> list[str]:
@@ -97,6 +117,16 @@ def moleculas_de(db, fonte: str, ufs: list[str] | None = None,
     # demais não servem como palavra-chave. Vocabulário excluído (D3) idem.
     limpo = {m for m in (_norm(x) for x in bruto)
              if len(m) >= 5 and not pa_ignorado(m) and not vocab_ignorado(m)}
+    # Fonte REME (09/09/2026): a REME lista o que o SUS compra, incluindo
+    # itens que são MEDICAMENTOS de verdade mas cuja PALAVRA SOLTA casa meio
+    # mundo na busca do PNCP (AGUA, ZINCO, OLEO MINERAL, HIDROXIDO DE
+    # ALUMINIO...) — cada um vira um alvo que traz dezenas de editais
+    # irrelevantes e gera descarte. Medido no log da Prospecção: ~50% dos
+    # descartes são dessas entradas. A decisão de 31/08 (não excluir do
+    # catálogo) fica intacta — a exclusão é SÓ como alvo de varredura REME,
+    # nunca um DELETE nem uma mudança de régua.
+    if fonte == FONTE_REME:
+        limpo = {m for m in limpo if not _reme_nao_alvo(m)}
     return sorted(limpo)[:int(limite)]
 
 
