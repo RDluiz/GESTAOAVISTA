@@ -1876,3 +1876,68 @@ def test_por_orgao_filtra_estagio_pos_agregacao(db_vazio):
     df2, total2 = p.por_orgao(db_vazio, "RITUXIMABE", hoje="2026-09-08")
     assert set(df2["cnpj_orgao"]) == {"00394429000100", "11297536000137"}
     assert total2 == 2
+
+
+def test_kill_switch_matcher_25_liga_e_desliga(db_vazio, monkeypatch):
+    """T4.3: o kill-switch pncp_matcher_25 no caminho de coleta.
+
+    Um edital cujo item escreve 'LEVOTIROXINA 100 MG COMP' NÃO casa por
+    substring com a molécula 'LEVOTIROXINA SODICA' — só a §2.5 casa (base
+    igual, sal removido). Com a flag LIGADA o item entra como achado com
+    faixa 'nova'; com a flag DESLIGADA (ou ausente) o comportamento é o de
+    antes: nada de achado (ou SEM_ITENS no modo amplo)."""
+    import services.pncp_service as svc
+    from pncp_api import PNCPClient
+
+    def _montar_e_varrer(flag):
+        classe = _ClienteFalso(_payload_ok())
+        monkeypatch.setattr(PNCPClient, "search_page",
+                            classe.search_page.__get__(classe))
+        bruto = [{"numero_controle_pncp": "00394429000100-1-002142/2026",
+                  "data_publicacao_pncp": "2026-08-28T11:58:44",
+                  "orgao_cnpj": "00394429000100", "title": "Ato",
+                  "_tipo_documento": "edital", "ano": 2026,
+                  "numero_sequencial": 2142}]
+        monkeypatch.setattr(PNCPClient, "search", lambda self, config: bruto)
+        monkeypatch.setattr(PNCPClient, "parse_item",
+                            lambda item: {"Nº Controle PNCP": item["numero_controle_pncp"],
+                                          "Tipo": "Edital", "Objeto": "",
+                                          "Valor Estimado (R$)": 0, "Link PNCP": ""})
+        # O item só casa pela §2.5 (sal removido), nunca por substring.
+        # `listar_itens` é chamado com `contexto=` — o lambda precisa aceitar.
+        monkeypatch.setattr(PNCPClient, "listar_itens",
+                            lambda self, cnpj, ano, seq, **kw: [{
+                                "numeroItem": 1,
+                                "descricao": "LEVOTIROXINA 100 MG COMPRIMIDO",
+                            }])
+        if flag:
+            db_vazio.set_meta(svc.META_MATCHER_25, "1")
+        else:
+            db_vazio.set_meta(svc.META_MATCHER_25, "")
+        alvos = pd.DataFrame([{
+            "cnpj_orgao": "00394429000100", "principio_ativo": "LEVOTIROXINA SODICA",
+            "orgao": "X", "uf_cliente": "PB", "contratos": "",
+            "vigencia_max": "", "data_referencia": "",
+        }])
+        return svc.varrer(db_vazio, alvos)
+
+    # Flag LIGADA: o item entra com faixa 'nova'.
+    r_on = _montar_e_varrer(True)
+    assert r_on.get("ok") is True
+    df_on = svc.carregar_cruzamentos(db_vazio)
+    assert len(df_on) >= 1
+    linha_on = df_on[df_on["descricao_item"] == "LEVOTIROXINA 100 MG COMPRIMIDO"]
+    assert not linha_on.empty, "item da §2.5 deveria entrar com a flag ligada"
+    assert linha_on.iloc[0]["faixa"] == "nova"
+
+    # Flag DESLIGADA: comportamento de antes — o item não casa (nada gravado
+    # de achado real; só a sentinela SEM_REGISTRO do alvo varrido).
+    # Limpa o que a 1ª varredura gravou p/ testar do zero.
+    conn = db_vazio.get_connection()
+    conn.execute("DELETE FROM pncp_cruzamentos")
+    conn.commit(); conn.close()
+    r_off = _montar_e_varrer(False)
+    assert r_off.get("ok") is True
+    df_off = svc.carregar_cruzamentos(db_vazio)
+    achado_off = df_off[df_off["descricao_item"] == "LEVOTIROXINA 100 MG COMPRIMIDO"]
+    assert achado_off.empty, "sem a flag, o item da §2.5 NÃO pode entrar"

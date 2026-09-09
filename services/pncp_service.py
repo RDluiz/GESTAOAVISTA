@@ -165,6 +165,13 @@ VOCABULARIO_EXCLUIDOS = (
     "PRESERVATIVO EXTERNO", "PRESERVATIVO INTERNO",
     "SERINGAS COM AGULHA ACOPLADA PARA APLICACAO DE INSULINA",
     "TIRAS REAGENTES DE MEDIDA DE GLICEMIA CAPILAR",
+    # Limpeza de 09/09/2026 (achado da amostra T4.3): entradas com DOSE ou
+    # FABRICANTE no nome — não são princípio ativo e geram ruído (CLOBAZAM
+    # 20 MG casava com edital de 10 MG; o nome da GSK no princípio).
+    "NAN",
+    "CLOBAZAM 20 MG",
+    "GLAXOSMITHKLINE BRASIL LTDA DICLORIDRATO DE MOMELOTINIBE",
+    "PEGCETACOPLANA 54 MG/ML - 1080 MG",
 )
 
 #: Termos extras via app_meta, separados por ";".
