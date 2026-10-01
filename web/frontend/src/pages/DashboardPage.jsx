@@ -6,11 +6,9 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Legend,
 } from 'recharts'
-import { MAPA_CONSULTORES } from '../utils/consultores'
 import { useConsultor } from '../hooks/useConsultor'
 import { fmtBRL, fmtBRLM, fmtQty, escaparCSV } from '../utils/format'
 
-const CONSULTORES = ['TODOS', ...Object.keys(MAPA_CONSULTORES)]
 
 const MESES_ABREV = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
 
@@ -179,7 +177,11 @@ const tickStyle    = { fontSize: 11 }
 export default function DashboardPage() {
   const anoHoje = new Date().getFullYear()
   const mesHoje = new Date().getMonth() + 1 // 1-12
-  const { consultor: consultorSalvo } = useConsultor()
+  // Lista do CONTEXTO, não do MAPA_CONSULTORES do módulo: aquele é um `let`
+  // preenchido depois da chamada à API e não re-renderiza — num F5 direto
+  // nesta página o seletor ficava só com "Todos" (corrigido em 01/10/2026).
+  const { consultor: consultorSalvo, MAPA } = useConsultor()
+  const CONSULTORES = ['TODOS', ...Object.keys(MAPA || {})]
 
   // ── estado ──────────────────────────────────────────────────────────────
   const [stats,         setStats]         = useState({})

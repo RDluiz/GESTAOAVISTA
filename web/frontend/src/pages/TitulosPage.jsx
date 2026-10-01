@@ -410,7 +410,6 @@ function RelatorioObsTitulosModal({ onClose }) {
 /* ═══════════════════════════════════════════════════════════════
    PAGE PRINCIPAL — Combobox de visão no topo
    ═══════════════════════════════════════════════════════════════ */
-const CONSULTORES_LIST = Object.keys(MAPA_CONSULTORES).sort()
 
 export default function TitulosPage() {
   // 'titulos_abertos' | 'inadimplencia' | 'risco' — persistido: continua na

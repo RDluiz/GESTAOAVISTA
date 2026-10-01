@@ -1525,15 +1525,21 @@ def _sembrar_oportunidades(db):
     A: cliente E fornecemos (prazo 10d) · B: mercado novo (prazo 5d) ·
     C: fornecemos, não cliente (sem prazo) · D: mercado novo, prazo 30d.
     """
+    # Prazos RELATIVOS a hoje (01/10/2026): eram datas fixas ("2026-09-13",
+    # "2026-10-08") e o teste quebrou sozinho quando o calendário passou delas
+    # — `carregar` usa o hoje real e esconde o que já encerrou.
+    from datetime import date, timedelta
+    prazo_b = (date.today() + timedelta(days=5)).isoformat()
+    prazo_d = (date.today() + timedelta(days=30)).isoformat()
     conn = db.get_connection()
     try:
         base = ("numero_controle, principio_ativo, orgao, uf, ja_cliente, "
                 "ja_fornecemos, encerramento_proposta, modalidade, objeto, link")
         linhas = [
             ("1-000001/2026", "RITUXIMABE", "HOSP A", "PE", 1, 1, "", "Pregão", "Objeto A", "http://a"),
-            ("1-000002/2026", "RITUXIMABE", "HOSP B", "PE", 0, 0, "2026-09-13", "Pregão", "Objeto B", "http://b"),
+            ("1-000002/2026", "RITUXIMABE", "HOSP B", "PE", 0, 0, prazo_b, "Pregão", "Objeto B", "http://b"),
             ("1-000003/2026", "RITUXIMABE", "HOSP C", "CE", 0, 1, "", "Pregão", "Objeto C", "http://c"),
-            ("1-000004/2026", "ELTROMBOPAGUE", "HOSP D", "CE", 0, 0, "2026-10-08", "Pregão", "Objeto D", "http://d"),
+            ("1-000004/2026", "ELTROMBOPAGUE", "HOSP D", "CE", 0, 0, prazo_d, "Pregão", "Objeto D", "http://d"),
         ]
         for nc, pa, org, uf, cli, forn, prazo, mod, obj, link in linhas:
             conn.execute(
