@@ -20,8 +20,10 @@ logger = logging.getLogger("oncoprod.oportunidades")
 
 router = APIRouter(prefix="/api/oportunidades", tags=["oportunidades"])
 
-_estado = {"rodando": False, "mensagem": "", "atual": 0, "total": 0,
-           "resultado": None, "erro": "", "cancelar": False}
+_estado = {"rodando": False, "iniciado_por": "", "mensagem": "", "atual": 0, "total": 0,
+           "resultado": None, "erro": "", "cancelar": False,
+           "lista_truncada": False, "moleculas_cortadas": 0,
+           "moleculas_pedidas": 0, "completou": True}
 _lock = threading.Lock()
 
 
@@ -36,12 +38,15 @@ def resumo(
     principio_ativo: str = Query(None),
     apenas_clientes: bool = Query(False),
     dias_max: int = Query(None, ge=1, le=365),
+    #: Recorta a listagem às moléculas de uma origem ('carteira',
+    #: 'prioritarios', 'reme'). Vazio/'auto' = sem recorte.
+    fonte: str = Query(None),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
     """Cartões — sobre o MESMO recorte da listagem (filtros aplicados)."""
     ufs = get_user_ufs(current_user)
-    return _svc().resumo(backend.db, uf=uf, principio_ativo=principio_ativo,
+    return _svc().resumo(backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
                          apenas_clientes=apenas_clientes, dias_max=dias_max,
                          ufs_permitidas=ufs)
 
@@ -52,6 +57,8 @@ def listar(
     principio_ativo: str = Query(None),
     apenas_clientes: bool = Query(False),
     dias_max: int = Query(None, ge=1, le=365),
+    #: Mesma origem do seletor da varredura — a listagem segue o mesmo recorte.
+    fonte: str = Query(None),
     limite: int = Query(2000, ge=1, le=20000),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
@@ -59,7 +66,7 @@ def listar(
     """Disputas abertas, das mais urgentes para as mais distantes."""
     try:
         df, total_real = _svc().carregar(
-            backend.db, uf=uf, principio_ativo=principio_ativo,
+            backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
             apenas_clientes=apenas_clientes, dias_max=dias_max,
             ufs_permitidas=get_user_ufs(current_user), limite=limite)
         registros = df.fillna("").to_dict(orient="records")
@@ -83,6 +90,10 @@ class VarrerRequest(BaseModel):
     limite_moleculas: int = 400
     #: Confere a molécula nos itens do edital. Desligar deixa a lista suja.
     confirmar_itens: bool = True
+    #: De onde saem as moléculas quando nenhuma é digitada:
+    #: 'auto' (prioritários, caindo para carteira+REME), 'carteira',
+    #: 'prioritarios' ou 'reme'. Respeita as UFs escolhidas.
+    fonte: str = "auto"
 
 
 @router.get("/status")
@@ -100,10 +111,13 @@ def _pediu_cancelar() -> bool:
 
 
 
-def _executar(req: VarrerRequest, ufs_permitidas):
+def _executar(req: VarrerRequest, ufs_permitidas, marcar_dia: str = "", backend=None):
+    """`marcar_dia` só é gravado quando a rodada COMPLETA — ver o comentário em
+    `iniciar_varredura_automatica`."""
     svc = _svc()
-    from app.deps import get_backend as _gb
-    backend = _gb()
+    if backend is None:
+        from app.deps import get_backend as _gb
+        backend = _gb()
     try:
         ufs = req.ufs
         # Consultor só varre o próprio setor.
@@ -118,18 +132,44 @@ def _executar(req: VarrerRequest, ufs_permitidas):
                        apenas_vigentes=req.apenas_vigentes,
                        limite_moleculas=req.limite_moleculas,
                        confirmar_itens=req.confirmar_itens, progresso=progresso,
-                       cancelado=_pediu_cancelar)
+                       cancelado=_pediu_cancelar, fonte=req.fonte)
+        completou = bool(r.get("ok")) and not r.get("cancelado")
         with _lock:
             _estado["resultado"] = r
             _estado["erro"] = r.get("erro", "") if not r.get("ok") else ""
+            _estado["lista_truncada"] = bool(r.get("lista_truncada"))
+            _estado["moleculas_cortadas"] = int(r.get("moleculas_cortadas") or 0)
+            _estado["moleculas_pedidas"] = int(r.get("moleculas_pedidas") or 0)
+            _estado["completou"] = completou
+        if marcar_dia and completou:
+            try:
+                backend.db.set_meta(META_AUTO, marcar_dia)
+            except Exception as e:
+                logger.warning("Marca do dia não gravada: %s", e)
+        elif marcar_dia:
+            logger.warning("Varredura automática de oportunidades NÃO completou — "
+                           "o dia não foi marcado, o próximo boot tenta de novo.")
     except Exception as e:
         logger.exception("Varredura de oportunidades falhou")
         with _lock:
             _estado["erro"] = str(e)
+            _estado["completou"] = False
     finally:
         with _lock:
             _estado["rodando"] = False
-            _estado["mensagem"] = "Concluída."
+            cortadas = int(_estado.get("moleculas_cortadas") or 0)
+            if _estado.get("erro"):
+                _estado["mensagem"] = "NÃO concluída — a varredura falhou."
+            elif not _estado.get("completou", True):
+                _estado["mensagem"] = ("Concluída PARCIALMENTE — a rodada foi "
+                                       "interrompida. O acervo anterior foi preservado.")
+            elif cortadas:
+                pedidas = int(_estado.get("moleculas_pedidas") or 0)
+                _estado["mensagem"] = (
+                    f"Concluída PARCIALMENTE — consultou {pedidas - cortadas} de {pedidas} "
+                    f"substâncias. {cortadas} ficaram de fora (limite da varredura).")
+            else:
+                _estado["mensagem"] = "Concluída."
 
 
 @router.post("/varrer")
@@ -144,7 +184,7 @@ def varrer(
     with _lock:
         if _estado["rodando"]:
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
-        _estado.update({"rodando": True, "mensagem": "Montando lista…", "atual": 0,
+        _estado.update({"rodando": True, "iniciado_por": str((current_user or {}).get("username") or (current_user or {}).get("nome") or ""), "mensagem": "Montando lista…", "atual": 0,
                         "total": 0, "resultado": None, "erro": "", "cancelar": False})
     threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),
                      daemon=True).start()
@@ -195,10 +235,11 @@ def iniciar_varredura_automatica(backend, limite_moleculas: int = 500) -> bool:
             return False
         _estado.update({"rodando": True, "mensagem": "Verificação diária…",
                         "atual": 0, "total": 0, "resultado": None, "erro": "", "cancelar": False})
-    try:
-        backend.db.set_meta(META_AUTO, hoje)
-    except Exception as e:
-        logger.warning("Cache não invalidado (%s) — a tela pode mostrar dado velho.", e)
+    # A data era marcada ANTES de rodar, para não insistir se falhasse. O efeito
+    # colateral, visto em 10/09/2026: uma rodada que aborta marca o dia como
+    # feito, a aba amanhece zerada e NÃO há nova tentativa até o dia seguinte.
+    # Agora quem marca é `_executar`, e só quando a rodada completa. Uma trava
+    # de "em andamento" já impede rodada dupla no mesmo boot.
 
     # O teto nunca pode ficar abaixo do catálogo real — senão a varredura
     # automática corta sempre as mesmas moléculas (lista alfabética, sem
@@ -210,7 +251,9 @@ def iniciar_varredura_automatica(backend, limite_moleculas: int = 500) -> bool:
     limite_moleculas = max(limite_moleculas, total_alvos)
 
     req = VarrerRequest(limite_moleculas=limite_moleculas)
-    threading.Thread(target=_executar, args=(req, None), daemon=True).start()
+    threading.Thread(target=_executar, args=(req, None),
+                     kwargs={"marcar_dia": hoje, "backend": backend},
+                     daemon=True).start()
     logger.info("Varredura automática de oportunidades iniciada.")
     return True
 
@@ -238,6 +281,30 @@ def moleculas(
     except Exception as e:
         logger.exception("Falha em moleculas alvo")
         return {"total": 0, "moleculas": [], "erro": str(e)}
+
+
+@router.get("/fontes")
+def fontes(
+    ufs: str = Query("", description="UFs separadas por ';' ou ','; vazio = todas"),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Quantas moléculas cada origem ofereceria — a tela mostra ANTES de varrer.
+
+    Cada molécula é uma consulta ao PNCP, então o usuário precisa ver o tamanho
+    da varredura antes de disparar. Espelha /prospeccao/fontes.
+    """
+    try:
+        from services.oportunidades_service import _ufs_do_filtro
+        lista = _ufs_do_filtro(ufs)
+        permitidas = get_user_ufs(current_user)
+        if permitidas is not None:
+            lista = [u for u in (lista or permitidas) if u in permitidas] or permitidas
+        return {"contagens": _svc().contagens_por_fonte(backend.db, ufs=lista or None),
+                "ufs": lista or []}
+    except Exception as e:
+        logger.exception("Erro em fontes de oportunidades")
+        return {"contagens": {}, "ufs": [], "erro": str(e)}
 
 
 class LidasRequest(BaseModel):

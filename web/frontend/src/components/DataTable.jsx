@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, Download, Printer, Eye, CircleDot } from 'lucide-react'
-import { parseBRL, toDate, detectTipo, formatVal, cellAlign } from '../utils/format'
+import { parseBRL, toDate, detectTipo, formatVal, cellAlign, linhaCSV } from '../utils/format'
 
 const PAGE_SIZES = [25, 50, 100]
 
@@ -15,10 +15,11 @@ const EYE_CORES = {
 
 /* ─── Export CSV ─────────────────────────────────────────────────────── */
 function exportarCSV(cols, data, nome = 'exportacao') {
-  const esc = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+  // escaparCSV protege o ';' — princípio ativo com 2+ moléculas vinha quebrando
+  // a linha em colunas e empurrando todo o resto para a direita.
   const csv = '﻿' + [
-    cols.map(esc).join(';'),
-    ...data.map(row => cols.map(c => esc(row[c] ?? '')).join(';')),
+    linhaCSV(cols),
+    ...data.map(row => linhaCSV(cols.map(c => row[c] ?? ''))),
   ].join('\r\n')
   const a = Object.assign(document.createElement('a'), {
     href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' })),

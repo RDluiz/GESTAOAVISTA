@@ -17,7 +17,8 @@ logger = logging.getLogger("oncoprod.prospeccao")
 
 router = APIRouter(prefix="/api/prospeccao", tags=["prospeccao"])
 
-_estado = {"rodando": False, "mensagem": "", "atual": 0, "total": 0,
+_estado = {"rodando": False, "iniciado_por": "", "mensagem": "", "atual": 0, "total": 0,
+           "lista_truncada": False, "moleculas_cortadas": 0, "moleculas_pedidas": 0,
            "resultado": None, "erro": "", "cancelar": False,
            "truncado": False}
 _lock = threading.Lock()
@@ -214,6 +215,9 @@ def _executar(req: VarrerRequest, ufs_permitidas):
             _estado["erro"] = r.get("erro", "") if not r.get("ok") else ""
             if r.get("ok"):
                 _estado["truncado"] = bool(r.get("truncado"))
+                _estado["lista_truncada"] = bool(r.get("lista_truncada"))
+                _estado["moleculas_cortadas"] = int(r.get("moleculas_cortadas") or 0)
+                _estado["moleculas_pedidas"] = int(r.get("moleculas_pedidas") or 0)
     except Exception as e:
         logger.exception("Varredura de prospecção falhou")
         with _lock:
@@ -221,7 +225,17 @@ def _executar(req: VarrerRequest, ufs_permitidas):
     finally:
         with _lock:
             _estado["rodando"] = False
-            _estado["mensagem"] = "Concluída."
+            # "Concluída" sem ressalva era a parte pior do defeito: o usuário
+            # lia que terminou e concluía que não havia mais nada lá fora,
+            # quando 204 moléculas sequer tinham sido consultadas.
+            cortadas = int(_estado.get("moleculas_cortadas") or 0)
+            if cortadas:
+                pedidas = int(_estado.get("moleculas_pedidas") or 0)
+                _estado["mensagem"] = (
+                    f"Concluída PARCIALMENTE — varreu {pedidas - cortadas} de {pedidas} "
+                    f"moléculas. {cortadas} não foram consultadas (limite da varredura).")
+            else:
+                _estado["mensagem"] = "Concluída."
 
 
 @router.post("/varrer")
@@ -241,7 +255,7 @@ def varrer(
     with _lock:
         if _estado["rodando"]:
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
-        _estado.update({"rodando": True, "mensagem": "Montando busca…", "atual": 0,
+        _estado.update({"rodando": True, "iniciado_por": str((current_user or {}).get("username") or (current_user or {}).get("nome") or ""), "mensagem": "Montando busca…", "atual": 0,
                         "total": 0, "resultado": None, "erro": "", "cancelar": False,
                         "truncado": False})
     threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),

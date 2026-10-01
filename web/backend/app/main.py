@@ -167,6 +167,20 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 print(f"PNCP: verificação diária não iniciada ({e})")
 
+        # Backup diário. Era um script solto (`backup_auto.py`) que dependia de
+        # um agendador externo do Windows — parou em 11/08/2026 e ninguém
+        # soube, porque nada aqui dependia dele para funcionar. Um mês sem
+        # backup enquanto o banco era alterado todo dia.
+        # Agora segue a mesma disciplina das outras rotinas: uma vez por dia,
+        # em thread separada, marcando o dia SÓ depois do sucesso — se falhar,
+        # o próximo boot tenta de novo.
+        try:
+            from app.rotina_backup import iniciar_backup_diario
+            if iniciar_backup_diario(b):
+                print("Backup: rotina diária iniciada em segundo plano.")
+        except Exception as e:
+            print(f"Backup: rotina diária não iniciada ({e})")
+
         # Oportunidades: varre as moléculas prioritárias em todo o país, uma vez ao dia.
         if MODULO("oportunidades"):
             try:

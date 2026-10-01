@@ -8,7 +8,7 @@ import { usePersistedState } from '../hooks/usePersistedState'
 import { norm, matchStr, encontrarColuna } from '../utils/search'
 import { useImportDate } from '../hooks/useImportDate'
 import { RefreshCw, AlertTriangle, X, FileText, TrendingUp, CheckSquare, DollarSign, DownloadCloud, Loader2, CheckCircle, Inbox , Clock, Copy, Check, Eye } from 'lucide-react'
-import { parseBRL, fmtBRL, fmtBRLM } from '../utils/format'
+import { parseBRL, fmtBRL, fmtBRLM, toDate, isoLocal, hojeMeiaNoite } from '../utils/format'
 
 /* ── coluna de ordenação preferencial ─────────────────────────── */
 const COLS_PRIORIDADE = [
@@ -84,14 +84,12 @@ function aplicarFiltros(rows, f, chipConsultor, chipUF) {
         const v = String(row[colData] ?? '')
         if (!v) return true
         try {
-          let d
-          if (/^\d{2}\/\d{2}\/\d{4}$/.test(v)) {
-            const [dd, mm, yyyy] = v.split('/')
-            d = new Date(`${yyyy}-${mm}-${dd}`)
-          } else {
-            d = new Date(v)
-          }
-          if (isNaN(d.getTime())) return true
+          // toDate ancora a data à MEIA-NOITE LOCAL. `new Date('2026-09-01')`
+          // é parseado como UTC: no Brasil vira 31/08 21h, e getDate() devolve
+          // 31. O filtro por dia não casava nunca e as linhas do dia 1 caíam
+          // no mês anterior (202 linhas medidas em 11/09/2026).
+          const d = toDate(v)
+          if (!d || isNaN(d.getTime())) return true
           if (f.ano && String(d.getFullYear()) !== f.ano) return false
           if (f.mes && String(d.getMonth() + 1).padStart(2, '0') !== f.mes.padStart(2, '0')) return false
           if (f.dia && String(d.getDate()).padStart(2, '0') !== f.dia.padStart(2, '0')) return false
@@ -107,15 +105,14 @@ function aplicarFiltros(rows, f, chipConsultor, chipUF) {
       'VIGÊNCIA DO CONTRATO', 'VIGENCIA', 'DATA_VENCIMENTO', 'VIGÊNCIA', 'VALIDADE', 'DATA FIM',
     ])
     if (cv) {
-      const hoje = new Date()
+      // Meia-noite: comparar data pura com `new Date()` (que carrega a hora)
+      // fazia o contrato que vence HOJE cair no grupo "não vigente".
+      const hoje = hojeMeiaNoite()
       r = r.filter(row => {
         try {
           const v = String(row[cv] ?? '')
-          let d
-          if (/^\d{2}\/\d{2}\/\d{4}$/.test(v)) {
-            const [dd, mm, yyyy] = v.split('/'); d = new Date(`${yyyy}-${mm}-${dd}`)
-          } else { d = new Date(v) }
-          if (isNaN(d.getTime())) return true
+          const d = toDate(v)
+          if (!d || isNaN(d.getTime())) return true
           return f.vigencia === 'SIM' ? d >= hoje : d < hoje
         } catch { return true }
       })
@@ -162,7 +159,7 @@ export default function RelatorioPage() {
   const [outlookRes, setOutlookRes]       = useState(null)  // 'ok' | 'erro' | null
   const [outlookDt, setOutlookDt]         = useState(() => {
     const d = new Date(); d.setDate(d.getDate() - 15)
-    return d.toISOString().slice(0, 10) // YYYY-MM-DD para input type=date
+    return isoLocal(d) // YYYY-MM-DD local (toISOString daria AMANHÃ após as 21h)
   })
   const [outlookSub, setOutlookSub]       = useState(false)
   const { data: dataImportReservas, refresh: refreshImportReservas } = useImportDate('reservas')

@@ -22,6 +22,7 @@ correspondente quebraria esse cálculo. As duas convivem sem se tocar.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from datetime import date, timedelta
 from typing import Callable
@@ -131,7 +132,7 @@ GENERICOS = {
 
 
 def moleculas_alvo(db, apenas_vigentes: bool = False, limite: int = 2000,
-                   fonte: str = "auto") -> list[str]:
+                   fonte: str = "auto", ufs: list[str] | None = None) -> list[str]:
     """Princípios ativos a vigiar.
 
     Com a lista de produtos prioritários importada, ela manda — é o catálogo do
@@ -152,19 +153,53 @@ def moleculas_alvo(db, apenas_vigentes: bool = False, limite: int = 2000,
         if prioritarios and fonte in ("auto", FONTE_PRIORITARIOS):
             return _filtrar(prioritarios)[:limite]
 
-        where = "TRIM(COALESCE(principio_ativo,'')) <> ''"
-        if apenas_vigentes:
-            where += " AND DATE(COALESCE(vigencia,'')) >= DATE('now','-24 months')"
-        base = {_norm(r[0]) for r in conn.execute(
-            f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}")}
-        try:
-            base |= {_norm(r[0]) for r in conn.execute(
-                "SELECT DISTINCT dcb_base FROM reme_itens WHERE dcb_base <> ''")}
-        except Exception:
-            pass
+        # Cada fonte isolada. Antes, qualquer valor diferente de 'prioritarios'
+        # caía no MESMO conjunto (contratos + REME juntos), então escolher
+        # "nossos contratos" trazia a REME junto — o número na tela não batia
+        # com o que ia ser varrido. O Luiz pediu as fontes separadas em
+        # 11/09/2026, como já eram na Prospecção.
+        base: set[str] = set()
+        if fonte in ("auto", FONTE_CARTEIRA):
+            where = "TRIM(COALESCE(principio_ativo,'')) <> ''"
+            if apenas_vigentes:
+                where += " AND DATE(COALESCE(vigencia,'')) >= DATE('now','-24 months')"
+            if ufs:
+                marcas = ",".join("?" * len(ufs))
+                where += f" AND UPPER(COALESCE(uf_cliente,'')) IN ({marcas})"
+                base |= {_norm(r[0]) for r in conn.execute(
+                    f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}",
+                    [_norm(u) for u in ufs])}
+            else:
+                base |= {_norm(r[0]) for r in conn.execute(
+                    f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}")}
+        if fonte in ("auto", FONTE_REME):
+            try:
+                base |= {_norm(r[0]) for r in conn.execute(
+                    "SELECT DISTINCT dcb_base FROM reme_itens WHERE dcb_base <> ''")}
+            except Exception:
+                pass
+        if fonte == FONTE_PRIORITARIOS:
+            base = prioritarios
     finally:
         conn.close()
     return _filtrar(base)[:limite]
+
+
+def contagens_por_fonte(db, ufs: list[str] | None = None) -> dict:
+    """Quantas moléculas cada fonte ofereceria — a tela mostra antes de varrer.
+
+    Espelha `prospeccao_service.contagens_por_fonte`: o usuário precisa saber o
+    tamanho da varredura ANTES de disparar, porque cada molécula é uma consulta
+    ao PNCP.
+    """
+    saida = {}
+    for f in (FONTE_CARTEIRA, FONTE_PRIORITARIOS, FONTE_REME):
+        try:
+            saida[f] = len(moleculas_alvo(db, fonte=f, ufs=ufs, limite=100000))
+        except Exception as e:
+            logger.warning("Contagem da fonte '%s' indisponível: %s", f, e)
+            saida[f] = 0
+    return saida
 
 
 def _filtrar(moleculas) -> list[str]:
@@ -427,11 +462,19 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
 
 
 def _confirmar_nos_itens(client, candidatos: dict, progresso=None,
-                         max_workers: int = 8, db=None) -> dict:
-    """Atalho para as chaves (edital, molécula) usadas nesta tela."""
+                         max_workers: int = 8, db=None,
+                         descartes: list | None = None) -> dict:
+    """Atalho para as chaves (edital, molécula) usadas nesta tela.
+
+    `descartes` PRECISA ser repassado. Ele foi acrescentado em
+    `confirmar_moleculas_nos_itens` (rastro do critério 6) e no chamador em
+    `varrer`, mas não neste atalho do meio: a varredura de Oportunidades
+    quebrava com TypeError assim que "conferir itens" estava ligado — e só
+    nesse caminho, então os testes que não ligavam a conferência passavam.
+    """
     return confirmar_moleculas_nos_itens(
         client, candidatos, edital_de=lambda k: k[0], molecula_de=lambda k: k[1],
-        progresso=progresso, max_workers=max_workers,
+        progresso=progresso, max_workers=max_workers, descartes=descartes,
         db_aceita_objeto=(lambda: _aceita_objeto_por_padrao(db)) if db else None)
 
 
@@ -453,7 +496,8 @@ _COLS = ["numero_controle", "principio_ativo", "titulo", "objeto", "cnpj_orgao",
 
 def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
            apenas_vigentes: bool = False, limite_moleculas: int = 400,
-           confirmar_itens: bool = True, progresso=None, cancelado=None) -> dict:
+           confirmar_itens: bool = True, progresso=None, cancelado=None,
+           fonte: str = "auto") -> dict:
     """Varre o país por disputas abertas das moléculas informadas.
 
     Duas fases. A primeira faz uma requisição por molécula, com o filtro
@@ -479,8 +523,29 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
 
     # Moléculas vindas da tela chegam como o usuário digitou; normaliza para
     # que a conferência nos itens compare maçã com maçã.
-    alvos = [_norm(m) for m in (moleculas or moleculas_alvo(db, apenas_vigentes)) if m]
-    alvos = alvos[:limite_moleculas]
+    digitadas = bool(moleculas)
+    # `fonte` decide de onde saem as moléculas quando nenhuma foi digitada —
+    # e respeita as UFs escolhidas (pedido do Luiz, 11/09/2026: varrer só o que
+    # temos contrato NAS MINHAS UFs). Digitar molécula continua tendo
+    # precedência sobre a fonte.
+    alvos = [_norm(m) for m in
+             (moleculas or moleculas_alvo(db, apenas_vigentes, fonte=fonte, ufs=ufs))
+             if m]
+    pedidas = len(alvos)
+    cortadas: list[str] = []
+    if not digitadas and pedidas > int(limite_moleculas or 0) > 0:
+        # Mesmo defeito da Prospecção (10/09/2026): a lista sai ORDENADA, o
+        # corte é alfabético e não é rodízio — some sempre o mesmo fim do
+        # catálogo. Cortar tudo bem; cortar em silêncio, não.
+        cortadas = alvos[int(limite_moleculas):]
+        logger.warning(
+            "OPORTUNIDADES: catálogo tem %s moléculas e o limite é %s — %s NÃO serão "
+            "consultadas (corte alfabético, da %r em diante).",
+            pedidas, limite_moleculas, len(cortadas), cortadas[0])
+        alvos = alvos[:int(limite_moleculas)]
+    elif digitadas:
+        # Quem digitou N substâncias pediu as N.
+        pass
     if not alvos:
         return {"ok": True, "achados": 0, "moleculas": 0, "novas": 0}
 
@@ -553,8 +618,18 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
             linhas = _confirmar_nos_itens(client, linhas, progresso,
                                           descartes=descartes, db=db)
 
-    r = _persistir(db, list(linhas.values()), len(alvos))
+    # Se a rodada NÃO completou, a limpeza do que venceu fica para a próxima.
+    # Um acervo esvaziado por uma rodada que abortou é indistinguível de "não
+    # há oportunidade nenhuma" — e foi assim que a aba amanheceu zerada em
+    # 10/09/2026. Apagar exige ter olhado.
+    r = _persistir(db, list(linhas.values()), len(alvos),
+                   limpar_vencidas=not interrompido)
     r["brutos"] = brutos
+    r["moleculas_pedidas"] = pedidas
+    r["moleculas_cortadas"] = len(cortadas)
+    r["lista_truncada"] = bool(cortadas)
+    r["primeira_cortada"] = cortadas[0] if cortadas else ""
+    r["exemplos_cortados"] = cortadas[:8]
     r["descartados"] = brutos - len(linhas)
     r["descartados_detalhe"] = descartes
     r["cancelado"] = interrompido
@@ -562,7 +637,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
 
 
 def _persistir(db, linhas: list[dict], qtd_moleculas: int,
-               hoje: str | None = None) -> dict:
+               hoje: str | None = None, limpar_vencidas: bool = True) -> dict:
     """Grava preservando `primeira_vez_em` e o que já foi lido.
 
     `hoje` é a data de NEGÓCIO no fuso do host (America/Sao_Paulo), injetável
@@ -583,9 +658,14 @@ def _persistir(db, linhas: list[dict], qtd_moleculas: int,
         # concorrente; apagá-lo no minuto seguinte ao prazo não tem ganho e
         # tem risco. O limite é o `hoje` LOCAL menos 2 dias, nunca DATE('now').
         margem = (date.fromisoformat(hoje) - timedelta(days=2)).isoformat()
-        cur.execute("DELETE FROM pncp_oportunidades "
-                    "WHERE encerramento_proposta <> '' AND encerramento_proposta < ?",
-                    (margem,))
+        if limpar_vencidas:
+            cur.execute("DELETE FROM pncp_oportunidades "
+                        "WHERE encerramento_proposta <> '' AND encerramento_proposta < ?",
+                        (margem,))
+        else:
+            logger.warning("OPORTUNIDADES: rodada incompleta — a limpeza do que venceu "
+                           "NÃO foi feita. O acervo antigo fica de pé até uma rodada "
+                           "completa acontecer.")
 
         novas = sum(1 for l in linhas
                     if (l["numero_controle"], l["principio_ativo"]) not in conhecidos)
@@ -615,9 +695,48 @@ _FILTROS = ("uf", "principio_ativo", "apenas_clientes", "dias_max",
             "ufs_permitidas")
 
 
+def _ufs_do_filtro(uf) -> list[str]:
+    """Aceita 'CE', 'CE;BA;PE', 'CE, BA' ou uma lista — devolve UFs normalizadas.
+
+    A tela mandava UMA UF por vez, num campo de texto. O Luiz pediu em
+    11/09/2026 para escolher várias de uma vez, como já era na Prospecção:
+    o setor dele é um bloco de estados, e filtrar um por um não responde
+    "o que está aberto no MEU setor".
+
+    Separadores aceitos: ';' (o que o frontend manda), ',' e espaço.
+    """
+    if uf is None or uf == "":
+        return []
+    bruto = uf if isinstance(uf, (list, tuple, set)) else re.split(r"[;,\s]+", str(uf))
+    vistas, saida = set(), []
+    for u in bruto:
+        n = _norm(u)
+        if n and n not in vistas:
+            vistas.add(n)
+            saida.append(n)
+    return saida
+
+
+#: Teto por bloco de IN(...). O SQLite tem limite de variáveis por consulta
+#: (999 nas versões antigas); a REME sozinha já tem 620 moléculas, então o IN
+#: é quebrado em blocos unidos por OR em vez de estourar em produção.
+_MAX_POR_BLOCO = 400
+
+
+def _clausula_em_blocos(coluna: str, valores: list[str]) -> tuple[str, list]:
+    """`coluna IN (...) OR coluna IN (...)` — seguro para listas grandes."""
+    partes, params = [], []
+    for i in range(0, len(valores), _MAX_POR_BLOCO):
+        bloco = valores[i:i + _MAX_POR_BLOCO]
+        partes.append(f"{coluna} IN ({','.join('?' * len(bloco))})")
+        params += bloco
+    return "(" + " OR ".join(partes) + ")", params
+
+
 def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
                          dias_max=None, ufs_permitidas=None,
-                         hoje: str | None = None):
+                         hoje: str | None = None,
+                         moleculas_da_fonte=None):
     """Monta (where_list, params) COMUM à listagem e ao resumo.
 
     `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
@@ -632,9 +751,11 @@ def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
     hoje = hoje or date.today().isoformat()
     where = ["(encerramento_proposta = '' OR encerramento_proposta >= ?)"]
     params: list = [hoje]
-    if uf:
-        where.append("uf = ?")
-        params.append(_norm(uf))
+    ufs_pedidas = _ufs_do_filtro(uf)
+    if ufs_pedidas:
+        marcas = ",".join("?" * len(ufs_pedidas))
+        where.append(f"uf IN ({marcas})")
+        params += ufs_pedidas
     if principio_ativo:
         grupos = grupos_de_termos(principio_ativo)
         if grupos:
@@ -655,11 +776,42 @@ def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
         marcas = ",".join("?" * len(ufs_permitidas))
         where.append(f"uf IN ({marcas})")
         params += [_norm(u) for u in ufs_permitidas]
+    # Filtro de ORIGEM na LISTAGEM (pedido do Luiz, 11/09/2026: "o filtro para
+    # ver os lançamentos pode seguir também"). Restringe as disputas às
+    # moléculas daquela origem — "o que está aberto, das moléculas que eu já
+    # vendo no meu setor". Lista vazia é DIFERENTE de None: None = sem filtro;
+    # vazia = a origem não tem molécula nenhuma, então nada casa (dizer o
+    # contrário mostraria a base inteira como se fosse o recorte pedido).
+    if moleculas_da_fonte is not None:
+        if not moleculas_da_fonte:
+            where.append("1 = 0")
+        else:
+            clausula, p = _clausula_em_blocos(
+                "UPPER(TRIM(principio_ativo))", [_norm(m) for m in moleculas_da_fonte])
+            where.append(clausula)
+            params += p
     return where, params
 
 
+def moleculas_da_fonte(db, fonte: str | None, ufs=None) -> list[str] | None:
+    """Moléculas da origem escolhida, para filtrar a LISTAGEM.
+
+    `None` (ou 'auto'/'') = sem filtro de origem: a listagem mostra tudo. Só
+    uma origem explícita recorta — senão o usuário perderia a visão geral sem
+    perceber.
+    """
+    if not fonte or fonte == "auto":
+        return None
+    try:
+        return moleculas_alvo(db, fonte=fonte, ufs=ufs, limite=100000)
+    except Exception as e:
+        logger.warning("Origem '%s' indisponível para a listagem: %s", fonte, e)
+        return None
+
+
 def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
-           dias_max=None, ufs_permitidas=None, hoje: str | None = None) -> int:
+           dias_max=None, ufs_permitidas=None, hoje: str | None = None,
+           fonte: str | None = None) -> int:
     """Total REAL de linhas que os filtros alcançam (sem LIMIT).
 
     A listagem corta no `limite`; o total que a API reporta não pode ser
@@ -667,7 +819,8 @@ def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
     """
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
-        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje)
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
     conn = db.get_connection()
     try:
         r = conn.execute(
@@ -680,7 +833,7 @@ def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
 
 def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
              apenas_clientes: bool = False, dias_max: int | None = None,
-             ufs_permitidas: list[str] | None = None,
+             ufs_permitidas: list[str] | None = None, fonte: str | None = None,
              limite: int = 2000, hoje: str | None = None
              ) -> tuple[pd.DataFrame, int]:
     """Disputas abertas, das mais urgentes para as mais distantes.
@@ -701,7 +854,8 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
     """
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
-        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje)
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
     clausula = " AND ".join(where)
 
     conn = db.get_connection()
@@ -725,7 +879,7 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
 
 def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
            apenas_clientes: bool = False, dias_max: int | None = None,
-           ufs_permitidas: list[str] | None = None,
+           ufs_permitidas: list[str] | None = None, fonte: str | None = None,
            hoje: str | None = None) -> dict:
     """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
 
@@ -739,7 +893,8 @@ def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
     hoje = hoje or date.today().isoformat()
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
-        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje)
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
     clausula = " AND ".join(where)
 
     conn = db.get_connection()

@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from 'react'
+import { useEffect, useState, useMemo, useRef, lazy, Suspense } from 'react'
 import api from '../api/client'
 import DataTable from '../components/DataTable'
 import ChipsBar from '../components/ChipsBar'
@@ -7,14 +7,19 @@ import { useConsultor } from '../hooks/useConsultor'
 import { usePersistedState } from '../hooks/usePersistedState'
 import { norm, matchStr, normalizarRows, encontrarColuna } from '../utils/search'
 import { RefreshCw, AlertTriangle, X, FileText, Package, DollarSign, TrendingUp, CheckSquare, Upload, Clock, Radar, ExternalLink, ShieldAlert, Bell, ClipboardList, CalendarClock, Zap, Compass } from 'lucide-react'
-import { parseBRL, fmtBRL, fmtBRLM } from '../utils/format'
+import { parseBRL, fmtBRL, fmtBRLM, toDate, hojeMeiaNoite } from '../utils/format'
 import { useImportDate } from '../hooks/useImportDate'
-import PncpTab from '../components/PncpTab'
-import PncpNovidades from '../components/PncpNovidades'
-import RemeTab from '../components/RemeTab'
-import PcaTab from '../components/PcaTab'
-import OportunidadesTab from '../components/OportunidadesTab'
-import ProspeccaoTab from '../components/ProspeccaoTab'
+// As seis abas do PNCP entravam no MESMO chunk da página de Contratos: 548 KB
+// baixados por quem só queria ver a tabela de contratos, incluindo a SheetJS
+// inteira que vinha pendurada na ProspeccaoTab. Renderizar com `tab === 'x' &&`
+// evita MONTAR o componente, mas não evita BAIXAR o código — para isso é
+// preciso importar sob demanda.
+const PncpTab          = lazy(() => import('../components/PncpTab'))
+const PncpNovidades    = lazy(() => import('../components/PncpNovidades'))
+const RemeTab          = lazy(() => import('../components/RemeTab'))
+const PcaTab           = lazy(() => import('../components/PcaTab'))
+const OportunidadesTab = lazy(() => import('../components/OportunidadesTab'))
+const ProspeccaoTab    = lazy(() => import('../components/ProspeccaoTab'))
 import { getFlagsPncp, contarNovidades } from '../api/pncp'
 import { flagDaLinha, celulaPncp, corPncp, olhoPncp, fmtDataPncp, diasAte, PNCP_STATUS, PNCP_CHIPS } from '../utils/pncp'
 import { varrerItemPncp, varrerParesPncp, getStatusVarredura } from '../api/pncp'
@@ -204,6 +209,11 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5">
             <ShieldAlert size={13} /> Contrato novo — {info?.label ?? flag.status}
+            {flag.apresentacao_divergente && (
+              <span className="font-normal normal-case tracking-normal opacity-80">
+                (~ outra apresentação)
+              </span>
+            )}
           </p>
           <p className="text-sm mt-1">
             {aberto
@@ -257,6 +267,29 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
               )}
             </p>
           )}
+          {/* Acendeu sem casar a apresentação. A regra é do Luiz: marcar mesmo
+              assim, porque o órgão provavelmente trocou de apresentação (até
+              por mudança da indústria) e é essa que vale daqui em diante. Mas
+              a ressalva fica bem visível — e a lista de itens logo abaixo é a
+              conferência. */}
+          {achouSucessor && flag.apresentacao_divergente && (
+            <p className="text-xs mt-1.5 bg-white/60 rounded px-2 py-1.5 border border-current/20">
+              <strong>~ Pode ser outra apresentação.</strong> Nenhum item do PNCP casou
+              com a dose/forma do seu contrato — este é o contrato novo do órgão para
+              <strong> {pa}</strong>, o mais recente com vencedor declarado. É sinal de que
+              o órgão pode ter atualizado a apresentação. Confira na lista abaixo.
+            </p>
+          )}
+          {/* Item mudo: o PNCP não descreveu o item, e a dose/forma vieram do
+              OBJETO do edital. É afirmação mais fraca do que casar item a item
+              — mesmo quando dose e forma batem — então a tela diz de onde veio. */}
+          {achouSucessor && flag.casado_por_objeto && (
+            <p className="text-xs mt-1 opacity-80">
+              O PNCP não descreveu o item; a apresentação foi lida do{' '}
+              <strong>objeto do edital</strong>
+              {flag.objeto ? <>: “{String(flag.objeto).slice(0, 120)}”</> : '.'}
+            </p>
+          )}
           <p className="text-[11px] mt-1 opacity-70">
             Consultado: <strong>{pa}</strong> no CNPJ <strong>{cnpj}</strong>
           </p>
@@ -281,21 +314,20 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
       </div>
 
       {/* Item a item: um princípio ativo pode ter várias dosagens, cada uma
-          com o seu vencedor. É o que permite julgar quando não casamos. */}
+          com o seu vencedor. É o que permite julgar quando não casamos.
+          Só os POSTERIORES ao fim do nosso contrato — o resto é histórico e
+          tem a sua própria seção abaixo. */}
       {flag.itens?.length > 0 && (
         <div className="mt-3 border-t border-current/15 pt-2">
           <p className="text-[10px] font-semibold uppercase tracking-wide opacity-70 mb-1">
-            Itens deste princípio ativo no órgão ({flag.itens.length})
+            Itens do contrato novo ({flag.itens.length})
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-[11px]">
               <tbody>
                 {flag.itens.map((it, i) => (
                   <tr key={i} className="border-b border-current/10 last:border-0">
-                    <td className="py-1 pr-3">
-                      {it.descricao || '—'}
-                      {!it.posterior && <span className="opacity-60"> (anterior ao seu vencimento)</span>}
-                    </td>
+                    <td className="py-1 pr-3">{it.descricao || '—'}</td>
                     <td className="py-1 pr-3 whitespace-nowrap font-medium">
                       {it.status === 'NOSSO' ? '🟢 ' : it.status === 'CONCORRENTE' ? '🔴 ' : '🟡 '}
                       {it.fornecedor || 'sem vencedor divulgado'}
@@ -311,7 +343,93 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
         </div>
       )}
 
+      <HistoricoDoOrgao flag={flag} />
+
       {erro && <p className="text-xs text-red-600 mt-2">{erro}</p>}
+    </div>
+  )
+}
+
+/**
+ * Histórico do órgão — o que o órgão comprou ANTES do fim do nosso contrato.
+ *
+ * Não é sucessão: nada aqui responde "quem ficou com o contrato novo". É o
+ * passado daquele órgão naquela molécula, e até 11/09/2026 estava INVISÍVEL —
+ * 5.349 registros, 2.649 deles com preço homologado. Para vender, é o que
+ * responde duas perguntas que a sucessão não responde: quem é o concorrente
+ * instalado aqui, e por quanto ele entrou.
+ *
+ * Fica recolhido por padrão porque costuma ser longo (há alvos com 63 itens) e
+ * não é a resposta principal do cartão — mas o número no título mostra que
+ * existe, em vez de deixar o dado escondido.
+ */
+function HistoricoDoOrgao({ flag }) {
+  const [aberto, setAberto] = useState(false)
+  const lista = flag?.historico ?? []
+  if (!lista.length) return null
+  const total = flag.historico_total ?? lista.length
+  const cortado = total > lista.length
+
+  return (
+    <div className="mt-3 border-t border-current/15 pt-2">
+      <button
+        type="button"
+        onClick={() => setAberto(v => !v)}
+        className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide opacity-70 hover:opacity-100"
+      >
+        <Clock size={12} />
+        Histórico do órgão ({total})
+        <span className="font-normal normal-case tracking-normal opacity-80">
+          — antes do fim do seu contrato
+        </span>
+        <span aria-hidden>{aberto ? '▾' : '▸'}</span>
+      </button>
+
+      {aberto && (
+        <div className="mt-1.5">
+          <p className="text-[11px] opacity-75 mb-1.5">
+            Não é sucessão — é o que este órgão já comprou desta molécula.
+            Serve para saber <strong>quem é o concorrente instalado</strong> e{' '}
+            <strong>por quanto ele entrou</strong>.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[11px]">
+              <tbody>
+                {lista.map((it, i) => (
+                  <tr key={i} className="border-b border-current/10 last:border-0">
+                    <td className="py-1 pr-3 whitespace-nowrap opacity-80">
+                      {it.data_publicacao ? fmtDataPncp(it.data_publicacao) : '—'}
+                    </td>
+                    <td className="py-1 pr-3 whitespace-nowrap font-medium">
+                      {it.status === 'NOSSO' ? '🟢 ' : it.status === 'CONCORRENTE' ? '🔴 ' : '🟡 '}
+                      {it.fornecedor || 'sem vencedor divulgado'}
+                    </td>
+                    <td className="py-1 pr-3">{it.descricao || '—'}</td>
+                    <td className="py-1 pr-3 whitespace-nowrap text-right">
+                      {it.preco_homologado ? fmtBRL(it.preco_homologado) : ''}
+                    </td>
+                    <td className="py-1 whitespace-nowrap text-right">
+                      {it.link && (
+                        <a href={it.link} target="_blank" rel="noreferrer"
+                           className="inline-flex items-center gap-1 underline opacity-80 hover:opacity-100">
+                          <ExternalLink size={11} /> PNCP
+                        </a>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {/* "Não vi" nunca é "não existe": se cortou, avisa. */}
+          {cortado && (
+            <p className="text-[11px] mt-1.5 text-amber-700">
+              Mostrando os {lista.length} mais recentes de {total}. Os mais antigos
+              não estão nesta lista.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -597,10 +715,38 @@ function BarraVarreduraTela({ rows, recarregarFlags }) {
       )}
 
       {varredura && !rodando && varredura.resultado && (
-        <p className="text-[11px] text-emerald-700 mt-1.5">
-          Concluída — {varredura.resultado.alvos} alvo(s), {varredura.resultado.achados} achado(s),{' '}
-          {varredura.resultado.concorrentes} com concorrente.
-        </p>
+        <div className="text-[11px] text-emerald-700 mt-1.5 leading-relaxed">
+          {/* ACHADO do PNCP e LINHA da tela são unidades diferentes. Dizer
+              "294 com concorrente" ao lado de um KPI que diz "3" fez o Luiz
+              procurar em 11/09/2026 uma coisa que não existia daquele jeito.
+              Agora cada número vem com a sua unidade e o motivo da diferença. */}
+          Concluída — {(() => {
+            const r = varredura.resultado
+            const hist = (r.concorrentes ?? 0) - (r.concorrentes_posteriores ?? 0)
+            return (<>
+              {r.alvos} alvo(s) consultado(s) · <strong>{r.achados} registro(s)</strong> do PNCP.
+              {r.alvos_com_concorrente > 0 && (
+                <span className="block mt-0.5">
+                  <strong>{r.alvos_com_concorrente} contrato(s) com concorrente depois do seu</strong>
+                  {' '}— é o que pinta o olho vermelho. Use o chip “Ficou com concorrente”.
+                </span>
+              )}
+              {hist > 0 && (
+                <span className="block mt-0.5 opacity-80">
+                  Outros {hist} registro(s) de concorrente são ANTERIORES ao fim do seu
+                  contrato: histórico do órgão, não perda — por isso não pintam.
+                </span>
+              )}
+              {r.alvos_com_concorrente > 0 && (
+                <span className="block mt-0.5 opacity-80">
+                  A tela mostra menos que isso quando a dose/apresentação do edital
+                  não casa com a do seu contrato (fica amarelo) ou quando o filtro de
+                  UF/consultor está ativo.
+                </span>
+              )}
+            </>)
+          })()}
+        </div>
       )}
       {erro && <p className="text-[11px] text-red-600 mt-1.5">{erro}</p>}
     </div>
@@ -761,17 +907,17 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
       'VIGENCIA','VIGÊNCIA','DATAVENCIMENTO','VIGENCIA DO CONTRATO','DATA FIM','VALIDADE',
     ])
     if (!colVig) return null
-    const hoje = Date.now()
+    // Meia-noite LOCAL nos dois lados. Antes: `Date.now()` (com a hora) contra
+    // uma data parseada como UTC — o contrato que vence HOJE já aparecia
+    // vermelho (vencido) e o alerta de 30 dias disparava um dia adiantado.
+    const hoje = hojeMeiaNoite().getTime()
     return (row) => {
       try {
         const v = String(row[colVig] ?? '')
         if (!v || v === '' || v === 'nan') return ''
-        let d
-        if (/^\d{2}\/\d{2}\/\d{4}$/.test(v)) {
-          const [dd, mm, yyyy] = v.split('/'); d = new Date(`${yyyy}-${mm}-${dd}`)
-        } else { d = new Date(v) }
-        if (isNaN(d.getTime())) return ''
-        const dias = Math.ceil((d.getTime() - hoje) / 86400000)
+        const d = toDate(v)
+        if (!d || isNaN(d.getTime())) return ''
+        const dias = Math.round((d.getTime() - hoje) / 86400000)
         if (dias < 0) return 'bg-red-50'
         if (dias <= 30) return 'bg-amber-50 border-l-4 border-amber-400'
       } catch { return '' }
@@ -1029,15 +1175,20 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
                   Vencido
                 </span>
                 {totalAbertos > 0 && (
-                  <span className="flex items-center gap-1.5 text-sky-700 font-medium">
+                  <span className="flex items-center gap-1.5 text-sky-700 font-medium"
+                        title="Conta LINHAS desta tabela, já com os filtros de tela aplicados.">
                     <Radar size={13} />
-                    {totalAbertos.toLocaleString('pt-BR')} com proposta ABERTA — dá para disputar
+                    {totalAbertos.toLocaleString('pt-BR')} linha(s) com proposta ABERTA — dá para disputar
                   </span>
                 )}
                 {totalConcorrentes > 0 && (
-                  <span className="flex items-center gap-1.5 text-red-700 font-medium">
+                  <span className="flex items-center gap-1.5 text-red-700 font-medium"
+                        title={'Conta LINHAS desta tabela, já com os filtros de tela aplicados — '
+                             + 'não registros do PNCP. O total da varredura é maior porque conta '
+                             + 'cada registro encontrado, inclusive os anteriores ao fim do seu '
+                             + 'contrato (histórico do órgão).'}>
                     <ShieldAlert size={13} />
-                    {totalConcorrentes.toLocaleString('pt-BR')} item(ns) perdidos para concorrente
+                    {totalConcorrentes.toLocaleString('pt-BR')} linha(s) desta tela perdida(s) para concorrente
                   </span>
                 )}
               </div>
@@ -1133,12 +1284,14 @@ export default function ContratosPage() {
 
       {tab === 'contratos' && <TabContratos flagsPncp={flagsPncp} recarregarFlags={recarregarFlags} />}
       {tab === 'saldo'     && <TabSaldoProduto />}
-      {tab === 'pncp'      && <PncpTab onCruzamentosAtualizados={recarregarFlags} />}
-      {tab === 'novidades' && <PncpNovidades onLidas={recarregarNovidades} />}
-      {tab === 'reme'      && <RemeTab />}
-      {tab === 'pca'       && <PcaTab />}
-      {tab === 'oportunidades' && <OportunidadesTab />}
-      {tab === 'prospeccao'    && <ProspeccaoTab />}
+      <Suspense fallback={<div className="p-6 text-sm text-slate-500">Carregando…</div>}>
+        {tab === 'pncp'      && <PncpTab onCruzamentosAtualizados={recarregarFlags} />}
+        {tab === 'novidades' && <PncpNovidades onLidas={recarregarNovidades} />}
+        {tab === 'reme'      && <RemeTab />}
+        {tab === 'pca'       && <PcaTab />}
+        {tab === 'oportunidades' && <OportunidadesTab />}
+        {tab === 'prospeccao'    && <ProspeccaoTab />}
+      </Suspense>
     </div>
   )
 }

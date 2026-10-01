@@ -82,7 +82,11 @@ export const PNCP_CHIPS = [
 /** Texto da célula da coluna PNCP (usado no export). '—' = nunca buscado. */
 export function celulaPncp(flag) {
   if (!flag) return '—'
-  return PNCP_STATUS[flag.status]?.celula ?? flag.status
+  const base = PNCP_STATUS[flag.status]?.celula ?? flag.status
+  // "~" = acendeu pelo contrato novo do ÓRGÃO, sem casar ESTA apresentação.
+  // O sinal fica na célula para dar para varrer a coluna com o olho e separar
+  // o que é certeza do que é leitura de sucessão de apresentação.
+  return flag.apresentacao_divergente ? `${base} ~` : base
 }
 
 export function corPncp(status) {
@@ -99,6 +103,12 @@ export function olhoPncp(flag) {
   const item = flag.descricao_item ? ` — item "${flag.descricao_item}"` : ''
   const inferido = flag.nivel_casamento === 'inferido'
     ? ' [apresentação inferida: o PNCP não declarou a forma]' : ''
+  // Regra do Luiz: marcar mesmo sem casar a apresentação — o órgão
+  // provavelmente trocou de apresentação e é essa que vale daqui em diante.
+  const divergente = flag.apresentacao_divergente
+    ? ' [~ OUTRA APRESENTAÇÃO: o órgão contratou este fornecedor, mas em dose/forma'
+      + ' diferente da sua. Provável troca de apresentação — confira na lista de itens]'
+    : ''
   let titulo
   switch (flag.status) {
     case 'ABERTO': {
@@ -112,10 +122,10 @@ export function olhoPncp(flag) {
       break
     }
     case 'NOSSO':
-      titulo = `O contrato novo ficou conosco${ref}: ${flag.fornecedor}${item}${inferido}`
+      titulo = `O contrato novo ficou conosco${ref}: ${flag.fornecedor}${item}${inferido}${divergente}`
       break
     case 'CONCORRENTE':
-      titulo = `O contrato novo ficou com ${flag.fornecedor}${ref}${item}${inferido}`
+      titulo = `O contrato novo ficou com ${flag.fornecedor}${ref}${item}${inferido}${divergente}`
       break
     case 'INDEFINIDO':
       titulo = flag.achados
@@ -131,6 +141,53 @@ export function olhoPncp(flag) {
       + (flag.ultimo_data ? ` em ${fmtDataPncp(flag.ultimo_data)}` : '')
   }
   return { cor: info.olho ?? 'cinza', titulo }
+}
+
+/**
+ * Chips da tela de NOVIDADES — mesmas cores e chaves da tela de Contratos,
+ * rótulos corrigidos para a unidade certa.
+ *
+ * Na tela de Contratos a unidade é a LINHA DE CONTRATO e a pergunta é de
+ * sucessão, então amarelo quer dizer "buscamos e não achamos contrato novo".
+ * Aqui a unidade é o ACHADO: ele EXISTE por definição — o que falta é o
+ * vencedor divulgado. Reaproveitar o rótulo de lá colocaria uma frase falsa
+ * na tela.
+ *
+ * O chip cinza não entra: medido em 11/09/2026, uma novidade só aparece com
+ * ABERTO, CONCORRENTE, NOSSO ou INDEFINIDO — "ainda não buscado" é impossível
+ * para algo que acabou de ser encontrado.
+ */
+export const PNCP_CHIPS_NOVIDADE = PNCP_CHIPS
+  .filter(c => c.key !== 'cinza')
+  .map(c => c.key === 'amarelo'
+    ? { ...c, rot: 'Sem vencedor divulgado',
+        dica: 'O achado existe, mas o PNCP ainda não divulgou quem venceu.' }
+    : c)
+
+/**
+ * Cor do chip a partir de um status cru do PNCP.
+ *
+ * `olhoPncp` classifica uma LINHA DE CONTRATO (que tem apresentação casada,
+ * marco de sucessão, etc.). Aqui a unidade é o ACHADO solto — uma novidade —,
+ * que só tem o status. Mesmo vocabulário de cores, unidade diferente: a tela
+ * precisa dizer qual das duas está contando (ver achado_vs_linha na memória).
+ */
+export const corDoStatus = status => PNCP_STATUS[status]?.olho ?? 'cinza'
+
+/**
+ * Conta uma lista de achados nos mesmos chips da tela de Contratos.
+ *
+ * Chip zerado continua aparecendo: sumir daria a impressão de que aquela
+ * situação não existe, quando o certo é dizer que ela está vazia.
+ */
+export function chipsDeAchados(lista, statusDe = r => r?.status,
+                               modelo = PNCP_CHIPS_NOVIDADE) {
+  const cont = {}
+  for (const r of lista ?? []) {
+    const c = corDoStatus(statusDe(r))
+    cont[c] = (cont[c] ?? 0) + 1
+  }
+  return modelo.map(c => ({ ...c, qtd: cont[c.key] ?? 0 }))
 }
 
 /** Dias até uma data ISO. Negativo = já passou; null = data ausente. */

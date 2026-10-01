@@ -42,7 +42,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from .apresentacao import analisar as analisar_apresentacao, casar as casar_apresentacao
+from .apresentacao import (analisar as analisar_apresentacao,
+                           analisar_inequivoco as analisar_apresentacao_inequivoca,
+                           casar as casar_apresentacao)
 
 logger = logging.getLogger("oncoprod.pncp")
 
@@ -869,6 +871,7 @@ def listar_alvos(
     meses_retroativos: int = 12,
     limite: int = 500,
     ordem: str = "valor",
+    hoje: str | None = None,
 ) -> pd.DataFrame:
     """Duplas (CNPJ do órgão × princípio ativo) presentes nos nossos contratos.
 
@@ -903,13 +906,29 @@ def listar_alvos(
     where = ["TRIM(COALESCE(cnpj,'')) <> ''", "TRIM(COALESCE(principio_ativo,'')) <> ''"]
     params: list = []
 
+    def _ph() -> str:
+        """Próximo marcador nomeado — o SELECT usa `:hoje`, e o sqlite3 não
+        aceita `?` e `:nome` na mesma consulta."""
+        return f":p{len(params)}"
+
+    # DATE('now') é PROIBIDO aqui — o SQLite resolve em UTC e, entre 21h e 00h
+    # BRT, já é AMANHÃ. Medido em 10/09/2026: 31 alvos vencem hoje. Nessas três
+    # horas eles virariam "vencidos", sumiriam do escopo 'vigentes' E — pior —
+    # o `data_referencia` abaixo trocaria de `data_contrato` para `vigencia`,
+    # mudando o MARCO que decide o que é "contrato novo". Mesmo defeito que a
+    # Frente 2 já tinha corrigido em oportunidades_service (08/09/2026); este
+    # ponto passou batido.
+    hoje = hoje or date.today().isoformat()
     escopo = (escopo or "recentes").lower()
     if escopo == "vigentes":
-        where.append("DATE(COALESCE(vigencia,'')) >= DATE('now')")
+        where.append(f"DATE(COALESCE(vigencia,'')) >= {_ph()}")
+        params.append(hoje)
     elif escopo == "recentes":
-        where.append(f"DATE(COALESCE(vigencia,'')) >= DATE('now', '-{int(meses_retroativos)} months')")
+        where.append(f"DATE(COALESCE(vigencia,'')) >= DATE({_ph()}, "
+                     f"'-{int(meses_retroativos)} months')")
+        params.append(hoje)
     if uf:
-        where.append("UPPER(TRIM(COALESCE(uf_cliente,''))) = ?")
+        where.append(f"UPPER(TRIM(COALESCE(uf_cliente,''))) = {_ph()}")
         params.append(_norm(uf))
     # `principio_ativo` e `cliente` são filtrados em Python, não em SQL: o UPPER
     # do SQLite não remove acentos, então 'ACIDO' nunca acharia 'ÁCIDO'.
@@ -925,15 +944,38 @@ def listar_alvos(
             SUM(COALESCE(vl_total, 0))             AS vl_total,
             MAX(COALESCE(vigencia, ''))            AS vigencia_max,
             MAX(COALESCE(data_contrato, ''))       AS data_contrato_max,
-            CASE WHEN DATE(MAX(COALESCE(vigencia, ''))) >= DATE('now')
+            CASE WHEN DATE(MAX(COALESCE(vigencia, ''))) >= :hoje
                  THEN 1 ELSE 0 END                 AS vigente,
             -- Marco da sucessão: se o contrato já venceu, o que interessa é
             -- quem ganhou DEPOIS do vencimento. Se ainda está vigente, não
             -- existe sucessor — então olhamos quem entrou desde que ele começou.
-            CASE WHEN DATE(MAX(COALESCE(vigencia, ''))) >= DATE('now')
+            -- A data vem de fora (`hoje`), nunca de DATE('now'): ver o
+            -- comentário do fuso acima.
+            -- DADO IMPOSSÍVEL DA ORIGEM: vigência ANTERIOR à assinatura.
+            -- Medido em 11/09/2026: 60 contratos, e somando exatamente 1 ano à
+            -- vigência 59 deles ficam coerentes — a planilha de origem perde a
+            -- virada do ano quando o prazo atravessa dezembro (12 casos são de
+            -- 2026, então ainda acontece). Não dá para consertar aqui: o campo
+            -- é LIDO da planilha, não calculado.
+            -- O que dá para impedir é o estrago: uma vigência assim faz o
+            -- contrato parecer vencido há um ano, e o marco da sucessão passa a
+            -- ser essa data falsa — escondendo um ano inteiro de sucessores.
+            -- Nesses casos o marco cai para a data do contrato, que é confiável.
+            CASE
+                 WHEN TRIM(COALESCE(MAX(COALESCE(data_contrato,'')),'')) <> ''
+                  AND TRIM(COALESCE(MAX(COALESCE(vigencia,'')),'')) <> ''
+                  AND DATE(MAX(COALESCE(vigencia, ''))) < DATE(MAX(COALESCE(data_contrato, '')))
+                 THEN SUBSTR(MAX(COALESCE(data_contrato, '')), 1, 10)
+                 WHEN DATE(MAX(COALESCE(vigencia, ''))) >= :hoje
                  THEN SUBSTR(MAX(COALESCE(data_contrato, '')), 1, 10)
                  ELSE SUBSTR(MAX(COALESCE(vigencia, '')), 1, 10)
-            END                                    AS data_referencia
+            END                                    AS data_referencia,
+            -- Bandeira para a tela e para a auditoria: este alvo tem data
+            -- impossível na origem e o marco foi remendado.
+            CASE WHEN TRIM(COALESCE(MAX(COALESCE(data_contrato,'')),'')) <> ''
+                  AND TRIM(COALESCE(MAX(COALESCE(vigencia,'')),'')) <> ''
+                  AND DATE(MAX(COALESCE(vigencia, ''))) < DATE(MAX(COALESCE(data_contrato, '')))
+                 THEN 1 ELSE 0 END                 AS data_suspeita
         FROM contratos
         WHERE {' AND '.join(where)}
         GROUP BY cnpj, UPPER(TRIM(principio_ativo))
@@ -942,7 +984,11 @@ def listar_alvos(
 
     conn = db.get_connection()
     try:
-        df = pd.read_sql_query(sql, conn, params=params)
+        # `:hoje` é nomeado e aparece duas vezes no SELECT; os `?` do WHERE são
+        # posicionais. O sqlite3 não mistura os dois estilos, então o WHERE
+        # também passa a ser nomeado.
+        df = pd.read_sql_query(sql, conn, params={**{f"p{i}": v for i, v in enumerate(params)},
+                                                  "hoje": hoje})
     finally:
         conn.close()
 
@@ -988,7 +1034,8 @@ def listar_alvos(
                       "contratos": lambda s: ",".join(sorted({c for v in s for c in str(v).split(",") if c})),
                       "qtd_itens": "sum", "vl_total": "sum",
                       "vigencia_max": "max", "data_contrato_max": "max",
-                      "vigente": "max", "data_referencia": "max"}))
+                      "vigente": "max", "data_referencia": "max",
+                      "data_suspeita": "max"}))
 
     # Ordenação. 'valor' é o comportamento histórico; 'rodizio' escala a
     # varredura automática (ver docstring da função e T1.1 do plano).
@@ -2054,6 +2101,99 @@ def verificar_saude_busca(db, sem_cache: bool = False) -> dict:
     return estado
 
 
+def _filtrar_por_vinculo(db, brutos: list[dict], cnpj_proprio: str,
+                         uf_alvo: str) -> list[dict]:
+    """Do que veio por VÍNCULO, fica só o que o humano de fato aprovou.
+
+    Duas regras, nesta ordem:
+
+    1. **O par (órgão, unidade).** Um vínculo de unidade não vale pelo código
+       solto: `240001` é a SECRETARIA DA SAUDE dentro do ESTADO DO CEARÁ e é a
+       1ª Comissão Demarcadora de Limites do Pará no cadastro federal (medido em
+       10/09/2026 — B1 de docs/PLANO_VINCULO_ORGAO_V2.md). A consulta é feita
+       pelo CNPJ âncora, que traz o órgão inteiro — 252 unidades no caso do
+       Ceará, incluindo Polícia Militar e Bombeiros —, e é AQUI que o recorte
+       fino acontece.
+
+    2. **A UF.** Vínculo não cruza UF, nem aprovado à mão.
+
+    O CNPJ PRÓPRIO do alvo é poupado — ele não é vínculo, é o comportamento
+    histórico — **com uma exceção medida em 10/09/2026**: quando a raiz dele é
+    uma das que publicam no país inteiro. A EBSERH usa UM CNPJ em 25 UFs e cada
+    hospital compra separado (regra do Luiz). Auditoria do acervo naquele dia:
+    298 achados (4% do total) vinham de UF diferente da do contrato, TODOS de
+    3 alvos das raízes 15126437 (EBSERH) e 00394544 (Ministério da Saúde) — e
+    não eram inofensivos: 106 apareciam como CONCORRENTE ("você perdeu"), 41
+    como NOSSO e 9 como proposta ABERTA ("dá para disputar"), todos com base em
+    licitação de outro estado.
+    """
+    proprio = _so_digitos(cnpj_proprio)
+    try:
+        from services.orgao_vinculos import filtro_de_identidades
+        aceito = filtro_de_identidades(db, proprio)
+    except Exception as e:
+        logger.warning("Filtro de vínculos indisponível (%s); só o CNPJ próprio passa.", e)
+        aceito = {"cnpjs": set(), "pares": set()}
+
+    uf_alvo = _norm(uf_alvo)
+    saida, fora_uf, fora_identidade = [], 0, 0
+    try:
+        from services.orgao_vinculos import RAIZES_GENERICAS
+        proprio_e_nacional = proprio[:8] in RAIZES_GENERICAS
+    except Exception:
+        proprio_e_nacional = False
+
+    for b in brutos:
+        cnpj_pub = _so_digitos(b.get("orgao_cnpj"))
+        if cnpj_pub == proprio and not proprio_e_nacional:
+            saida.append(b)
+            continue
+        if cnpj_pub == proprio:
+            # Raiz que publica no país inteiro: o CNPJ próprio também precisa
+            # respeitar a UF, senão o alvo do DF recebe a compra do hospital
+            # de Minas.
+            #
+            # UF VAZIA não é "outra UF" — é desconhecida, e desconhecido não
+            # veta. Mesma disciplina do veto de esfera; sem isto, registro sem
+            # o campo preenchido sumiria em silêncio, que é o defeito que esta
+            # varredura toda existe para não repetir.
+            uf_reg = _norm(b.get("uf"))
+            if not uf_alvo or not uf_reg or uf_reg == uf_alvo:
+                saida.append(b)
+            else:
+                fora_uf += 1
+            continue
+        unidade = str(b.get("unidade_codigo") or "").strip()
+        if cnpj_pub not in aceito["cnpjs"] and (cnpj_pub, unidade) not in aceito["pares"]:
+            fora_identidade += 1
+            continue
+        uf_reg = _norm(b.get("uf"))
+        if uf_alvo and uf_reg and uf_reg != uf_alvo:
+            fora_uf += 1
+            continue
+        saida.append(b)
+    if fora_identidade or fora_uf:
+        logger.info("Alvo %s (%s): descartados %s registro(s) fora das identidades "
+                    "aprovadas e %s de outra UF.", proprio, uf_alvo,
+                    fora_identidade, fora_uf)
+    return saida
+
+
+def _termos_do_alvo(db, cnpj: str) -> list[str]:
+    """CNPJ do alvo + as identidades que o humano aprovou para ele.
+
+    Degrada para o CNPJ sozinho (comportamento antigo) se o módulo de vínculos
+    não estiver disponível — a varredura nunca pode parar por causa disso.
+    """
+    try:
+        from services.orgao_vinculos import termos_de_busca
+        termos = termos_de_busca(db, cnpj)
+    except Exception as e:
+        logger.warning("Vínculos de órgão indisponíveis (%s); usando só o CNPJ do alvo.", e)
+        termos = []
+    return termos or [_so_digitos(cnpj)]
+
+
 def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
                       tokens: tuple[str, ...] | None = None,
                       raizes: tuple[str, ...] | None = None) -> dict:
@@ -2308,15 +2448,41 @@ def varrer(
             if progresso:
                 progresso(f"{pa} — {str(alvo.get('orgao') or '')[:40]}", i, total)
 
-            ident = OrgIdentifier.parse(format_cnpj(cnpj))
-            ok, msg = ident.is_valid()
-            if not ok:
-                erros.append(f"{cnpj}: {msg}")
+            if int(alvo.get("data_suspeita") or 0):
+                # A planilha de origem trouxe vigência anterior à assinatura
+                # (perde a virada do ano). O marco já caiu para a data do
+                # contrato; aqui fica o rastro de QUAIS alvos estão nessa
+                # situação, para dar para consertar a planilha.
+                logger.warning(
+                    "DATA IMPOSSÍVEL NA ORIGEM: %s / %s — vigência (%s) anterior à "
+                    "assinatura. Marco remendado para %s. Conferir a planilha.",
+                    str(alvo.get("orgao") or "")[:40], pa,
+                    str(alvo.get("vigencia_max") or ""), str(alvo.get("data_referencia") or ""))
+
+            # Um alvo não tem UMA identidade: tem a lista de identidades que um
+            # humano aprovou para ele. Quem compra de nós não é quem publica no
+            # PNCP — a SESA-CE fatura como 07954571000104 e publica como
+            # unidade 240001 do ESTADO DO CEARÁ (07954480000179), e o pós-filtro
+            # `OrgIdentifier.matches` comparava só os dois CNPJs e descartava
+            # tudo. Ver services/orgao_vinculos.py e docs/MEDICAO_VINCULO_ORGAO.md.
+            #
+            # O filtro estrito NÃO foi afrouxado: cada identidade continua sendo
+            # comparada por igualdade exata. O que cresceu foi a lista.
+            identificadores = []
+            for termo in _termos_do_alvo(db, cnpj):
+                cand = OrgIdentifier.parse(
+                    format_cnpj(termo) if len(_so_digitos(termo)) == 14 else termo)
+                ok, msg = cand.is_valid()
+                if not ok:
+                    erros.append(f"{termo}: {msg}")
+                    continue
+                identificadores.append(cand)
+            if not identificadores:
                 continue
 
             cfg = SearchConfig(
                 keywords=[pa],
-                identifiers=[ident],
+                identifiers=identificadores,
                 date_start=inicio,
                 date_end=hoje.isoformat(),
                 tipos_documento=tipos,
@@ -2331,6 +2497,11 @@ def varrer(
 
             try:
                 brutos = client.search(cfg)
+                # TRAVA 3 (regra do Luiz, 09/09/2026): vínculo não cruza UF.
+                # Filtra ANTES de detalhar os itens — `detalhes` é indexado pela
+                # posição em `brutos`, então cortar depois desalinharia tudo.
+                brutos = _filtrar_por_vinculo(db, brutos, cnpj,
+                                              str(alvo.get("uf_cliente") or ""))
                 # Uma entrada por contratação, com a lista de itens que casaram.
                 detalhes = _detalhar_itens(
                     client, brutos, pa,
@@ -2370,9 +2541,43 @@ def varrer(
                     "vigencia_nossa": str(alvo.get("vigencia_max") or "")[:10],
                 })
 
+    # Regra da UASG canônica: mesma unidade = mesmo cliente, para sempre, ainda
+    # que o órgão troque de CNPJ ou de nome. Entra sozinho, mas fica registrado
+    # com origem='expansao_uasg' para que uma aprovação errada não se espalhe em
+    # silêncio. Só UASG de 6 dígitos: '1' é São José do Rio Preto E Terra Roxa.
+    try:
+        from services.orgao_vinculos import expandir_por_uasg
+        expansoes = expandir_por_uasg(db, linhas)
+    except Exception as e:
+        logger.warning("Expansão por UASG não executada: %s", e)
+        expansoes = []
+
     persistencia = _persistir(db, linhas, alvos_sem_registro, dias=dias,
                               somente_adicao=somente_adicao)
+    # O número de ACHADOS com concorrente e o número de LINHAS que pintam
+    # VERMELHO na tela são coisas diferentes, e a tela dizia os dois lado a
+    # lado sem avisar (relatado pelo Luiz em 11/09/2026: "diz que tem 294 com
+    # concorrente, e nos KPIs diz que tem 3").
+    #
+    # A diferença tem três degraus, todos legítimos:
+    #   1. ACHADO ≠ LINHA — um contrato (órgão × molécula) costuma render
+    #      vários achados; medido no acervo, 592 achados viram 223 combinações.
+    #   2. Achado ANTERIOR ao fim do nosso contrato é HISTÓRICO, não perda —
+    #      no acervo, 1.899 dos 2.491 (76%) são desse tipo e nunca pintam.
+    #   3. Na tela vale a APRESENTAÇÃO (dose/forma): sem casamento seguro o
+    #      status cai para amarelo. No acervo isso leva 204 chaves agregadas
+    #      vermelhas para 91 por apresentação.
+    # Depois ainda entram o filtro de UF do usuário e os chips.
+    #
+    # Devolvendo o degrau 2 separado, a tela consegue dizer a verdade em vez
+    # de dois números que não fecham.
     concorrentes = sum(1 for l in linhas if l["status"] == STATUS_CONCORRENTE)
+    concorrentes_posteriores = sum(
+        1 for l in linhas
+        if l["status"] == STATUS_CONCORRENTE and int(l.get("posterior") or 0) == 1)
+    alvos_com_concorrente = len({
+        (l.get("cnpj_orgao"), l.get("principio_ativo")) for l in linhas
+        if l["status"] == STATUS_CONCORRENTE and int(l.get("posterior") or 0) == 1})
     logger.info(
         "Varredura PNCP: %s requisições de itens, %s economizadas pelo cache (T2.1).",
         contador_cache.requisicoes, contador_cache.economizadas)
@@ -2392,6 +2597,10 @@ def varrer(
         "gravados": persistencia["gravados"],
         "novidades": persistencia["novidades"],
         "concorrentes": concorrentes,
+        # Só estes podem virar olho vermelho; o resto é histórico do órgão.
+        "concorrentes_posteriores": concorrentes_posteriores,
+        # Combinações órgão × molécula — a unidade que a TELA conta.
+        "alvos_com_concorrente": alvos_com_concorrente,
         "nossos": sum(1 for l in linhas if l["status"] == STATUS_NOSSO),
         "sem_registro": len(alvos_sem_registro),
         "erros": erros[:20],
@@ -2403,6 +2612,9 @@ def varrer(
         "itens_economizadas": contador_cache.economizadas,
         "itens_rede_imutaveis": contador_cache.rede_imutaveis,
         "completude": completude,
+        # Vínculos que a regra da UASG canônica criou sozinha nesta rodada.
+        # A tela precisa mostrar: entrar sozinho é a regra, entrar em silêncio não.
+        "expansoes_uasg": expansoes,
     }
 
 
@@ -2712,10 +2924,41 @@ def carregar_cruzamentos(
         conn.close()
 
 
+def _apresentacao_do_achado(r: dict):
+    """Apresentação de um achado — do item, e do OBJETO quando o item é mudo.
+
+    Medido em 11/09/2026: **1.203 dos 6.815 achados (17,7%) chegam sem
+    `descricao_item`**, e entre os POSTERIORES — os que decidem a cor do olho —
+    são **342 de 1.466 (23,3%)**. Sem descrição não há dose nem forma, logo não
+    há casamento, logo o olho fica AMARELO ("nenhum item casou com esta
+    apresentação") mesmo quando o achado diz, com todas as letras, quem levou.
+
+    Foi o que o Luiz viu no contrato 12844-03-2026 da SESA-CE: três achados,
+    todos CM HOSPITALAR, olho amarelo. Os três itens vinham vazios — mas o
+    OBJETO dizia "PEMBROLIZUMABE, SOLUCAO INJETAVEL, FRASCO/AMPOLA 4ML,
+    100MG/4ML", que é exatamente a nossa "KEYTRUDA 100MG 4ML SOL INJ X 4ML".
+    Em 262 dos 342 o objeto declara dose ou volume.
+
+    O objeto é o texto do EDITAL, não do item — então só vale quando declara
+    **uma única dose**. Listando 150 mg e 200 mg não dá para saber qual item é
+    qual, e `extrair_dose_mg` devolveria a maior, casando a linha errada.
+    `analisar_inequivoco` recusa esses casos; `casar` ainda aplica a sua
+    própria trava para o casamento inferido.
+    """
+    descricao = str(r.get("descricao_item") or "").strip()
+    if descricao:
+        return analisar_apresentacao(descricao)
+    return analisar_apresentacao_inequivoca(r.get("objeto"))
+
+
 def _resumo_item(r: dict) -> dict:
     """Campos de um item do PNCP para exibição no modal."""
     return {
         "descricao": (r.get("descricao_item") or "")[:300],
+        # Item mudo: a apresentação saiu do OBJETO do edital, não do item.
+        "apresentacao_do_objeto": bool(
+            not str(r.get("descricao_item") or "").strip()
+            and _apresentacao_do_achado(r).dose_mg is not None),
         "numero_item": r.get("numero_item") or "",
         "status": r.get("status") or "",
         "encerramento_proposta": r.get("encerramento_proposta") or "",
@@ -2852,11 +3095,41 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
     #: Apresentações dos itens do PNCP, analisadas uma vez por alvo.
     candidatos_por_alvo: dict[str, list] = {}
 
+    #: Teto por seção. Antes era um teto único de 30 para tudo — e o histórico,
+    #: que costuma ser mais volumoso, empurrava o sucessor para fora da lista.
+    TETO_ITENS = 30
+
     def itens_resumidos(k: str, itens: list[dict]) -> list[dict]:
+        """Itens POSTERIORES ao nosso contrato — o que responde 'quem sucedeu'."""
         if k not in resumo_por_alvo:
             resumo_por_alvo[k] = [_resumo_item(i) for i in itens
-                                  if i.get("numero_controle")][:30]
+                                  if i.get("numero_controle")
+                                  and int(i.get("posterior") or 0) == 1][:TETO_ITENS]
         return resumo_por_alvo[k]
+
+    #: Histórico do órgão, calculado uma vez por alvo (mesma economia do acima).
+    historico_por_alvo: dict[str, list[dict]] = {}
+    total_hist_por_alvo: dict[str, int] = {}
+
+    def historico_resumido(k: str, itens: list[dict]) -> list[dict]:
+        """Achados ANTERIORES ao fim do nosso contrato.
+
+        Não são sucessão — são o passado do órgão naquela molécula, e estavam
+        INVISÍVEIS: 5.349 registros medidos em 11/09/2026, dos quais 2.649 com
+        preço homologado. Para quem vende, é justamente o que responde "quem é
+        o concorrente instalado aqui e por quanto ele entrou". O pembrolizumabe
+        de 13/03 no Ceará é um desses.
+
+        Vêm do mais novo para o mais antigo: o registro recente é o que pauta
+        preço.
+        """
+        if k not in historico_por_alvo:
+            anteriores = [i for i in itens
+                          if i.get("numero_controle") and int(i.get("posterior") or 0) == 0]
+            anteriores.sort(key=lambda i: str(i.get("data_publicacao") or ""), reverse=True)
+            total_hist_por_alvo[k] = len(anteriores)
+            historico_por_alvo[k] = [_resumo_item(i) for i in anteriores[:TETO_ITENS]]
+        return historico_por_alvo[k]
 
     def montar(base: dict, itens: list[dict], casado: dict | None, nivel: str | None,
                referencia: str | None = None, chave_alvo: str = "") -> dict:
@@ -2877,6 +3150,10 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
         # está aberta, é certeza; se não casou mas há disputa aberta do mesmo
         # princípio ativo no órgão, mostramos assim mesmo e o texto avisa que a
         # apresentação não foi confirmada.
+        #: Acendeu sem casar a apresentação — o vencedor é do órgão, não
+        #: necessariamente DESTA dose/forma. A tela precisa dizer isso.
+        divergente = False
+
         aberto_casado = casado if (casado and proposta_aberta(
             casado.get("encerramento_proposta"))) else None
         aberto_alvo = next(
@@ -2889,15 +3166,45 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
             status = casado["status"]
             venc = casado
         else:
-            # Sem apresentação casada (ou casada em achado anterior ao nosso
-            # vencimento): não afirmamos vencedor.
-            if not tem_achado:
+            # Sem apresentação casada — mas com contrato novo DECIDIDO no órgão.
+            #
+            # Regra do Luiz (11/09/2026): "marque que ficou com concorrente e
+            # sinalize que pode ser outra apresentação, mas MARQUE. Provavelmente
+            # o órgão mudou de apresentação, até por mudança na indústria, e será
+            # essa a partir de agora — ou seja, atualizou para aquela apresentação
+            # contratada mais recente."
+            #
+            # É a leitura comercial correta e ela troca um erro por outro, menor:
+            # antes o item ficava AMARELO ("não sei") e sumia do radar mesmo com
+            # um concorrente comprando ali. Agora ele acende com a ressalva
+            # `apresentacao_divergente`, e a lista de itens fica à vista para
+            # conferência.
+            #
+            # Escolhemos o achado posterior MAIS RECENTE com vencedor declarado,
+            # exatamente pelo argumento dele: a apresentação nova é a que passa a
+            # valer. Achado sem fornecedor não decide nada e não entra.
+            #
+            # Isto NÃO reabre o caso que motivou o casamento por apresentação (a
+            # MESALAZINA da SES-PB, quatro doses e três vencedores): lá a
+            # apresentação CASA, então este ramo nem é alcançado. Aqui só se
+            # chega quando a alternativa era dizer "não sei".
+            decididos = [i for i in posteriores
+                         if i.get("numero_controle")
+                         and str(i.get("fornecedor") or "").strip()
+                         and i.get("status") in (STATUS_CONCORRENTE, STATUS_NOSSO)]
+            if decididos:
+                venc = max(decididos,
+                           key=lambda i: str(i.get("data_publicacao") or ""))
+                status = venc["status"]
+                divergente = True
+            elif not tem_achado:
                 status = (STATUS_SEM_ITENS if aberto_alvo is None and
                           any(i.get("status") == STATUS_SEM_ITENS for i in itens)
                           else STATUS_SEM_REGISTRO)
+                venc = {}
             else:
                 status = STATUS_INDEFINIDO
-            venc = {}
+                venc = {}
 
         # Último achado — o registro mais recente daquele princípio ativo neste
         # órgão, ainda que anterior ao marco de sucessão. Quando não há
@@ -2921,6 +3228,14 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
             "valor_homologado": float(venc.get("valor_homologado") or 0),
             "qtd_homologada": float(venc.get("qtd_homologada") or 0),
             "descricao_item": (venc.get("descricao_item") or "")[:300],
+            # O casamento saiu do OBJETO do edital porque o item veio mudo.
+            # A tela precisa dizer isso: é uma afirmação mais fraca do que
+            # casar item a item, mesmo quando o nível sai "exato".
+            # Acendeu pelo contrato novo do ÓRGÃO, sem casar esta apresentação.
+            "apresentacao_divergente": divergente,
+            "casado_por_objeto": bool(
+                venc and not str(venc.get("descricao_item") or "").strip()
+                and _apresentacao_do_achado(venc).dose_mg is not None),
             "numero_item": venc.get("numero_item") or "",
             "data_publicacao": venc.get("data_publicacao") or base.get("data_publicacao") or "",
             "fim_vigencia": venc.get("fim_vigencia") or "",
@@ -2949,9 +3264,13 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
             "ultimo_link": ultimo.get("link") or "",
             "ultimo_numero_controle": ultimo.get("numero_controle") or "",
             "data_varredura": base.get("data_varredura") or "",
-            # Todos os itens daquele princípio ativo naquele órgão — é o que o
-            # modal mostra quando não conseguimos casar a apresentação.
+            # Itens POSTERIORES daquele princípio ativo naquele órgão — é o
+            # que o modal mostra quando não conseguimos casar a apresentação.
             "itens": itens_resumidos(chave_alvo, itens),
+            # Histórico do órgão: o que veio ANTES do fim do nosso contrato.
+            # Não é sucessão, é referência de preço e de concorrente instalado.
+            "historico": historico_resumido(chave_alvo, itens),
+            "historico_total": total_hist_por_alvo.get(chave_alvo, 0),
         }
 
     flags: dict[str, dict] = {}
@@ -2971,8 +3290,7 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
             if not itens:
                 continue
             if k not in candidatos_por_alvo:
-                candidatos_por_alvo[k] = [
-                    analisar_apresentacao(i.get("descricao_item")) for i in itens]
+                candidatos_por_alvo[k] = [_apresentacao_do_achado(i) for i in itens]
 
             descricao = linha["descricao"]
             vig = str(linha.get("vigencia") or "")[:10]

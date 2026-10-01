@@ -1,3 +1,4 @@
+import { toDate, linhaCSV } from '../utils/format'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import api from '../api/client'
 import { RefreshCw, AlertTriangle, Info, ChevronUp, ChevronDown, ChevronRight, Check, X, Layers, List, Download } from 'lucide-react'
@@ -62,8 +63,10 @@ function calcRow(row) {
   const ultQtd    = parseNum(row._ULT_COMPRA_QTD)
   const now       = Date.now()
 
-  const secData = row.ESTOQUE_SECRETARIA_DATA ? new Date(row.ESTOQUE_SECRETARIA_DATA) : null
-  const ultData = row._ULT_COMPRA_DATA        ? new Date(row._ULT_COMPRA_DATA)        : null
+  // toDate ancora à meia-noite local; `new Date('YYYY-MM-DD')` é parseado como
+  // UTC e desloca o decay em 3h. Pouco, mas não há razão para carregar o erro.
+  const secData = row.ESTOQUE_SECRETARIA_DATA ? toDate(row.ESTOQUE_SECRETARIA_DATA) : null
+  const ultData = row._ULT_COMPRA_DATA        ? toDate(row._ULT_COMPRA_DATA)        : null
   const secMs   = secData && !isNaN(secData)  ? secData.getTime() : null
   const ultMs   = ultData && !isNaN(ultData)  ? ultData.getTime() : null
 
@@ -251,12 +254,8 @@ function formatarValorExport(col, row) {
 
 function exportarCmmCSV(rows, modoConsolidado) {
   if (!rows || !rows.length) return
-  const escapar = val => {
-    const s = String(val ?? '')
-    return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const cabecalho = COLUNAS.map(c => escapar(c.label)).join(';')
-  const linhas = rows.map(row => COLUNAS.map(c => escapar(formatarValorExport(c, row))).join(';'))
+  const cabecalho = linhaCSV(COLUNAS.map(c => c.label))
+  const linhas = rows.map(row => linhaCSV(COLUNAS.map(c => formatarValorExport(c, row))))
   const csv = '﻿' + [cabecalho, ...linhas].join('\r\n')
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)

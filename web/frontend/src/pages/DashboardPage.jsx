@@ -8,7 +8,7 @@ import {
 } from 'recharts'
 import { MAPA_CONSULTORES } from '../utils/consultores'
 import { useConsultor } from '../hooks/useConsultor'
-import { fmtBRL, fmtBRLM, fmtQty } from '../utils/format'
+import { fmtBRL, fmtBRLM, fmtQty, escaparCSV } from '../utils/format'
 
 const CONSULTORES = ['TODOS', ...Object.keys(MAPA_CONSULTORES)]
 
@@ -24,7 +24,7 @@ function exportarDashboardCSV({
   stats, consultor, anoSel, anoBase, anoAnt,
   dadosAnoAtual, dadosComp, dadosUF, mesLimite, MESES_ABREV,
 }) {
-  const esc = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+  const esc = escaparCSV
   const lines = ['﻿']
 
   // Cabeçalho

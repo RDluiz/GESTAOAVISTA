@@ -520,6 +520,19 @@ async def importar_reservas(
         if df.empty:
             raise HTTPException(status_code=400, detail="Arquivo vazio ou sem dados reconhecíveis.")
 
+        # Desfaz numero-virou-data nas colunas numericas. O Excel guarda numero e
+        # formato separados: uma QTD formatada como Data chega aqui como
+        # '1900-01-05 00:00:00' e o valor some do sistema — nao soma, nao filtra,
+        # nao aparece. Ver services/utils.destravar_seriais_do_lote.
+        from services import utils as _svc_utils_serial
+        df, _seriais = _svc_utils_serial.destravar_seriais_do_lote(df)
+        if _seriais:
+            logger.warning(
+                "IMPORTACAO DE RESERVAS: %d valor(es) numerico(s) vinham formatados "
+                "como data na planilha e foram destravados. Confira a formatacao da "
+                "coluna de quantidade na origem.", _seriais,
+            )
+
         # Carimba data de referencia e reserva atual
         hoje_str = datetime.now().strftime("%Y-%m-%d")
         df["DATA_REF_OUTLOOK"] = hoje_str

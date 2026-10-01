@@ -15,6 +15,15 @@ import DataTable from './DataTable'
 import { fmtDataPncp, diasAte } from '../utils/pncp'
 import { fmtBRL } from '../utils/format'
 
+/* De onde saem as moléculas da varredura quando o usuário não digita nenhuma.
+   Espelha o seletor da Prospecção — mesma ideia, mesmos rótulos. */
+const FONTES_VARREDURA = [
+  { id: 'auto',         rot: 'Automático',       dica: 'Lista de prioritários quando existe; senão, carteira + REME. Era o único comportamento antes.' },
+  { id: 'carteira',     rot: 'Nossos contratos', dica: 'Só o que já vendemos. Com UF marcada, só o que vendemos naquelas UFs.' },
+  { id: 'prioritarios', rot: 'Lista prioritária', dica: 'O catálogo importado — inclui o que ainda não vendemos em lugar nenhum.' },
+  { id: 'reme',         rot: 'REME / RENAME',    dica: 'As moléculas que o SUS lista, mesmo as que não trabalhamos hoje.' },
+]
+
 const COLS = [
   'PRAZO', 'ENCERRA', 'RELACAO', 'PRINCIPIO_ATIVO', 'ORGAO', 'UF',
   'MODALIDADE', 'OBJETO', 'MUNICIPIO', 'PUBLICADO', 'NUMERO_CONTROLE',
@@ -31,7 +40,15 @@ export default function OportunidadesTab() {
   const [catalogo, setCatalogo] = useState(null)
   const [importando, setImportando] = useState(false)
   const [msg, setMsg] = useState('')
-  const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', apenas_clientes: false, dias_max: '' })
+  //: `ufs` é LISTA. Era um campo de texto com UMA UF; o Luiz pediu em
+  //: 11/09/2026 para escolher várias, como já era na Prospecção — o setor
+  //: dele é um bloco de estados e filtrar um por um não responde "o que
+  //: está aberto no MEU setor".
+  const [filtros, setFiltros] = useState({ ufs: [], principio_ativo: '', apenas_clientes: false, dias_max: '' })
+  const [ufsDisp, setUfsDisp] = useState([])
+  //: De onde saem as moléculas da VARREDURA quando nada é digitado.
+  const [fonteVarredura, setFonteVarredura] = useState('auto')
+  const [contagensFonte, setContagensFonte] = useState({})
   const [config, setConfig] = useState({ apenas_vigentes: true, limite_moleculas: 400 })
   const [limite, setLimite] = useState(2000)
   // Total REAL (a base pode ser maior que o limite) e se a listagem cortou.
@@ -49,7 +66,11 @@ export default function OportunidadesTab() {
   function carregar() {
     setLoading(true); setErro('')
     const filtroParams = {}
-    if (filtros.uf.trim()) filtroParams.uf = filtros.uf.trim()
+    if (filtros.ufs.length) filtroParams.uf = filtros.ufs.join(';')
+    // A listagem segue a MESMA origem da varredura (pedido do Luiz,
+    // 11/09/2026: "o filtro para ver os lançamentos pode seguir também").
+    // 'auto' não recorta — senão o usuário perderia a visão geral sem perceber.
+    if (fonteVarredura && fonteVarredura !== 'auto') filtroParams.fonte = fonteVarredura
     // O backend entende a convenção do campo ("," separa moléculas/OU, ";" ou
     // "+" combina/E) — manda o texto cru SEMPRE. Antes, com 2+ moléculas o
     // filtro não era enviado e a tela exibia a base inteira (Defeito 4).
@@ -85,8 +106,31 @@ export default function OportunidadesTab() {
     carregar(); carregarCatalogo()
     api.get('/oportunidades/moleculas', { params: { apenas_vigentes: config.apenas_vigentes } })
       .then(r => setMoleculas(r.data.total)).catch(() => setMoleculas(null))
+    // A lista de UFs é a mesma da Prospecção (já respeita o setor do usuário).
+    api.get('/prospeccao/ufs').then(r => setUfsDisp(r.data.ufs ?? [])).catch(() => setUfsDisp([]))
     return () => clearInterval(timerRef.current)
   }, [config.apenas_vigentes])
+
+  // Quantas moléculas cada origem ofereceria — recalcula quando as UFs mudam,
+  // porque "nossos contratos" em CE/BA/PE é bem menor que no país inteiro.
+  // Cada molécula é uma consulta ao PNCP: o número tem de aparecer ANTES de
+  // disparar a varredura, não depois.
+  useEffect(() => {
+    api.get('/oportunidades/fontes', { params: { ufs: filtros.ufs.join(';') } })
+      .then(r => setContagensFonte(r.data.contagens ?? {}))
+      .catch(() => setContagensFonte({}))
+  }, [filtros.ufs])
+
+  // Trocar a origem recarrega a listagem: o chip é filtro de tela, e filtro de
+  // tela que não recarrega deixa a tabela mentindo até o próximo clique em
+  // Filtrar (a armadilha de `chip_estagio_stale_closure`). O `carregar` lê
+  // `fonteVarredura` do estado já atualizado porque roda no efeito, não no
+  // onClick.
+  const primeiraCarga = useRef(true)
+  useEffect(() => {
+    if (primeiraCarga.current) { primeiraCarga.current = false; return }
+    carregar()
+  }, [fonteVarredura])
 
   function importarLista(e) {
     const f = e.target.files?.[0]
@@ -105,20 +149,37 @@ export default function OportunidadesTab() {
       .finally(() => { setImportando(false); e.target.value = '' })
   }
 
+  function alternarUf(uf) {
+    setFiltros(f => ({
+      ...f,
+      ufs: f.ufs.includes(uf) ? f.ufs.filter(u => u !== uf) : [...f.ufs, uf],
+    }))
+  }
+
   function varrer() {
     setErro('')
     const parseados = alvosDigitados(filtros.principio_ativo)
     const alvos = parseados.length ? parseados : null
-    const ufs = filtros.uf.trim() ? [filtros.uf.trim()] : null
-    // O teto nunca pode ficar abaixo do total de moléculas monitoradas —
-    // senão a varredura corta sempre as mesmas (a lista é alfabética e não
-    // gira), deixando parte do catálogo de fora pra sempre.
-    const teto = Math.max(Number(config.limite_moleculas) || 0, moleculas || 0, 400)
+    const ufs = filtros.ufs.length ? filtros.ufs : null
+    // O teto nunca pode ficar abaixo do total da ORIGEM ESCOLHIDA — senão a
+    // varredura corta sempre as mesmas (a lista é alfabética e não gira),
+    // deixando parte do catálogo de fora pra sempre.
+    //
+    // Bug de 11/09/2026, relatado pelo Luiz com a tela na mão: o teto vinha de
+    // `moleculas`, que é a contagem da origem AUTOMÁTICA (472, os
+    // prioritários). Escolhendo REME/RENAME (620) a tela prometia "vai varrer
+    // 620" e o teto continuava 472 — 148 substâncias ficavam de fora, sempre
+    // as mesmas, a partir de "RIFABUTINA". O teto tem de seguir a origem.
+    const totalDaFonte = fonteVarredura === 'auto'
+      ? (moleculas || 0)
+      : (contagensFonte[fonteVarredura] || 0)
+    const teto = Math.max(Number(config.limite_moleculas) || 0, totalDaFonte, 400)
     api.post('/oportunidades/varrer', {
       moleculas: alvos,
       ufs,
       apenas_vigentes: config.apenas_vigentes,
       limite_moleculas: teto,
+      fonte: fonteVarredura,
     })
       .then(() => {
         setVarredura({ rodando: true, mensagem: 'Iniciando…', atual: 0, total: 0 })
@@ -208,12 +269,20 @@ export default function OportunidadesTab() {
             <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide flex items-center gap-2">
               <ListChecks size={15} className="text-brand-600" /> Produtos monitorados
             </p>
+            {/* Este bloco descreve o CATÁLOGO importado, não o alvo da
+                varredura — quem escolhe o alvo é o seletor de origem lá
+                embaixo. Antes ele afirmava "Buscando pela lista de
+                prioritários", o que virou mentira quando passou a dar para
+                escolher REME/RENAME ou a carteira. */}
             <p className="text-xs text-gray-500 mt-1">
-              {fonte?.fonte === 'prioritarios' ? (
-                <>Buscando pela <strong>lista de produtos prioritários</strong> —{' '}
-                {fonte.moleculas?.toLocaleString('pt-BR')} moléculas, independente de termos contrato.</>
+              {catalogo?.moleculas ? (
+                <><strong>Lista prioritária</strong> importada —{' '}
+                {catalogo.moleculas.toLocaleString('pt-BR')} moléculas, independente de
+                termos contrato. Escolha abaixo se a varredura vai usar ela, a carteira
+                ou a REME.</>
               ) : (
-                <>Sem lista importada: a busca sai da <strong>carteira de contratos</strong>, o que
+                <>Nenhuma lista prioritária importada. Sem ela, a origem
+                &quot;Automático&quot; cai na <strong>carteira de contratos</strong>, o que
                 deixa de fora produto que ainda não vendemos em lugar nenhum.</>
               )}
             </p>
@@ -256,16 +325,87 @@ export default function OportunidadesTab() {
           Busca por <strong>princípio ativo em todo o país</strong>, filtrando no próprio PNCP
           por editais que ainda recebem proposta. Diferente da aba PNCP, <strong>não exige
           contrato prévio no órgão</strong> — é assim que aparece a venda nova.
-          {fonte?.moleculas ? <> Cobrindo <strong>{fonte.moleculas.toLocaleString('pt-BR')}</strong> moléculas
-          da {fonte.fonte === 'prioritarios' ? 'lista de prioritários' : 'carteira'}.</> : null}
+          {/* O texto seguia fixo na origem automática e mentia quando o usuário
+              escolhia outra — dizia "473 da lista de prioritários" com
+              REME/RENAME (620) selecionada. Agora acompanha o seletor abaixo. */}
+          {' '}A origem das moléculas é a escolhida abaixo.
         </p>
 
-        <div className="flex items-end gap-3 flex-wrap">
-          <div>
-            <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide">UF</label>
-            <input value={filtros.uf} onChange={e => setFiltros(f => ({ ...f, uf: e.target.value }))}
-              placeholder="Todas" className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-24 focus:ring-2 focus:ring-brand-500 outline-none" />
+        {/* UFs — várias de uma vez, mesma barra da Prospecção. O setor é um
+            bloco de estados; uma UF por vez não responde "o que está aberto
+            no MEU setor". Vazio = país inteiro. */}
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="text-[10px] font-medium text-gray-500 uppercase tracking-wide">
+              UFs {filtros.ufs.length
+                ? `(${filtros.ufs.length} selecionada${filtros.ufs.length > 1 ? 's' : ''})`
+                : '— vazio busca em todas'}
+            </label>
+            {filtros.ufs.length > 0 && (
+              <button onClick={() => setFiltros(f => ({ ...f, ufs: [] }))}
+                className="text-[11px] text-gray-500 hover:text-gray-700 underline">limpar</button>
+            )}
           </div>
+          <div className="flex flex-wrap gap-1.5">
+            {ufsDisp.map(uf => (
+              <button key={uf} onClick={() => alternarUf(uf)}
+                className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
+                  filtros.ufs.includes(uf)
+                    ? 'bg-brand-600 text-white border-brand-600'
+                    : 'bg-white text-gray-600 border-gray-200 hover:border-brand-400'
+                }`}>{uf}</button>
+            ))}
+          </div>
+        </div>
+
+        {/* Origem das moléculas da VARREDURA. Antes era sempre a lista de
+            prioritários (ou a carteira, quando não havia lista) e não dava
+            para escolher. "Nossos contratos" respeita as UFs marcadas: é o
+            "somente aquilo que temos contrato" que o Luiz pediu. */}
+        <div className="border-t border-gray-100 pt-3">
+          <label className="block text-[10px] font-medium text-gray-500 mb-2 uppercase tracking-wide">
+            Origem das moléculas — vale para a busca no PNCP e para a lista abaixo
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {FONTES_VARREDURA.map(({ id, rot, dica }) => {
+              const n = id === 'auto' ? null : contagensFonte[id]
+              const ativo = fonteVarredura === id
+              return (
+                <button key={id} title={dica} onClick={() => setFonteVarredura(id)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition ${
+                    ativo ? 'bg-brand-600 text-white border-brand-600'
+                          : 'bg-white text-gray-600 border-gray-200 hover:border-brand-400'
+                  }`}>
+                  {rot}
+                  {n !== null && n !== undefined && (
+                    <span className={`ml-1.5 ${ativo ? 'opacity-80' : 'text-gray-400'}`}>
+                      {n.toLocaleString('pt-BR')}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-[11px] text-gray-500 mt-2">
+            {fonteVarredura === 'auto' ? (
+              <>Automático: a busca no PNCP usa a lista de prioritários quando ela
+              existe; senão, carteira + REME. <strong>A lista abaixo mostra tudo</strong>,
+              sem recorte por origem.</>
+            ) : (
+              <><strong>{(contagensFonte[fonteVarredura] ?? 0).toLocaleString('pt-BR')}</strong> molécula(s)
+              {filtros.ufs.length
+                ? <> em <strong>{filtros.ufs.join(', ')}</strong></>
+                : ' em todas as UFs'}
+              {' '}— é o que a busca no PNCP vai procurar <strong>e</strong> o recorte da
+              lista abaixo. Volte em &quot;Automático&quot; para ver tudo de novo.</>
+            )}
+            {' '}Cada molécula é uma consulta ao PNCP; digitar um princípio ativo acima
+            tem precedência sobre a origem na busca.
+          </p>
+        </div>
+
+        <div className="flex items-end gap-3 flex-wrap">
+
           <div>
             <label className="block text-[10px] font-medium text-gray-500 mb-1 uppercase tracking-wide"
                    title='Vírgula separa moléculas diferentes (lote). ";" ou "+" junta ativos da mesma combinação — ex.: SACUBITRIL;VALSARTANA é 1 produto.'>
@@ -349,6 +489,26 @@ export default function OportunidadesTab() {
           <p className="text-xs text-emerald-700">
             {varredura.resultado.achados} disputa(s) aberta(s) em {varredura.resultado.moleculas} moléculas
             {varredura.resultado.novas ? ` · ${varredura.resultado.novas} nova(s)` : ''}.
+            {/* Zero sem ressalva é o pior resultado possível nesta aba: quem lê
+                conclui que não há disputa aberta no país, quando pode ser que a
+                rodada tenha parado no meio ou nem consultado parte do catálogo. */}
+            {varredura.resultado.cancelado && (
+              <span className="block mt-1 text-red-700 font-medium">
+                ⚠ A rodada foi INTERROMPIDA antes do fim — o que está na tela é parcial,
+                e o acervo anterior foi preservado de propósito. Rode de novo.
+              </span>
+            )}
+            {varredura.resultado.lista_truncada && (
+              <span className="block mt-1 text-red-700 font-medium">
+                ⚠ Consultou{' '}
+                {varredura.resultado.moleculas_pedidas - varredura.resultado.moleculas_cortadas}{' '}
+                de {varredura.resultado.moleculas_pedidas} substâncias —{' '}
+                <strong>{varredura.resultado.moleculas_cortadas} ficaram de fora</strong>{' '}
+                pelo limite. O corte é alfabético, então some sempre o mesmo fim da lista
+                {varredura.resultado.primeira_cortada
+                  ? `, a partir de "${varredura.resultado.primeira_cortada}"` : ''}.
+              </span>
+            )}
           </p>
         )}
       </div>

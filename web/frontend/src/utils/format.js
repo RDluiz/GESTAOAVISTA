@@ -48,6 +48,62 @@ export function toDate(val) {
   return isNaN(d.getTime()) ? null : d
 }
 
+/**
+ * Data em ISO YYYY-MM-DD no fuso LOCAL.
+ *
+ * NÃO use `new Date().toISOString().slice(0,10)` para data de filtro:
+ * toISOString converte para UTC e, das 21h à meia-noite no Brasil, devolve
+ * AMANHÃ. Era assim que a Auditoria e a importação do Outlook encolhiam a
+ * janela de busca em um dia — sem avisar. Mesma família do DATE('now') que
+ * foi corrigido no SQL.
+ */
+export function isoLocal(d = new Date()) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const dia = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${dia}`
+}
+
+/** Hoje em ISO YYYY-MM-DD, fuso local. */
+export const hojeISO = () => isoLocal()
+
+/**
+ * Hoje à meia-noite LOCAL, para comparar com datas sem hora.
+ * Comparar uma data pura com `new Date()` (que carrega a hora atual) faz o
+ * contrato que vence HOJE contar como vencido.
+ */
+export function hojeMeiaNoite() {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+
+/* ─── CSV ──────────────────────────────────────────────────────────── */
+
+/** Separador dos CSV do sistema (Excel pt-BR abre ';' direto, sem assistente). */
+export const SEP_CSV = ';'
+
+/**
+ * Escapa um valor para o CSV separado por ';'.
+ *
+ * O ';' TEM de estar na lista. Bug real de 11/09/2026: o escape só protegia
+ * aspas, vírgula e quebra de linha, então um princípio ativo com mais de uma
+ * molécula — "BUDESONIDA;FUMARATO DE FORMOTEROL DI-HIDRATADO" — saía sem aspas,
+ * o Excel quebrava em duas colunas e TODAS as colunas seguintes daquela linha
+ * andavam para a direita. Medido: 676 linhas do Relatório e 3.626 de Contratos
+ * (princípio ativo, validade exigida, processo).
+ *
+ * Use SEMPRE esta função — não escreva um escape local por arquivo, foi assim
+ * que quatro cópias divergiram e duas ficaram erradas.
+ */
+export function escaparCSV(val) {
+  const s = String(val ?? '')
+  return /[";,\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+}
+
+/** Monta uma linha de CSV já escapada. */
+export const linhaCSV = (valores) => valores.map(escaparCSV).join(SEP_CSV)
+
 /* ─── Formatters ───────────────────────────────────────────────────── */
 
 /**

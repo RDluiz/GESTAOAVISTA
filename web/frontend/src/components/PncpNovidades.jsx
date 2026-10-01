@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import DataTable from './DataTable'
 import { getNovidades, marcarLidas, getMonitor } from '../api/pncp'
-import { PNCP_STATUS, fmtDataPncp } from '../utils/pncp'
+import { PNCP_STATUS, fmtDataPncp, chipsDeAchados, corDoStatus } from '../utils/pncp'
 import { fmtBRL } from '../utils/format'
 
 const COLS_NOV = [
@@ -31,6 +31,8 @@ export default function PncpNovidades({ onLidas }) {
   const [naoLidas, setNaoLidas] = useState(true)
   const [cliente, setCliente] = useState('')
   const [marcando, setMarcando] = useState(false)
+  //: Chip de situação ligado ('' = todos). Mesma barra da tela de Contratos.
+  const [chipSituacao, setChipSituacao] = useState('')
 
   function carregar() {
     setLoading(true); setErro('')
@@ -73,7 +75,23 @@ export default function PncpNovidades({ onLidas }) {
     MODALIDADE:       r.modalidade,
     NUMERO_CONTROLE:  r.numero_controle,
     _link:            r.link,
+    //: status cru — o chip filtra por ele sem depender do texto exibido
+    _status:          r.status,
   })), [novidades])
+
+  /* ─── Chips de situação ────────────────────────────────────────────
+     Os mesmos da tela de Contratos, com uma diferença que a tela precisa
+     dizer: ali a unidade é a LINHA DE CONTRATO, aqui é a NOVIDADE (um
+     registro do PNCP). Um mesmo contrato pode render várias novidades, então
+     os dois números não têm por que bater — foi exatamente essa confusão que
+     custou uma caçada ao Luiz em 11/09/2026. Por isso o rótulo diz
+     "Situação (novidades)" e não "Olho (PNCP)". */
+  const chipsSituacao = useMemo(() => chipsDeAchados(novidades), [novidades])
+
+  const linhasVisiveis = useMemo(() => {
+    if (!chipSituacao) return linhas
+    return linhas.filter(l => corDoStatus(l._status) === chipSituacao)
+  }, [linhas, chipSituacao])
 
   const totalNovidadesOrgaos = orgaos.reduce((a, o) => a + (o.novidades || 0), 0)
 
@@ -157,18 +175,24 @@ export default function PncpNovidades({ onLidas }) {
             <div className="px-6 py-4 border-b flex items-center justify-between">
               <h2 className="font-semibold text-gray-700 flex items-center gap-2">
                 <Bell size={15} className="text-brand-600" />
-                {linhas.length.toLocaleString('pt-BR')} novidade(s)
+                {chipSituacao
+                  ? <>{linhasVisiveis.length.toLocaleString('pt-BR')} de {linhas.length.toLocaleString('pt-BR')} novidade(s)</>
+                  : <>{linhas.length.toLocaleString('pt-BR')} novidade(s)</>}
               </h2>
               <span className="text-xs text-gray-400">Clique numa linha para abrir no PNCP</span>
             </div>
             <DataTable
-              rows={linhas}
+              rows={linhasVisiveis}
               columns={COLS_NOV}
               pageSize={50}
               exportNome="pncp_novidades"
               exportPdf
               onRowClick={row => row._link && window.open(row._link, '_blank', 'noopener')}
               colTipos={{ PRECO_HOMOLOGADO: 'brl' }}
+              chips={chipsSituacao}
+              chipAtivo={chipSituacao}
+              onChip={setChipSituacao}
+              chipsTitulo="Situação (novidades)"
               getRowClass={row => row.STATUS?.includes('Concorrente') ? 'bg-red-50' : ''}
             />
           </div>

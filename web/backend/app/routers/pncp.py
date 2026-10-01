@@ -24,6 +24,9 @@ router = APIRouter(prefix="/api/pncp", tags=["pncp"])
 # ── Estado da varredura em andamento (uma por processo) ──────────────────────
 _estado = {
     "rodando": False,
+    #: Quem disparou. O estado é global do PROCESSO, não por usuário — sem este
+    #: campo, o usuário B via a barra de progresso do A e achava que era dele.
+    "iniciado_por": "",
     "mensagem": "",
     "atual": 0,
     "total": 0,
@@ -207,6 +210,7 @@ def iniciar_varredura_automatica(backend, limite: int = 300, dias: int = 365) ->
             return False
         _estado.update({
             "rodando": True, "mensagem": "Verificação diária…", "atual": 0, "total": 0,
+            "iniciado_por": "(automática)",
             "iniciado_em": datetime.now().isoformat(timespec="seconds"),
             "resultado": None, "erro": "", "automatica": True, "cancelar": False,
         })
@@ -383,7 +387,9 @@ def varrer_pncp(
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
         _estado.update({
             "rodando": True, "mensagem": "Montando lista de alvos…", "atual": 0,
-            "total": 0, "iniciado_em": datetime.now().isoformat(timespec="seconds"),
+            "total": 0, "iniciado_por": str((current_user or {}).get("username")
+                                            or (current_user or {}).get("nome") or ""),
+            "iniciado_em": datetime.now().isoformat(timespec="seconds"),
             "resultado": None, "erro": "", "automatica": False, "cancelar": False,
         })
 
@@ -562,3 +568,92 @@ def cancelar(current_user: dict = Depends(get_current_user)):
         _estado["cancelar"] = True
         _estado["mensagem"] = "Cancelando… aguardando o item atual terminar."
     return {"ok": True, "mensagem": "Cancelamento solicitado."}
+
+
+# ── Vínculos órgão-comprador → órgão-publicador ──────────────────────────────
+# Quem compra de nós não é quem publica no PNCP. A SESA-CE fatura como
+# 07954571000104 e publica como unidade 240001 do ESTADO DO CEARÁ
+# (07954480000179); o pós-filtro comparava os dois CNPJs e descartava tudo —
+# 66% dos órgãos ficaram com zero achado. Ver services/orgao_vinculos.py e
+# docs/MEDICAO_VINCULO_ORGAO.md.
+#
+# A descoberta SUGERE; quem aprova é o humano. Nada entra na varredura sem
+# decisão gravada.
+
+def _vinculos():
+    from services import orgao_vinculos
+    return orgao_vinculos
+
+
+class DecisaoVinculo(BaseModel):
+    aprovado: bool
+
+
+@router.get("/vinculos/sugestoes")
+def vinculos_sugestoes(limite: int = Query(200, ge=1, le=1000),
+                       backend=Depends(get_backend),
+                       current_user: dict = Depends(get_current_user)):
+    """Fila de aprovação: publicadores que podem ser o mesmo comprador."""
+    try:
+        return {"ok": True, "sugestoes": _vinculos().sugestoes_pendentes(backend.db, limite)}
+    except Exception as e:
+        logger.exception("Erro ao listar sugestões de vínculo")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.get("/vinculos/expansoes")
+def vinculos_expansoes(limite: int = Query(100, ge=1, le=500),
+                       backend=Depends(get_backend),
+                       current_user: dict = Depends(get_current_user)):
+    """Vínculos que a regra da UASG canônica criou sozinha.
+
+    Entrar sozinho é a regra combinada; entrar em silêncio, não. Esta lista
+    existe para que uma aprovação errada no passado não se espalhe sem que
+    ninguém veja.
+    """
+    try:
+        return {"ok": True, "expansoes": _vinculos().expansoes_automaticas(backend.db, limite)}
+    except Exception as e:
+        logger.exception("Erro ao listar expansões automáticas")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.post("/vinculos/{vinculo_id}/decidir")
+def vinculo_decidir(vinculo_id: int, corpo: DecisaoVinculo,
+                    backend=Depends(get_backend),
+                    current_user: dict = Depends(require_admin_ou_supervisor)):
+    """Aprova ou rejeita uma sugestão. A rejeição é gravada, nunca apagada —
+    é o que impede a descoberta semanal de ressuscitar o que já foi recusado."""
+    try:
+        r = _vinculos().decidir(backend.db, vinculo_id, bool(corpo.aprovado))
+        if not r.get("ok"):
+            raise HTTPException(status_code=404, detail="Vínculo não encontrado.")
+        return r
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Erro ao decidir vínculo %s", vinculo_id)
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.post("/vinculos/descobrir")
+def vinculos_descobrir(background: BackgroundTasks,
+                       limite_orgaos: int = Query(20, ge=1, le=100),
+                       moleculas: int = Query(3, ge=1, le=10),
+                       backend=Depends(get_backend),
+                       current_user: dict = Depends(require_admin_ou_supervisor)):
+    """Segunda passada nos órgãos cegos: busca sem o CNPJ, só molécula + UF.
+
+    Custo medido: 60 requisições para 10 órgãos × 3 moléculas. Roda em segundo
+    plano e só grava sugestões — não altera `pncp_cruzamentos` nem a varredura.
+    """
+    def _rodar():
+        try:
+            r = _vinculos().descobrir(backend.db, limite_orgaos=limite_orgaos,
+                                      moleculas_por_orgao=moleculas)
+            logger.info("Descoberta de vínculos: %s", r)
+        except Exception:
+            logger.exception("Descoberta de vínculos falhou")
+
+    background.add_task(_rodar)
+    return {"ok": True, "mensagem": f"Descoberta iniciada em {limite_orgaos} órgãos cegos."}

@@ -332,6 +332,10 @@ export default function Layout() {
                 className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition ${isActive ? 'bg-brand-600 text-white' : 'text-brand-100 hover:bg-white/10'}`}>
                 <Link2 size={18} />{showContent && 'Unif. Clientes'}
               </NavLink>
+              <NavLink to="/vinculos-orgao" onClick={() => isMobile && setOpen(false)}
+                className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition ${isActive ? 'bg-brand-600 text-white' : 'text-brand-100 hover:bg-white/10'}`}>
+                <Link2 size={18} />{showContent && 'Vínculos PNCP'}
+              </NavLink>
               <NavLink to="/ajustes" onClick={() => isMobile && setOpen(false)}
                 className={({ isActive }) => `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition ${isActive ? 'bg-brand-600 text-white' : 'text-brand-100 hover:bg-white/10'}`}>
                 <Warehouse size={18} />{showContent && 'Ajustes'}

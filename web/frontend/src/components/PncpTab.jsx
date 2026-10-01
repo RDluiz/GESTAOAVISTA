@@ -542,9 +542,33 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
         )}
         {varredura && !varredura.rodando && varredura.resultado && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-lg px-4 py-3">
-            Varredura concluída — {varredura.resultado.alvos} alvos, {varredura.resultado.achados} achados,{' '}
-            <strong>{varredura.resultado.concorrentes} com concorrente</strong>,{' '}
-            {varredura.resultado.sem_registro} sem registro.
+            Varredura concluída — {(() => {
+            const r = varredura.resultado
+            const hist = (r.concorrentes ?? 0) - (r.concorrentes_posteriores ?? 0)
+            return (<>
+              {r.alvos} alvo(s) consultado(s) · <strong>{r.achados} registro(s)</strong> do PNCP.
+              {r.alvos_com_concorrente > 0 && (
+                <span className="block mt-0.5">
+                  <strong>{r.alvos_com_concorrente} contrato(s) com concorrente depois do seu</strong>
+                  {' '}— é o que pinta o olho vermelho. Use o chip “Ficou com concorrente”.
+                </span>
+              )}
+              {hist > 0 && (
+                <span className="block mt-0.5 opacity-80">
+                  Outros {hist} registro(s) de concorrente são ANTERIORES ao fim do seu
+                  contrato: histórico do órgão, não perda — por isso não pintam.
+                </span>
+              )}
+              {r.alvos_com_concorrente > 0 && (
+                <span className="block mt-0.5 opacity-80">
+                  A tela mostra menos que isso quando a dose/apresentação do edital
+                  não casa com a do seu contrato (fica amarelo) ou quando o filtro de
+                  UF/consultor está ativo.
+                </span>
+              )}
+            </>)
+          })()}
+            <span className="block mt-0.5 opacity-80">{varredura.resultado.sem_registro} alvo(s) sem registro nenhum.</span>
             {varredura.truncado && (
               <span className="block mt-1 text-amber-700">
                 ⚠ Resultado truncado: o teto de páginas foi atingido e parte dos achados

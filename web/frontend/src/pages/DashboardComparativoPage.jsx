@@ -12,7 +12,7 @@ import {
   ResponsiveContainer, Cell, ReferenceLine, ComposedChart,
   Line, Legend,
 } from 'recharts'
-import { parseBRL, fmtBRL, fmtBRLM, fmtNum, fmtVar as fmtPct } from '../utils/format'
+import { parseBRL, fmtBRL, fmtBRLM, fmtNum, fmtVar as fmtPct, escaparCSV, linhaCSV } from '../utils/format'
 
 /* ─── helpers de cor semântica ─────────────────────────────────── */
 function corPct(v) {
@@ -399,7 +399,7 @@ function _num2(v) {
 }
 
 function exportarComparativoCSV(data, cards) {
-  const esc = v => { const s = String(v ?? ''); return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+  const esc = escaparCSV
   const b = lblBaseDe(cards), c = lblCompDe(cards)
   const L = ['﻿']
   L.push('=== DASHBOARD COMPARATIVO DE VENDAS ===')
@@ -419,8 +419,8 @@ function exportarComparativoCSV(data, cards) {
   const tabela = (titulo, rows, cols) => {
     if (!rows || !rows.length) return
     L.push(titulo)
-    L.push(cols.map(esc).join(';'))
-    rows.forEach(r => L.push(cols.map(col => esc(r[col])).join(';')))
+    L.push(linhaCSV(cols))
+    rows.forEach(r => L.push(linhaCSV(cols.map(col => r[col]))))
     L.push('')
   }
   const colsLab  = ['Laboratório', `Valor ${b}`, `Valor ${c}`, 'Var. R$', 'Cresc%']

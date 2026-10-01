@@ -122,6 +122,39 @@ def extrair_dose_mg(texto) -> float | None:
     return max(doses) if doses else None
 
 
+def doses_distintas(texto) -> int:
+    """Quantas doses DIFERENTES o texto declara.
+
+    Serve para decidir se dá para confiar no `objeto` de uma contratação como
+    descrição do produto. O objeto é o texto do edital inteiro: quando ele diz
+    "Abemaciclibe 200 mg comprimido revestido - ATA 98/2025" é o produto; quando
+    lista 150 mg e 200 mg, não dá para saber qual item é qual, e
+    `extrair_dose_mg` devolveria só a maior — casando a linha errada.
+    """
+    s = _limpar(texto)
+    if not s:
+        return 0
+    doses = set()
+    for numero, unidade in re.findall(r"(\d+(?:[.,]\d+)?)\s*(MCG|MG|GR|G)(?![A-Z])", s):
+        limpo = re.sub(r"\.(?=\d{3}\b)", "", numero).replace(",", ".")
+        try:
+            doses.add(float(limpo) * _UNIDADES[unidade])
+        except (ValueError, KeyError):
+            continue
+    return len(doses)
+
+
+def analisar_inequivoco(texto) -> Apresentacao:
+    """Como `analisar`, mas só quando o texto declara UMA dose.
+
+    Com duas ou mais, devolve uma apresentação vazia — preferimos não afirmar
+    nada a afirmar a apresentação errada. É a mesma disciplina de `casar`.
+    """
+    if doses_distintas(texto) != 1:
+        return Apresentacao(None, "", False, str(texto or ""))
+    return analisar(texto)
+
+
 def extrair_forma(texto) -> str:
     """Forma farmacêutica, ou '' quando não reconhecida."""
     s = _limpar(texto)

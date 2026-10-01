@@ -1,3 +1,4 @@
+import { isoLocal, linhaCSV } from '../utils/format'
 import { useState, useRef, useEffect } from 'react'
 import api from '../api/client'
 import { AlertTriangle, RefreshCw, DownloadCloud, Loader2, CheckCircle, X, Search, Mail, EyeOff, Eye, Clock } from 'lucide-react'
@@ -17,7 +18,7 @@ export default function AuditoriaPage() {
   const [mostrarIgnorados, setMostrarIgnorados] = useState(false)
   const [dataLimite, setDataLimite] = useState(() => {
     const d = new Date(); d.setDate(d.getDate() - 15)
-    return d.toISOString().slice(0, 10)
+    return isoLocal(d)   // local, não UTC — ver comentário em utils/format.js
   })
   const dataLimiteTocadaRef = useRef(false)
   const abortRef = useRef(null)
@@ -38,7 +39,9 @@ export default function AuditoriaPage() {
         if (dataLimiteTocadaRef.current) return
         const dias = Number(r.data?.auditoria?.dias) || 15
         const d = new Date(); d.setDate(d.getDate() - dias)
-        setDataLimite(d.toISOString().slice(0, 10))
+        // toISOString devolveria AMANHÃ das 21h à meia-noite: a janela de
+        // auditoria encolhia um dia e o e-mail mais antigo sumia sem aviso.
+        setDataLimite(isoLocal(d))
       })
       .catch(() => {})
 
@@ -158,14 +161,8 @@ export default function AuditoriaPage() {
   function exportarExcel() {
     if (!resultado || resultado === 'ok_vazio' || typeof resultado === 'string') return
     const cols = ['DATA', 'REMETENTE', 'EMPENHO ACHADO', 'ASSUNTO', 'ORIGEM']
-    const escapar = v => {
-      const s = String(v ?? '')
-      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-    }
-    const cabecalho = cols.map(escapar).join(';')
-    const linhas = resultado.dados.map(row =>
-      cols.map(c => escapar(row[c] ?? '')).join(';')
-    )
+    const cabecalho = linhaCSV(cols)
+    const linhas = resultado.dados.map(row => linhaCSV(cols.map(c => row[c] ?? '')))
     const csv = '﻿' + [cabecalho, ...linhas].join('\r\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)

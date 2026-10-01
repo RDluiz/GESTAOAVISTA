@@ -14,7 +14,10 @@ import {
   Compass, RefreshCw, AlertTriangle, Search, Building2,
   Check, CircleDot, LayoutGrid, List, StopCircle, Trash2, FileSpreadsheet, Upload,
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
+// A SheetJS pesa ~400 KB. Importada no topo, ela entrava no chunk da página de
+// Contratos e era baixada por QUEM SÓ QUERIA VER A TABELA DE CONTRATOS. Agora só
+// desce quando o usuário de fato importa ou exporta planilha.
+const carregarXLSX = () => import('xlsx')
 import api from '../api/client'
 import DataTable from './DataTable'
 import { fmtDataPncp, diasAte } from '../utils/pncp'
@@ -176,8 +179,9 @@ export default function ProspeccaoTab() {
     e.target.value = '' // permite reimportar o mesmo arquivo depois
     if (!arquivo) return
     const leitor = new FileReader()
-    leitor.onload = ev => {
+    leitor.onload = async ev => {
       try {
+        const XLSX = await carregarXLSX()
         const wb = XLSX.read(ev.target.result, { type: 'array' })
         const ws = wb.Sheets[wb.SheetNames[0]]
         const linhas = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
@@ -530,6 +534,7 @@ export default function ProspeccaoTab() {
         porMolecula.get(molecula).set(chave, empenhos)
       }
 
+      const XLSX = await carregarXLSX()
       const wb = XLSX.utils.book_new()
       const abasUsadas = new Set()
       for (const [molecula, gruposDaMolecula] of porMolecula) {
@@ -879,6 +884,29 @@ export default function ProspeccaoTab() {
               <span className="block mt-1 text-amber-700">
                 ⚠ Resultado truncado: o teto de páginas foi atingido e parte dos achados
                 não foi baixada. Reduza o número de moléculas ou restrinja as UFs.
+              </span>
+            )}
+            {/* Aviso DIFERENTE do de cima. Aquele diz "não vi tudo desta
+                molécula"; este diz "não olhei estas moléculas". Sem ele a tela
+                dizia "Concluída" com centenas de substâncias nunca consultadas —
+                e o usuário concluía que não havia nada lá fora. */}
+            {varredura.resultado?.lista_truncada && (
+              <span className="block mt-1 text-red-700 font-medium">
+                ⚠ A varredura NÃO cobriu tudo: consultou{' '}
+                {varredura.resultado.moleculas_pedidas - varredura.resultado.moleculas_cortadas}{' '}
+                de {varredura.resultado.moleculas_pedidas} substâncias.{' '}
+                <strong>{varredura.resultado.moleculas_cortadas} ficaram de fora</strong>{' '}
+                pelo limite da varredura — o corte é alfabético, então some sempre o mesmo
+                fim da lista
+                {varredura.resultado.primeira_cortada
+                  ? `, a partir de "${varredura.resultado.primeira_cortada}"` : ''}.
+                {varredura.resultado.exemplos_cortados?.length > 0 && (
+                  <span className="block text-[11px] font-normal opacity-90 mt-0.5">
+                    Não consultadas: {varredura.resultado.exemplos_cortados.join(' · ')}
+                    {varredura.resultado.moleculas_cortadas >
+                      varredura.resultado.exemplos_cortados.length ? ' …' : ''}
+                  </span>
+                )}
               </span>
             )}
           </p>

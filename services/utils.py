@@ -2,7 +2,7 @@
 Funções utilitárias compartilhadas entre os serviços.
 """
 import re
-from datetime import datetime, timedelta
+from datetime import date as _date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -1075,6 +1075,62 @@ def limpar_dados_excel(df: pd.DataFrame) -> pd.DataFrame:
     for col in df.select_dtypes(include="object").columns:
         df[col] = df[col].astype(str).str.strip().replace({"nan": "", "None": "", "NaN": ""})
     return df
+
+
+# -- Numero que o Excel transformou em data -----------------------------------
+#
+# Achado em 11/09/2026: 25 reservas tinham QTD gravada como '1900-01-05 00:00:00'.
+# Nao e dado corrompido ao acaso — e uma celula NUMERICA que alguem formatou como
+# Data na planilha de origem. O Excel guarda numero e formato separados: a
+# quantidade 5 continua sendo 5, mas exibida (e lida pelo pandas) como o 5o dia
+# da era do Excel. Com dtype=str vira a string acima e o valor some do sistema:
+# nao soma, nao filtra, nao aparece — sem nenhum aviso. Uma delas valia
+# R$ 794.604,80 (128 unidades).
+#
+# A volta e exata. O Excel conta dias desde 1899-12-31, com o bug historico do
+# 1900-02-29 que nunca existiu: a partir de marco/1900 a base anda um dia para
+# tras. Conferido nas 25 linhas contra VALOR TOTAL / VALOR UNIT: 25 de 25.
+#
+# So o ano 1900 e tratado — nenhuma data real de 1900 aparece numa coluna de
+# quantidade ou valor, e o teto (366) cobre a faixa util.
+_RX_SERIAL_EXCEL = re.compile(r"^1900-(\d{2})-(\d{2})(?:[ T]00:00:00(?:\.0+)?)?$")
+
+
+def destravar_serial_excel(valor):
+    """'1900-01-05 00:00:00' -> '5'. Devolve o valor intacto se nao for o caso."""
+    texto = str(valor).strip()
+    m = _RX_SERIAL_EXCEL.match(texto)
+    if not m:
+        return valor
+    try:
+        dia = _date(1900, int(m.group(1)), int(m.group(2)))
+    except ValueError:
+        return valor
+    base = _date(1899, 12, 31) if dia < _date(1900, 3, 1) else _date(1899, 12, 30)
+    return str((dia - base).days)
+
+
+#: Colunas onde um "1900-..." e sempre numero disfarcado, nunca data.
+COLUNAS_NUMERICAS_RESERVA = ("QTD", "VALOR UNIT", "VALOR TOTAL", "QTDE", "QUANTIDADE")
+
+
+def destravar_seriais_do_lote(df):
+    """Desfaz a troca numero->data nas colunas numericas de um lote de reservas.
+
+    Devolve (df, quantos_valores_corrigidos). Nao toca em coluna de data.
+    """
+    if df is None or getattr(df, "empty", True):
+        return df, 0
+    corrigidos = 0
+    for col in df.columns:
+        nome = str(col).strip().upper()
+        if nome not in COLUNAS_NUMERICAS_RESERVA:
+            continue
+        antes = df[col].astype(str)
+        depois = antes.map(destravar_serial_excel).astype(str)
+        corrigidos += int((antes != depois).sum())
+        df[col] = depois
+    return df, corrigidos
 
 
 # -- Deduplicacao de reservas (cache_reservas) --------------------------------

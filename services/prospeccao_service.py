@@ -544,14 +544,32 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     alvos = [m for m in (_norm(x) for x in (moleculas or [])) if m and not pa_ignorado(m)]
     if not alvos and fonte != FONTE_DIGITADA:
         alvos = moleculas_de(db, fonte, ufs, limite_moleculas)
+    #: Quantas moléculas a origem tinha ANTES do corte. Sem este número não há
+    #: como dizer ao usuário que a varredura não cobriu o que ele pediu.
+    pedidas = len(alvos)
+    cortadas: list[str] = []
     if alvos and not (moleculas or []):
         # A lista veio da ORIGEM (contratos/prioritários/REME): o limite
         # protege custo/duração da varredura. Lista DIGITADA (ou colada no
-        # campo de princípio ativo) varre TUDO o que veio — cortar aqui
-        # faria a varredura ignorar em silêncio parte do que o usuário
-        # pediu, e o que não for varrido também não será redescoberto
-        # depois (Omalizumabe × limite de 60 na Paraíba, 03/09/2026).
-        alvos = alvos[:int(limite_moleculas or MAX_COMBINACOES)]
+        # campo de princípio ativo) varre TUDO o que veio.
+        #
+        # O CORTE É ALFABÉTICO e NÃO é rodízio: as mesmas moléculas do começo
+        # do alfabeto são varridas toda vez, e a cauda nunca chega a ser vista.
+        # Medido em 10/09/2026 com o limite de 400: contratos 604 (204 fora),
+        # REME 611 (211 fora), prioritários 469 (69 fora).
+        #
+        # Cortar não é o defeito — o defeito era cortar EM SILÊNCIO e ainda
+        # dizer "Concluída". É a mesma família do `silencio_da_fonte`: o
+        # usuário lê "terminou" e conclui que não há nada lá fora. Agora o
+        # corte volta no resultado e a tela precisa mostrá-lo.
+        teto = int(limite_moleculas or MAX_COMBINACOES)
+        if pedidas > teto:
+            cortadas = alvos[teto:]
+            logger.warning(
+                "PROSPECÇÃO: lista da origem '%s' tem %s moléculas e o limite é %s "
+                "— %s NÃO serão varridas (corte alfabético, da %r em diante).",
+                fonte, pedidas, teto, len(cortadas), cortadas[0])
+        alvos = alvos[:teto]
     if not alvos:
         return {"ok": False, "achados": 0,
                 "erro": ("Informe um princípio ativo ou escolha uma origem "
@@ -690,6 +708,14 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
         # motivo — "descartou 1 de 1" sem o quê foi o que escondeu o D1.
         r["descartados_detalhe"] = descartes
     r["moleculas"] = len(alvos)
+    # O corte da LISTA é diferente do `truncado` (que é o teto de páginas de
+    # UMA molécula). Os dois precisam existir separados: um diz "não vi tudo
+    # desta molécula", o outro diz "não olhei estas moléculas".
+    r["moleculas_pedidas"] = pedidas
+    r["moleculas_cortadas"] = len(cortadas)
+    r["lista_truncada"] = bool(cortadas)
+    r["primeira_cortada"] = cortadas[0] if cortadas else ""
+    r["exemplos_cortados"] = cortadas[:8]
     r["ufs"] = ufs
     r["fonte"] = fonte
     r["apenas_abertos"] = bool(apenas_abertos)
@@ -728,6 +754,21 @@ def _moleculas_com_historico(db) -> set[str]:
         conn.close()
 
 
+#: CHAMADA EM UM ÚNICO LUGAR, e a proteção está lá, não aqui:
+#: `scripts/revarrer_prospeccao.py:202` só chama isto **depois** de
+#: `if r.get("achados", 0) > 0` — ou seja, a limpeza só acontece quando a
+#: molécula DE FATO achou alguma coisa naquela rodada. É o que impede a
+#: armadilha central deste projeto: uma molécula que volta vazia por
+#: instabilidade da API (existe `abortar_apos` justamente por isso) teria o
+#: histórico apagado como se tivesse sumido da fonte — "não vi" virando "não
+#: existe", com DELETE (ver `silencio_da_fonte`).
+#:
+#: Quem for ligar isto em OUTRO lugar precisa repetir a mesma guarda. O teste
+#: `test_limpar_orfas_so_roda_apos_achado` existe para cobrar isso.
+#:
+#: Tamanho do que ela limpa, medido em 11/09/2026: das 620 linhas da
+#: prospecção, todas frescas (varridas nas últimas 24h) e só 29 com publicação
+#: fora da janela de 730 dias.
 def limpar_orfas_molecula(db, molecula: str, dias: int = 730,
                           desde: str | None = None) -> int:
     """Remove as linhas órfãs de UMA molécula — as que a varredura atual não
