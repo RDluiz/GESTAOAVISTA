@@ -21,8 +21,14 @@ comentário por quê. Se não foi, você acabou de evitar um bug em produção.
 Os valores esperados aqui foram obtidos EXECUTANDO as funções contra o código
 atual, nunca escritos de cabeça. Se você adicionar casos, faça o mesmo.
 """
+import os
 import sys
+import tempfile
 import warnings
+
+# Os testes NÃO escrevem na pasta logs/ de produção (01/10/2026): sem isto,
+# cada rodada do pytest gravava no log do dia do sistema real.
+os.environ.setdefault("ONCOPROD_LOG_DIR", tempfile.mkdtemp(prefix="oncoprod_logs_teste_"))
 from pathlib import Path
 
 import pandas as pd

@@ -2,6 +2,7 @@
 Serviço centralizado de logging para o sistema GESTÃO A VISTA.
 """
 import logging
+import os
 import sys
 import threading
 from datetime import datetime, timedelta
@@ -38,6 +39,26 @@ def _limpar_logs_antigos(log_dir: Path, dias_manter: int = 30):
         pass
 
 
+# Prefixos dos loggers do PRÓPRIO sistema — entram no log a partir de INFO.
+# Qualquer outro (bibliotecas) só a partir de WARNING, para não afogar o
+# arquivo com o INFO do uvicorn/httpx.
+PREFIXOS_SISTEMA = ("oncoprod", "services", "app", "database", "backup_auto",
+                    "parsers_service", "statistics_service", "audit_gate",
+                    "logger_service", "pncp_api", "__main__")
+
+
+def eh_logger_do_sistema(nome: str) -> bool:
+    n = (nome or "").lower()
+    return any(n == p or n.startswith(p + ".") for p in PREFIXOS_SISTEMA)
+
+
+class _FiltroSistema(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.WARNING:
+            return True
+        return eh_logger_do_sistema(record.name)
+
+
 class LoggerService:
     """Serviço centralizado de logging para o sistema."""
 
@@ -64,8 +85,12 @@ class LoggerService:
         return cls._instance
 
     def _setup(self):
-        self.log_dir = _get_runtime_dir() / "logs"
-        self.log_dir.mkdir(exist_ok=True)
+        # ONCOPROD_LOG_DIR permite desviar os logs (a suíte de testes usa isso
+        # para NÃO escrever na pasta logs/ de produção — até 01/10/2026 cada
+        # rodada do pytest gravava "Logging Inicializado" no log do dia).
+        dir_env = os.environ.get("ONCOPROD_LOG_DIR", "").strip()
+        self.log_dir = Path(dir_env) if dir_env else _get_runtime_dir() / "logs"
+        self.log_dir.mkdir(parents=True, exist_ok=True)
 
         # Limpa logs antigos (>30 dias) uma vez por dia
         _limpar_logs_antigos(self.log_dir, dias_manter=30)
@@ -74,20 +99,33 @@ class LoggerService:
         self.logger = logging.getLogger("Oncoprod")
         self.logger.setLevel(logging.INFO)
 
-        # Evita duplicação de handlers se o LoggerService for re-criado
+        # LOG CEGO (corrigido em 01/10/2026): os handlers ficavam só no logger
+        # "Oncoprod" (O maiúsculo). O sistema inteiro loga em "oncoprod.*"
+        # (minúsculo) e em getLogger(__name__) ("services.pncp_service",
+        # "app.routers..."), que NÃO são filhos de "Oncoprod" — nomes de logger
+        # diferenciam maiúsculas. Resultado: nenhum WARNING/ERROR dos serviços
+        # (data suspeita, lista truncada, Excel serial, falha de backup)
+        # chegava ao arquivo; os logs de setembro só tinham esta linha de
+        # inicialização. Agora os handlers ficam na RAIZ, com um filtro:
+        # loggers do sistema entram a partir de INFO, os de terceiros
+        # (uvicorn, httpx...) só a partir de WARNING.
         if not LoggerService._handlers_setup:
             fmt = logging.Formatter('%(asctime)s | %(levelname)-8s | %(name)s - %(message)s')
+            filtro = _FiltroSistema()
 
-            # File handler (substitui o arquivo a cada inicialização para evitar crescimento infinito)
             fh = logging.FileHandler(self.log_file, encoding='utf-8', mode='a')
             fh.setFormatter(fmt)
+            fh.addFilter(filtro)
 
-            # Stream handler (console)
             sh = logging.StreamHandler(sys.stdout)
             sh.setFormatter(fmt)
+            sh.addFilter(filtro)
 
-            self.logger.addHandler(fh)
-            self.logger.addHandler(sh)
+            raiz = logging.getLogger()
+            if raiz.level > logging.INFO or raiz.level == logging.NOTSET:
+                raiz.setLevel(logging.INFO)
+            raiz.addHandler(fh)
+            raiz.addHandler(sh)
             LoggerService._handlers_setup = True
 
         self.logger.info("Sistema de Logging Inicializado.")
