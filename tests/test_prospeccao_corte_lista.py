@@ -91,3 +91,42 @@ def test_a_mensagem_de_conclusao_avisa_o_corte():
               "routers" / "prospeccao.py").read_text(encoding="utf-8")
     assert "Concluída PARCIALMENTE" in router
     assert "moleculas_cortadas" in router
+
+
+# ── 01/10/2026 ───────────────────────────────────────────────────────────────
+# 1) O aviso de corte NUNCA disparava em produção: `varrer` passava o limite
+#    para `moleculas_de`, que já devolvia a lista cortada — `pedidas` saía igual
+#    ao limite. O mock acima (`nomes[:limite]`) reproduz o comportamento real
+#    de `moleculas_de`, então estes testes pegariam o defeito.
+# 2) Decisão do Luiz: sem limite informado, a origem é varrida INTEIRA.
+
+def _preparar(monkeypatch):
+    monkeypatch.setattr(ps, "verificar_saude_busca", lambda db: {"ok": True})
+    monkeypatch.setattr(ps, "PNCP_DISPONIVEL", True)
+    monkeypatch.setattr(ps, "_carteira", lambda db: (set(), set()))
+    monkeypatch.setattr(ps, "tokens_nossos", lambda db: ())
+    monkeypatch.setattr(ps, "raizes_nossas", lambda db: ())
+    monkeypatch.setattr(ps, "_cliente", lambda db=None: (_ for _ in ()).throw(
+        RuntimeError("parar depois do corte")))
+
+
+def test_limite_explicito_reporta_o_corte_real(db_vazio, monkeypatch, moleculas_falsas, caplog):
+    _preparar(monkeypatch)
+    with caplog.at_level("WARNING"), pytest.raises(RuntimeError):
+        ps.varrer(db_vazio, moleculas=None, fonte="contratos", limite_moleculas=400)
+    aviso = [r.getMessage() for r in caplog.records if "NÃO serão varridas" in r.getMessage()]
+    assert aviso, "o corte de 604 -> 400 tem de ser avisado"
+    assert "604" in aviso[0] and "204" in aviso[0]
+
+
+@pytest.mark.parametrize("limite", [None, 0])
+def test_sem_limite_varre_a_origem_inteira(db_vazio, monkeypatch, moleculas_falsas, caplog, limite):
+    _preparar(monkeypatch)
+    with caplog.at_level("WARNING"), pytest.raises(RuntimeError):
+        ps.varrer(db_vazio, moleculas=None, fonte="contratos", limite_moleculas=limite)
+    assert not [r for r in caplog.records if "NÃO serão varridas" in r.getMessage()]
+
+
+def test_router_nasce_sem_teto():
+    from app.routers.prospeccao import VarrerRequest
+    assert VarrerRequest().limite_moleculas is None

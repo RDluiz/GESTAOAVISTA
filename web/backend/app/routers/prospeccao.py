@@ -172,9 +172,11 @@ class VarrerRequest(BaseModel):
     #  com centenas de moléculas.
     apenas_abertos: bool = False
     #: Teto para listas vindas da ORIGEM (contratos/prioritários/REME).
-    #  Moléculas DIGITADAS ignoram este limite (varrem todas). 400 cobre a
-    #  carteira quase toda; 60 deixava ~90% da carteira fora (Omalizumabe-PB).
-    limite_moleculas: int = 400
+    #  None/0 = SEM TETO, varre a origem inteira — decisão do Luiz em
+    #  01/10/2026 (o teto de 400 deixava ~204 moléculas, R$ 12,3 bi, sempre
+    #  de fora, entre elas Nusinersena e Pembrolizumabe). Moléculas DIGITADAS
+    #  nunca são cortadas.
+    limite_moleculas: int | None = None
 
 
 @router.get("/status")

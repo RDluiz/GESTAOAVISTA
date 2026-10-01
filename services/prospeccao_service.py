@@ -484,7 +484,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
            categorias=CATEGORIAS_PADRAO, dias: int = 730,
            incluir_vencedor: bool = True, estrito: bool = False,
            fonte: str = FONTE_DIGITADA, apenas_abertos: bool = False,
-           limite_moleculas: int = MAX_COMBINACOES, progresso=None,
+           limite_moleculas: int | None = None, progresso=None,
            cancelado=None,
            com_historico: set[str] | None = None,
            abortar_apos: int = 2,
@@ -501,10 +501,10 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     IGNORADOS (buscar_em_aberto só usa `status=recebendo_proposta` e
     `tipos_documento="edital"`); a tela desabilita o seletor de período (U1).
 
-    `limite_moleculas` corta a lista de moléculas em ordem ALFABÉTICA
-    (`sorted(limpo)[:limite]` em `moleculas_de`). Com limite menor que o total,
-    só o início do alfabeto é varrido — não é rodízio (U4, ponto fixo
-    conhecido).
+    `limite_moleculas`: None/0 = SEM TETO, varre a lista inteira da origem
+    (decisão do Luiz, 01/10/2026 — antes o teto de 400 deixava ~204 moléculas,
+    R$ 12,3 bi em contratos, sempre de fora). Com um número, corta em ordem
+    ALFABÉTICA e o corte é reportado no resultado.
 
     `estrito` liga a conferência item a item: mais lento, mas descarta o edital
     que a busca trouxe por relevância difusa sem citar a molécula em item algum.
@@ -543,7 +543,12 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
 
     alvos = [m for m in (_norm(x) for x in (moleculas or [])) if m and not pa_ignorado(m)]
     if not alvos and fonte != FONTE_DIGITADA:
-        alvos = moleculas_de(db, fonte, ufs, limite_moleculas)
+        # A origem vem INTEIRA; o corte (se houver) é feito abaixo, onde é
+        # contado e reportado. ATÉ 01/10/2026 o limite era passado para
+        # `moleculas_de`, que já devolvia a lista cortada — `pedidas` saía igual
+        # ao limite e o aviso de "Concluída PARCIALMENTE" NUNCA disparava em
+        # produção: o conserto de 10/09 só funcionava no teste (que mockava).
+        alvos = moleculas_de(db, fonte, ufs, limite=10**9)
     #: Quantas moléculas a origem tinha ANTES do corte. Sem este número não há
     #: como dizer ao usuário que a varredura não cobriu o que ele pediu.
     pedidas = len(alvos)
@@ -562,7 +567,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
         # dizer "Concluída". É a mesma família do `silencio_da_fonte`: o
         # usuário lê "terminou" e conclui que não há nada lá fora. Agora o
         # corte volta no resultado e a tela precisa mostrá-lo.
-        teto = int(limite_moleculas or MAX_COMBINACOES)
+        teto = int(limite_moleculas) if limite_moleculas and int(limite_moleculas) > 0 else pedidas
         if pedidas > teto:
             cortadas = alvos[teto:]
             logger.warning(

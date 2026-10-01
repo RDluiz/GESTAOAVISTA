@@ -111,7 +111,7 @@ export default function ProspeccaoTab() {
   const [visao, setVisao] = useState('orgaos')
   const [busca, setBusca] = useState({
     molecula: '', ufs: [], dias: 730, estrito: false,
-    fonte: 'digitada', apenas_abertos: false, limite_moleculas: 400,
+    fonte: 'digitada', apenas_abertos: false, limite_moleculas: '',
   })
   const [contagens, setContagens] = useState({})
   const [limpando, setLimpando] = useState(false)
@@ -297,7 +297,8 @@ export default function ProspeccaoTab() {
       moleculas, fonte: busca.fonte, ufs: busca.ufs,
       dias: Number(busca.dias) || 730, estrito: busca.estrito,
       apenas_abertos: busca.apenas_abertos,
-      limite_moleculas: Number(busca.limite_moleculas) || 400,
+      // vazio = todas (decisão de 01/10/2026: a origem é varrida inteira)
+      limite_moleculas: Number(busca.limite_moleculas) > 0 ? Number(busca.limite_moleculas) : null,
     })
       .then(() => {
         setVarredura({ rodando: true, mensagem: 'Iniciando…', atual: 0, total: 0 })
@@ -791,7 +792,7 @@ export default function ProspeccaoTab() {
             {busca.fonte !== 'digitada' && (
               <div className="flex items-center gap-2">
                 <label className="text-[10px] text-gray-500 uppercase tracking-wide">Máx.</label>
-                <input type="number" min={1} max={1000} value={busca.limite_moleculas}
+                <input type="number" min={1} value={busca.limite_moleculas} placeholder="todas" title="Vazio = varre todas as moléculas da origem"
                   onChange={e => setBusca(b => ({ ...b, limite_moleculas: e.target.value }))}
                   className="w-20 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
               </div>
@@ -800,7 +801,7 @@ export default function ProspeccaoTab() {
 
           {busca.fonte !== 'digitada' && (
             <p className="text-[11px] text-gray-500 mt-2">
-              Vai varrer até <strong>{Math.min(Number(busca.limite_moleculas) || 400, contagens[busca.fonte] ?? 0).toLocaleString('pt-BR')}</strong>{' '}
+              Vai varrer {Number(busca.limite_moleculas) > 0 ? 'até ' : 'todas as '}<strong>{(Number(busca.limite_moleculas) > 0 ? Math.min(Number(busca.limite_moleculas), contagens[busca.fonte] ?? 0) : (contagens[busca.fonte] ?? 0)).toLocaleString('pt-BR')}</strong>{' '}
               molécula(s) de <strong>{FONTES.find(f => f.id === busca.fonte)?.rot.toLowerCase()}</strong>
               {busca.ufs.length ? <> em <strong>{busca.ufs.join(', ')}</strong></> : ' em todas as UFs'}.
               {!busca.apenas_abertos && (
