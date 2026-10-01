@@ -930,6 +930,42 @@ function montarChips(mesesPerda) {
   ]
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   RENDER EM LOTES (01/10/2026)
+   A Inadimplência tem ~4.250 linhas × ~15 colunas. Renderizar tudo de uma
+   vez (e re-renderizar a cada clique de checkbox) travava a tela. Mostra
+   os primeiros PASSO_RENDER e o usuário pede mais. Totais/KPIs não mudam:
+   vêm do servidor. "Selecionar todos" continua selecionando TODAS as linhas.
+   ═══════════════════════════════════════════════════════════════ */
+const PASSO_RENDER = 200
+
+function useRenderEmLotes(rows, passo = PASSO_RENDER) {
+  const [limite, setLimite] = useState(passo)
+  useEffect(() => { setLimite(passo) }, [rows, passo])
+  const visiveis = useMemo(() => rows.slice(0, limite), [rows, limite])
+  return {
+    visiveis,
+    restantes: Math.max(0, rows.length - limite),
+    mostrarMais: () => setLimite(l => l + passo * 5),
+    mostrarTodos: () => setLimite(Number.MAX_SAFE_INTEGER),
+  }
+}
+
+function BarraMostrarMais({ lote, total }) {
+  if (!lote.restantes) return null
+  return (
+    <div className="flex items-center justify-center gap-4 text-xs text-gray-500 py-2">
+      <span>Exibindo {total - lote.restantes} de {total}</span>
+      <button onClick={lote.mostrarMais} className="px-3 py-1 rounded-lg border border-gray-300 hover:bg-gray-50 text-brand-600">
+        Mostrar mais {Math.min(lote.restantes, PASSO_RENDER * 5)}
+      </button>
+      <button onClick={lote.mostrarTodos} className="underline hover:text-brand-600" title="Pode ficar lento com milhares de linhas">
+        Mostrar todos
+      </button>
+    </div>
+  )
+}
+
 function VisaoInadimplencia({ mostrarMsg }) {
   const { consultor: consultorSalvo } = useConsultor()
   const [rows, setRows] = useState([])
@@ -939,6 +975,11 @@ function VisaoInadimplencia({ mostrarMsg }) {
   const [filtros, setFiltros] = usePersistedState('titulos_inad_filtros', { busca: '', consultor: consultorSalvo || '', cliente: '', uf: '' })
   const [hasData, setHasData] = useState(false)
   const [selecionados, setSelecionados] = useState([])
+  // Desempenho (01/10/2026): Set para o "está marcado?" (antes includes() no
+  // array — com "Selecionar todos" eram milhões de comparações por render) e
+  // render em lotes (antes as ~4.250 linhas iam de uma vez para o DOM).
+  const selSet = useMemo(() => new Set(selecionados), [selecionados])
+  const lote = useRenderEmLotes(rows)
   const fileRef = useRef(null)
 
   // Filtros específicos da Inadimplência
@@ -1219,14 +1260,14 @@ function VisaoInadimplencia({ mostrarMsg }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {rows.map((row, i) => {
+                {lote.visiveis.map((row, i) => {
                   const key = row.cliente + row.titulo
                   const temPerda = parseFloat(row.perda) > 0
                   const temRecuperacao = parseFloat(row.recuperacao) > 0
                   return (
                     <tr key={key || i} className={`hover:bg-brand-50 transition-colors ${temPerda ? 'bg-red-50/30' : temRecuperacao ? 'bg-emerald-50/30' : ''}`}>
                       <td className="px-4 py-2.5">
-                        <input type="checkbox" checked={selecionados.includes(key)}
+                        <input type="checkbox" checked={selSet.has(key)}
                           onChange={() => setSelecionados(p => p.includes(key) ? p.filter(x => x !== key) : [...p, key])}
                           className="w-4 h-4 accent-brand-600 cursor-pointer" />
                       </td>
@@ -1252,6 +1293,7 @@ function VisaoInadimplencia({ mostrarMsg }) {
               </tbody>
             </table>
           </div>
+          <BarraMostrarMais lote={lote} total={rows.length} />
         </>
       )}
 
@@ -1322,6 +1364,11 @@ function VisaoRisco({ mostrarMsg }) {
   const [zona, setZona] = usePersistedState('titulos_risco_zona', '')
   const [opcoesConsultor, setOpcoesConsultor] = useState([])
   const [selecionados, setSelecionados] = useState([])
+  // Desempenho (01/10/2026): Set para o "está marcado?" (antes includes() no
+  // array — com "Selecionar todos" eram milhões de comparações por render) e
+  // render em lotes (antes as ~4.250 linhas iam de uma vez para o DOM).
+  const selSet = useMemo(() => new Set(selecionados), [selecionados])
+  const lote = useRenderEmLotes(rows)
   const [obsInadRow, setObsInadRow] = useState(null)
   const [obsCache, setObsCache] = useState({})
   const [notifOpen, setNotifOpen] = useState(false)
@@ -1495,13 +1542,13 @@ function VisaoRisco({ mostrarMsg }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {rows.map((row, i) => {
+                {lote.visiveis.map((row, i) => {
                   const key = row.cod_sap + row.titulo
                   const cfg = ZONAS_RISCO.find(z => z.key === row.zona)
                   return (
                     <tr key={key || i} className={`hover:bg-brand-50 transition-colors ${cfg?.linha || ''}`}>
                       <td className="px-4 py-2.5">
-                        <input type="checkbox" checked={selecionados.includes(key)}
+                        <input type="checkbox" checked={selSet.has(key)}
                           onChange={() => setSelecionados(p => p.includes(key) ? p.filter(x => x !== key) : [...p, key])}
                           className="w-4 h-4 accent-brand-600 cursor-pointer" />
                       </td>
@@ -1531,6 +1578,7 @@ function VisaoRisco({ mostrarMsg }) {
               </tbody>
             </table>
           </div>
+          <BarraMostrarMais lote={lote} total={rows.length} />
         </>
       )}
 

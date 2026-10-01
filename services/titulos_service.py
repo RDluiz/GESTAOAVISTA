@@ -3,6 +3,7 @@ Serviço de Títulos em Aberto.
 Importa titulos_vencidos.csv da pasta Job Diário, detecta pagamentos
 automáticos (títulos que desapareceram da lista) e prepara emails de cobrança.
 """
+import functools
 import logging
 import os
 from datetime import datetime
@@ -119,8 +120,18 @@ def _fmt_date(v) -> str:
 
     Aceita: YYYY-MM-DD, YYYY-MM-DD HH:MM:SS, DD/MM/AAAA, etc.
     Retorna string vazia se não conseguir parsear.
+
+    PERFORMANCE (01/10/2026): é chamada linha a linha via `.apply` — 8.444
+    vezes por abertura da Inadimplência — e cada `pd.to_datetime` escalar
+    custa ~0,4 ms (adivinha o formato). Era 97% dos ~2-4 s da tela. As datas
+    se repetem muito, então o resultado é memorizado por texto
+    (`_fmt_date_txt`); a saída é idêntica à de antes.
     """
-    s = str(v).strip()
+    return _fmt_date_txt(str(v).strip())
+
+
+@functools.lru_cache(maxsize=65536)
+def _fmt_date_txt(s: str) -> str:
     if not s or s.lower() in ("nan", "none", "", "nat"):
         return ""
     try:
