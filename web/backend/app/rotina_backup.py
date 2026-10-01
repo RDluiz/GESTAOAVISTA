@@ -40,7 +40,11 @@ def iniciar_backup_diario(backend, manter: int = 14) -> bool:
                 sys.path.insert(0, str(raiz))
             import backup_auto
             ok = backup_auto.rodar(manter=manter)
-            if ok is False:
+            # `rodar` devolve 0 (sucesso) ou 1 (falha) — código de saída de
+            # script, não booleano. O teste antigo era `ok is False`, e 1 NÃO
+            # é False: um backup que falhava marcava o dia como feito, que é
+            # exatamente a mentira que esta rotina existe para evitar.
+            if ok is False or ok != 0:
                 logger.error("BACKUP DIÁRIO FALHOU — o dia NÃO foi marcado; "
                              "o próximo boot tenta de novo.")
                 return

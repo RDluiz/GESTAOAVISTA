@@ -75,6 +75,88 @@ def backup_sqlite_consistente(origem: Path, destino: Path) -> bool:
         src.close()
 
 
+
+# Código-fonte no backup — ADICIONADO em 01/10/2026. O repositório não tem
+# remote e o zip levava só os bancos: em 01/10 havia 3 semanas de trabalho
+# (~1.500 linhas) que existiam APENAS no working tree deste disco. Agora cada
+# backup leva também o código (inclusive o que ainda não foi commitado) e,
+# se o git estiver no PATH, um `git bundle` com o histórico inteiro.
+# Falha aqui NÃO derruba o backup dos bancos — só avisa.
+PASTAS_CODIGO = ["services", "web/backend", "web/frontend/src", "tests",
+                 "scripts", "docs", "config"]
+EXT_CODIGO = {".py", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".json",
+              ".md", ".ini", ".cfg", ".toml", ".txt", ".sql", ".bat", ".ps1"}
+ARQS_RAIZ_CODIGO = [".gitignore", ".gitattributes", ".env.example", "pytest.ini",
+                    "requirements-dev.txt", "requirements-lock.txt",
+                    "web/frontend/package.json", "web/frontend/package-lock.json",
+                    "web/frontend/vite.config.js", "web/frontend/index.html",
+                    "web/frontend/tailwind.config.js", "web/frontend/postcss.config.js"]
+IGNORAR_PARTES = {"node_modules", "dist", "__pycache__", ".pytest_cache", ".git"}
+LIMITE_ARQ_CODIGO = 2 * 1024 * 1024  # arquivo de código > 2 MB é dado, não código
+
+
+def arquivos_de_codigo(raiz: Path = None):
+    raiz = raiz or RAIZ
+    vistos = set()
+    for p in sorted(raiz.glob("*.py")):
+        vistos.add(p)
+    for rel in ARQS_RAIZ_CODIGO:
+        p = raiz / rel
+        if p.is_file():
+            vistos.add(p)
+    for pasta in PASTAS_CODIGO:
+        base = raiz / pasta
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in EXT_CODIGO:
+                continue
+            if IGNORAR_PARTES.intersection(p.relative_to(raiz).parts):
+                continue
+            try:
+                if p.stat().st_size > LIMITE_ARQ_CODIGO:
+                    continue
+            except OSError:
+                continue
+            vistos.add(p)
+    return sorted(vistos)
+
+
+def embalar_codigo(zf, raiz: Path = None) -> int:
+    raiz = raiz or RAIZ
+    n = 0
+    for p in arquivos_de_codigo(raiz):
+        try:
+            zf.write(p, arcname="codigo/" + p.relative_to(raiz).as_posix())
+            n += 1
+        except Exception as e:
+            print(f"[AVISO] código: não embalei {p.name}: {e}")
+    # Histórico do git (opcional): só se o git existir e o repo estiver lá.
+    if (raiz / ".git").exists():
+        import subprocess
+        import tempfile
+        tmpdir = Path(tempfile.mkdtemp(prefix="bkp_git_"))
+        bundle = tmpdir / "repo.bundle"
+        try:
+            r = subprocess.run(["git", "-C", str(raiz), "bundle", "create",
+                                str(bundle), "--all"],
+                               capture_output=True, timeout=120)
+            if r.returncode == 0 and bundle.exists():
+                zf.write(bundle, arcname="codigo/repo.bundle")
+            else:
+                print("[AVISO] git bundle não gerado (git ausente ou erro) — "
+                      "o código atual foi embalado mesmo assim")
+        except Exception as e:
+            print(f"[AVISO] git bundle não gerado: {e}")
+        finally:
+            try:
+                bundle.unlink(missing_ok=True)
+                tmpdir.rmdir()
+            except Exception:
+                pass
+    return n
+
+
 def rotacionar(manter: int):
     backups = sorted(PASTA_BACKUP.glob("backup_*.zip")) if PASTA_BACKUP.exists() else []
     while len(backups) > manter:
@@ -116,6 +198,12 @@ def rodar(manter: int = 14):
             else:
                 zf.write(origem, arcname=nome)
             print(f"[OK] {nome}")
+
+        try:
+            n_cod = embalar_codigo(zf)
+            print(f"[OK] código: {n_cod} arquivos")
+        except Exception as e:
+            print(f"[AVISO] código não embalado: {e}")
 
     if not ok_total:
         zip_path.unlink(missing_ok=True)
