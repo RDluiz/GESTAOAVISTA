@@ -111,6 +111,10 @@ CAMPOS_INFO_CONTRATO = frozenset([
 ])
 
 
+# Serializa salvar_dataframe no processo (ver comentário lá — cache em dobro).
+_LOCK_SALVAR_DATAFRAME = threading.Lock()
+
+
 class DatabaseManager:
     def __init__(self, db_path="dados.db"):
         self.db_path = str(self._resolve_db_path(db_path))
@@ -3029,12 +3033,31 @@ class DatabaseManager:
         if nome_lower not in TABELAS_PERMITIDAS:
             return False, f"Tabela '{nome_tabela}' nao permitida para cache."
         try:
-            with self._conn_scope() as conn:
-                df_save = df.copy()
-                for col in df_save.columns:
-                    if df_save[col].dtype == 'object':
-                        df_save[col] = df_save[col].apply(lambda x: str(x) if x is not None and not pd.isna(x) else None)
-                df_save.to_sql(nome_lower, conn, if_exists='replace', index=False)
+            df_save = df.copy()
+            for col in df_save.columns:
+                if df_save[col].dtype == 'object':
+                    df_save[col] = df_save[col].apply(lambda x: str(x) if x is not None and not pd.isna(x) else None)
+            # CACHE DUPLICADO (corrigido em 01/10/2026): `to_sql(replace)` faz
+            # DROP + CREATE + INSERT em passos separados. Duas gravações ao
+            # mesmo tempo (duas abas abrindo o Relatório logo depois de uma
+            # importação, cada uma com "cache miss") se intercalavam: B
+            # recriava a tabela, A e B inseriam nela — e o cache ficava com
+            # TODAS as linhas em dobro. Medido: cache_relatorio_final com
+            # 25.820 linhas = exatamente 2 × 12.910 de um processamento limpo;
+            # as 555 reservas atuais apareciam duas vezes cada.
+            # Evidência no próprio cache: as cópias estavam INTERCALADAS (rowid
+            # da 2ª cópia começava em 5.648, no meio da 1ª) — dois INSERTs na
+            # mesma tabela ao mesmo tempo.
+            # Agora: lock no processo + cada gravação escreve na SUA tabela
+            # temporária e troca pela definitiva na MESMA transação (quem lê
+            # nunca vê meia tabela, e duas gravações nunca se misturam).
+            with _LOCK_SALVAR_DATAFRAME:
+                with self._conn_scope() as conn:
+                    # nome único: nem outro PROCESSO compartilha a tabela temporária
+                    tmp = f"{nome_lower}__novo_{os.getpid()}_{threading.get_ident()}"
+                    df_save.to_sql(tmp, conn, if_exists='replace', index=False)
+                    conn.execute(f"DROP TABLE IF EXISTS [{nome_lower}]")
+                    conn.execute(f"ALTER TABLE [{tmp}] RENAME TO [{nome_lower}]")
             return True, f"Tabela '{nome_lower}' salva com sucesso."
         except Exception as e:
             return False, f"Erro ao salvar tabela: {e}"

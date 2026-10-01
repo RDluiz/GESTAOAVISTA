@@ -42,6 +42,16 @@ class RelatorioService:
 
                 if sig_atual == sig_anterior:
                     df_cache = self.db.carregar_dataframe("cache_relatorio_final")
+                    # Conferência de tamanho (01/10/2026): o cache chegou a ficar
+                    # com todas as linhas em dobro (gravação concorrente — ver
+                    # database.salvar_dataframe). Se o número de linhas não bate
+                    # com o que foi gravado, é cache corrompido: reprocessa.
+                    linhas_gravadas = self.db.get_meta("relatorio_cache_linhas", "")
+                    if not df_cache.empty and linhas_gravadas != str(len(df_cache)):
+                        logging.getLogger(__name__).warning(
+                            "Relatório: cache com %s linhas, gravado com %r — "
+                            "descartado e reprocessado.", len(df_cache), linhas_gravadas)
+                        df_cache = df_cache.iloc[0:0]
                     if not df_cache.empty:
                         logging.getLogger(__name__).info(f"Relatório: cache hit ({len(df_cache)} linhas)")
                         return df_cache, None
@@ -383,8 +393,10 @@ class RelatorioService:
                 meta_con = self.db.get_meta("contratos_ultima_importacao", "")
                 meta_vendas = self.db.get_meta("vendas_ultima_importacao", "")
                 sig = f"R:{meta_res}|C:{meta_con}|V:{meta_vendas}"
-                self.db.salvar_dataframe(df_final, "cache_relatorio_final")
-                self.db.set_meta("relatorio_cache_sig", sig)
+                ok_salvo, _msg = self.db.salvar_dataframe(df_final, "cache_relatorio_final")
+                if ok_salvo:
+                    self.db.set_meta("relatorio_cache_linhas", str(len(df_final)))
+                    self.db.set_meta("relatorio_cache_sig", sig)
                 logging.getLogger(__name__).info(f"Relatório: cache salvo ({len(df_final)} linhas)")
             except Exception as e:
                 logging.getLogger(__name__).warning(f"Falha ao salvar cache do relatório: {e}")
