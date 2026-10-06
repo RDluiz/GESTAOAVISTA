@@ -66,6 +66,9 @@ class _TTLCache:
             self._store.clear()
             if count > 0:
                 logger.info(f"Cache limpo: {count} entradas removidas.")
+        # Avisa os outros processos da API (PLANO_ESCALA_100, etapa 3).
+        from app.versao_dados import avisar
+        avisar("cache TTL")
         return count
 
     def ttl(self, seconds: int = 300):

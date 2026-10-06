@@ -29,6 +29,10 @@ import warnings
 # Os testes NÃO escrevem na pasta logs/ de produção (01/10/2026): sem isto,
 # cada rodada do pytest gravava no log do dia do sistema real.
 os.environ.setdefault("ONCOPROD_LOG_DIR", tempfile.mkdtemp(prefix="oncoprod_logs_teste_"))
+# Nem no dados.db de produção (06/10/2026): `app.versao_dados.avisar()` grava
+# um contador no app_meta sempre que um cache é invalidado. Desligado na
+# suíte; tests/test_versao_dados.py religa apontando para um banco temporário.
+os.environ.setdefault("ONCOPROD_VERSAO_DADOS_OFF", "1")
 from pathlib import Path
 
 import pandas as pd

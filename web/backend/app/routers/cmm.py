@@ -40,6 +40,9 @@ def invalidar_cache_vendas():
         _cmm_base_cache["df"] = None
     with _pp_cache_lock:
         _pp_cache.clear()
+    # Avisa os outros processos da API (PLANO_ESCALA_100, etapa 3).
+    from app.versao_dados import avisar
+    avisar("cmm")
 
 def _col_uf_cmm(df, nomes=("uf_cliente", "ufcliente", "uf", "estado")):
     """A coluna de UF exatamente como as rotas do CMM a escolhem (primeira

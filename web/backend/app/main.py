@@ -157,6 +157,20 @@ app.add_middleware(ETagMiddleware)
 # Headers de segurança — adicionado por último = mais externo (cobre tudo)
 app.add_middleware(SecurityHeadersMiddleware)
 
+
+@app.middleware("http")
+async def conferir_versao_dados(request: Request, call_next):
+    """Antes de atender, confere se outro processo mudou os dados (no máximo
+    uma leitura do banco a cada 5 s por processo). PLANO_ESCALA_100, etapa 3."""
+    if request.url.path.startswith("/api/"):
+        from starlette.concurrency import run_in_threadpool
+        from app.versao_dados import conferir
+        try:
+            await run_in_threadpool(conferir)
+        except Exception:
+            pass  # nunca derruba a requisição por causa do cache
+    return await call_next(request)
+
 # ── Núcleo (sempre ativos) ──
 app.include_router(auth.router)
 app.include_router(contratos.router)

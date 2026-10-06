@@ -159,3 +159,7 @@ def invalidar_cache_consultores():
     _mapacache = None
     _consultor_clientes_cache = None
     _consultores_full_cache = None
+    # O mapa é o ESCOPO de acesso: os outros processos da API precisam saber
+    # na hora (PLANO_ESCALA_100, etapa 3).
+    from app.versao_dados import avisar
+    avisar("consultores")
