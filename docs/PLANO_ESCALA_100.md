@@ -62,3 +62,56 @@ o resultado com escopo antecipado é idêntico ao de hoje.
   sem Redis.
 - `REDIS_URL` opcional: com ela, o limite de login passa a ser compartilhado
   (slowapi `storage_uri`). Sem ela, segue em memória como hoje.
+
+---
+
+## Resultado (06/10/2026)
+
+| Etapa | Commit | Testes novos |
+|---|---|---|
+| 5 — usuários/escopo | `07786f8` | `tests/test_escopo_usuarios.py` |
+| 4 — escopo antes da cópia | `d91005c` | `tests/test_escopo_antes_da_copia.py` |
+| 2 — agendador + trava | `b39efcd` | `tests/test_agendador.py` |
+| 3 — versão dos dados / Redis | `fcb5b3c` | `tests/test_versao_dados.py` |
+
+Suíte: 935 → 987 passando. `audit_gate.py` aprovado ao fim de cada etapa.
+
+**Etapa 4, medido no dado real** (pico de memória por requisição, tracemalloc):
+contratos 16 → 5,5 MB; reservas 3,6 → 2,2 MB (LUIZ); CMM vigentes 21,6 → 3,8 MB
+(LUIZ), 845 → 95 ms. Equivalência: 15 rotas × admin/LUIZ/ALYNE/ROBERTA com
+resposta idêntica byte a byte ao comportamento anterior.
+
+**Achados que viraram correção no caminho (não estavam no plano):**
+- `GET /api/contratos/{n}/vendas` não olhava o escopo — qualquer consultor via
+  as vendas de qualquer contrato pelo número.
+- chips de contratos (via agregado) com `if user_ufs:` — consultor com lista de
+  UFs vazia via os totais do país.
+- `saldo_produto` sem coluna de UF não filtrava.
+- `database.get_read_connection`: `threading.local` da classe; duas instâncias
+  na mesma thread liam o mesmo banco.
+
+## Como ligar no PC (nada muda até você ligar)
+
+1. Reinicie o backend para carregar o código novo (tela de usuários nova).
+2. Para usar o agendador: no `.env`, `AGENDADOR_EXTERNO=1` (e, se quiser,
+   `HORA_ROTINAS=6`); reinicie o backend e abra `web/iniciar_agendador.bat`
+   numa janela própria, como a do backend.
+3. Sem o passo 2, a API continua disparando as rotinas no boot, como antes.
+
+## Pendências / decisões do Luiz
+
+- **DEBORAH**: conta com setor DEBORAH, que não existe mais em Configurações
+  (RJ/ES/MG é da KARINE). Hoje bloqueada. Desativar ou mover — pela tela de
+  usuários (agora tem "Editar").
+- **Backup ignora `ONCOPROD_DB`**: `backup_auto.py` copia o `dados.db` da raiz
+  do projeto. No PC é o mesmo arquivo; num servidor com o banco em outro
+  caminho, o backup copiaria o arquivo errado. Corrigir antes de ir para o
+  servidor.
+- **Atrás de Nginx**: subir o uvicorn com
+  `--proxy-headers --forwarded-allow-ips=127.0.0.1`, senão o limite de login
+  (5/min) vale para todos os usuários juntos.
+- A tela do PNCP/Oportunidades recebe `em_outro_processo` no status, mas ainda
+  não mostra um selo próprio — a `mensagem` já diz "Varredura em andamento no
+  agendador".
+- Lixo de teste movido para `_to_delete/backup_teste_06-10/` (um teste de boot
+  disparou o backup real por 3 s: zip vazio + cópia parcial). Apagar do Windows.
