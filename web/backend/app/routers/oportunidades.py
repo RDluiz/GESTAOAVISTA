@@ -97,9 +97,20 @@ class VarrerRequest(BaseModel):
 
 
 @router.get("/status")
-def status(current_user: dict = Depends(get_current_user)):
+def status(current_user: dict = Depends(get_current_user),
+           backend=Depends(get_backend)):
     with _lock:
-        return dict(_estado)
+        resp = dict(_estado)
+    # Varredura rodando em OUTRO processo (agendador): ver pncp.status_varredura.
+    try:
+        from app import trava_rotina
+        outra = trava_rotina.ocupada_por_outro(backend.db, "oportunidades")
+        resp["em_outro_processo"] = bool(outra)
+        if outra and not resp.get("rodando"):
+            resp["mensagem"] = f"Varredura em andamento no {outra.get('origem') or 'outro processo'}."
+    except Exception:
+        resp["em_outro_processo"] = False
+    return resp
 
 
 
@@ -181,13 +192,25 @@ def varrer(
     svc = _svc()
     if not svc.PNCP_DISPONIVEL:
         raise HTTPException(status_code=503, detail="Cliente PNCP indisponível.")
+    # Trava entre processos (PLANO_ESCALA_100, etapa 2) — ver pncp.varrer_pncp.
+    from app import trava_rotina
+    if not trava_rotina.reivindicar(backend.db, "oportunidades", 6 * 3600, origem="manual"):
+        raise HTTPException(status_code=409,
+                            detail="Já existe uma varredura de oportunidades em andamento (automática, em outro processo).")
     with _lock:
         if _estado["rodando"]:
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
         _estado.update({"rodando": True, "iniciado_por": str((current_user or {}).get("username") or (current_user or {}).get("nome") or ""), "mensagem": "Montando lista…", "atual": 0,
                         "total": 0, "resultado": None, "erro": "", "cancelar": False})
-    threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),
-                     daemon=True).start()
+    ufs = get_user_ufs(current_user)
+
+    def _rodar_e_soltar():
+        try:
+            _executar(req, ufs)
+        finally:
+            trava_rotina.liberar(backend.db, "oportunidades")
+
+    threading.Thread(target=_rodar_e_soltar, daemon=True).start()
     return {"ok": True, "mensagem": "Varredura iniciada."}
 
 

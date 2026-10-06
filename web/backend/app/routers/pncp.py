@@ -238,6 +238,16 @@ def status_varredura(current_user: dict = Depends(get_current_user),
                      backend=Depends(get_backend)):
     with _lock:
         resp = dict(_estado)
+    # Varredura rodando em OUTRO processo (agendador ou outra cópia da API):
+    # o `_estado` deste processo não sabe dela (etapa 2, 06/10/2026).
+    try:
+        from app import trava_rotina
+        outra = trava_rotina.ocupada_por_outro(backend.db, "pncp")
+        resp["em_outro_processo"] = bool(outra)
+        if outra and not resp.get("rodando"):
+            resp["mensagem"] = f"Varredura em andamento no {outra.get('origem') or 'outro processo'}."
+    except Exception:
+        resp["em_outro_processo"] = False
     # Estado do canário de contrato (T1.2): a tela mostra o badge de alerta
     # quando a /api/search/ deixou de responder como o cliente espera. Este
     # endpoint é LEITURA — usa o estado gravado em app_meta pela última
@@ -382,6 +392,13 @@ def varrer_pncp(
             detail="Cliente PNCP indisponível. Verifique a pasta COMPRAS/monitor_pncp.",
         )
 
+    # Trava entre processos (PLANO_ESCALA_100, etapa 2): o `_estado` abaixo é
+    # só deste processo; a varredura automática pode estar rodando no
+    # agendador ou em outra cópia da API.
+    from app import trava_rotina
+    if not trava_rotina.reivindicar(backend.db, "pncp", 6 * 3600, origem="manual"):
+        raise HTTPException(status_code=409,
+                            detail="Já existe uma varredura do PNCP em andamento (automática, em outro processo).")
     with _lock:
         if _estado["rodando"]:
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
@@ -394,7 +411,14 @@ def varrer_pncp(
         })
 
     ufs = get_user_ufs(current_user)
-    background.add_task(_executar_varredura, req, ufs)
+
+    def _rodar_e_soltar():
+        try:
+            _executar_varredura(req, ufs)
+        finally:
+            trava_rotina.liberar(backend.db, "pncp")
+
+    background.add_task(_rodar_e_soltar)
     return {"ok": True, "mensagem": "Varredura iniciada."}
 
 

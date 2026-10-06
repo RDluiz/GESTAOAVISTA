@@ -1,0 +1,237 @@
+"""Rotinas automáticas do sistema — um só lugar para API e agendador.
+
+PLANO_ESCALA_100, etapa 2 (06/10/2026). Antes, o `lifespan` da API disparava
+as rotinas diárias a cada boot (varredura PNCP, Oportunidades, CAPAG, backup,
+manutenção do banco). Dois problemas para crescer:
+
+1. Com 2+ processos de API, cada boot disparava tudo de novo. A marca de
+   "já rodei hoje" não é atômica e o "rodando" fica na memória de cada
+   processo — varreduras em dobro. Agora cada rotina pega uma trava no banco
+   (`app.trava_rotina`) antes de começar.
+2. As rotinas só rodavam QUANDO a API reiniciava. Um servidor que fica de pé
+   por uma semana fazia uma varredura na semana. O agendador separado
+   (`web/backend/agendador.py`) roda num horário fixo, todo dia.
+
+Modos:
+- padrão (sem variável): a API dispara as rotinas no boot, como antes, agora
+  com trava;
+- `AGENDADOR_EXTERNO=1` no .env: a API não dispara nada; quem roda é o
+  processo `agendador.py`.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from datetime import datetime
+
+from app.flags import modulo_ativo
+from app import trava_rotina
+
+logger = logging.getLogger("oncoprod.rotinas")
+
+#: Hora (0-23) a partir da qual o agendador roda as rotinas do dia.
+HORA_PADRAO = 6
+META_MANUTENCAO = "manutencao_ultimo_dia"
+
+
+def agendador_externo() -> bool:
+    return os.environ.get("AGENDADOR_EXTERNO", "").strip() == "1"
+
+
+def hora_rotinas() -> int:
+    try:
+        h = int(os.environ.get("HORA_ROTINAS", HORA_PADRAO))
+        return h if 0 <= h <= 23 else HORA_PADRAO
+    except ValueError:
+        return HORA_PADRAO
+
+
+def _hoje() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+# ── as rotinas (cada uma roda até o fim na thread de quem chama) ─────────
+
+def manutencao(b, diaria: bool = False):
+    """Reagrega as views, VACUUM uma vez por dia, corrige links do PNCP e
+    recalcula hashes de vendas (este último só uma vez na vida, marcado)."""
+    if diaria and b.db.get_meta(META_MANUTENCAO, "") == _hoje():
+        return None
+    try:
+        b.db.reagregar_vendas()
+        b.db.reagregar_contratos()
+    except Exception as e:
+        logger.warning("Views: reagregação falhou (%s)", e)
+    try:
+        if b.db.get_meta("ultimo_vacuum", "") != _hoje():
+            r = b.db.otimizar_banco()
+            if r.get("ok"):
+                b.db.set_meta("ultimo_vacuum", _hoje())
+                logger.info("VACUUM: %s", r.get("mensagem", ""))
+            else:
+                logger.warning("VACUUM falhou: %s", r.get("mensagem", ""))
+    except Exception as e:
+        logger.warning("VACUUM: não executado (%s)", e)
+    if modulo_ativo("pncp"):
+        try:
+            from services import pncp_service as _pncp
+            n = _pncp.corrigir_links(b.db)
+            if n:
+                logger.info("PNCP: %s link(s) corrigido(s).", n)
+        except Exception as e:
+            logger.warning("PNCP: correção de links não executada (%s)", e)
+    try:
+        r = b.db.recalcular_hashes_vendas()
+        if r.get("atualizados"):
+            logger.info("Vendas: %s hashes recalculados (%s repetidos).",
+                        r["atualizados"], r.get("hashes_repetidos", 0))
+    except Exception as e:
+        logger.warning("Vendas: recálculo de hashes adiado (%s)", e)
+    if diaria:
+        b.db.set_meta(META_MANUTENCAO, _hoje())
+    return True
+
+
+def _esperar_fim(modulo, limite_s: int = 6 * 3600):
+    """Espera a thread de varredura do módulo terminar (o `_estado` é dele)."""
+    t0 = time.time()
+    while time.time() - t0 < limite_s:
+        with modulo._lock:
+            if not modulo._estado.get("rodando"):
+                return
+        time.sleep(5)
+    logger.warning("Varredura de %s passou de %s s — a trava expira sozinha.",
+                   modulo.__name__, limite_s)
+
+
+def varredura_pncp(b):
+    from app.routers import pncp as m
+    if not m.iniciar_varredura_automatica(b):
+        return None  # já rodou hoje, PNCP indisponível ou já rodando aqui
+    _esperar_fim(m)
+    return True
+
+
+def varredura_oportunidades(b):
+    from app.routers import oportunidades as m
+    if not m.iniciar_varredura_automatica(b):
+        return None
+    _esperar_fim(m)
+    # Esta varredura só marca o dia quando COMPLETA. Se não marcou, falhou:
+    # devolve False para a trava ficar como espera (6 h) — sem isso o
+    # agendador repetiria a varredura inteira a cada 10 minutos com o PNCP
+    # fora do ar (visto no teste de fumaça de 06/10/2026).
+    return b.db.get_meta(m.META_AUTO, "") == _hoje()
+
+
+def backup(b):
+    from app.rotina_backup import executar_backup_diario
+    return executar_backup_diario(b)
+
+
+def capag(b):
+    """Verificação diária do CKAN do Tesouro. Marca antes de rodar (mesma
+    regra de antes: se falhar no meio, não insiste a cada reinício)."""
+    if b.db.get_meta("capag_ultima_verificacao", "") == _hoje():
+        return None
+    b.db.set_meta("capag_ultima_verificacao", _hoje())
+    from services import capag_service as _capag
+    r = _capag.verificar_atualizacao(b.db)
+    for tipo, info in (r or {}).items():
+        if info.get("atualizado"):
+            logger.info("CAPAG: %s atualizado (referência %s).", tipo, info.get("referencia", "?"))
+    return True
+
+
+#: (nome da trava, função, prazo da trava em s, módulo exigido ou None)
+#: O prazo cobre a rotina mais lenta com folga; se o processo morrer, a trava
+#: expira e a próxima rodada assume.
+ROTINAS = [
+    ("manutencao", manutencao, 2 * 3600, None),
+    ("backup", backup, 1 * 3600, None),
+    ("pncp", varredura_pncp, 6 * 3600, "pncp"),
+    ("oportunidades", varredura_oportunidades, 6 * 3600, "oportunidades"),
+    ("capag", capag, 1 * 3600, "prospeccao"),
+]
+
+
+#: Depois de uma falha, a rotina automática espera isto antes de tentar de
+#: novo — senão o agendador repetiria um backup quebrado ou uma varredura com
+#: o PNCP fora do ar a cada 10 minutos. A varredura MANUAL não espera.
+ESPERA_APOS_FALHA_S = 3600
+
+
+def _em_espera(b, nome) -> bool:
+    try:
+        ate = float(b.db.get_meta(f"espera_{nome}", "0") or 0)
+    except (TypeError, ValueError):
+        return False
+    return time.time() < ate
+
+
+def executar_com_trava(nome, fn, b, ttl_s, origem="", **kw):
+    """Roda `fn(b)` se conseguir a trava. Devolve 'ocupada', 'espera',
+    'pulada', 'ok' ou 'falhou'. Em falha, a rotina automática entra em espera
+    de `ESPERA_APOS_FALHA_S` antes da próxima tentativa."""
+    if _em_espera(b, nome):
+        return "espera"
+    if not trava_rotina.reivindicar(b.db, nome, ttl_s, origem=origem):
+        logger.info("Rotina '%s': outro processo está rodando — pulada aqui.", nome)
+        return "ocupada"
+    ok = False
+    try:
+        r = fn(b, **kw)
+        ok = r is not False
+    except Exception:
+        logger.exception("Rotina '%s' falhou.", nome)
+        r = False
+    finally:
+        trava_rotina.liberar(b.db, nome)
+    if not ok:
+        b.db.set_meta(f"espera_{nome}", str(time.time() + ESPERA_APOS_FALHA_S))
+        logger.error("Rotina '%s' terminou com falha — nova tentativa em %s min.",
+                     nome, ESPERA_APOS_FALHA_S // 60)
+        return "falhou"
+    return "pulada" if r is None else "ok"
+
+
+def iniciar_no_boot(b) -> list[str]:
+    """Modo padrão (sem agendador): cada rotina na sua thread, como antes.
+    Devolve os nomes disparados (para o log do boot)."""
+    disparadas = []
+    for nome, fn, ttl, modulo in ROTINAS:
+        if modulo and not modulo_ativo(modulo):
+            continue
+        threading.Thread(target=executar_com_trava, args=(nome, fn, b, ttl, "api-boot"),
+                         daemon=True, name=f"rotina-{nome}").start()
+        disparadas.append(nome)
+    return disparadas
+
+
+def rodar_rotinas_do_dia(b, agora: datetime | None = None) -> dict:
+    """Uma rodada do agendador: antes da hora marcada, nada; depois, a
+    manutenção primeiro (VACUUM antes das varreduras) e as demais em paralelo,
+    como no boot da API — a varredura do PNCP leva horas e não pode atrasar
+    as outras. Cada rotina se pula sozinha se já rodou hoje. Volta quando
+    todas terminam."""
+    agora = agora or datetime.now()
+    if agora.hour < hora_rotinas():
+        return {}
+    resultado = {}
+    ativas = [(n, f, t) for n, f, t, mod in ROTINAS if not mod or modulo_ativo(mod)]
+    for nome, fn, ttl in ativas:
+        if fn is manutencao:
+            resultado[nome] = executar_com_trava(nome, fn, b, ttl, origem="agendador", diaria=True)
+
+    def _uma(nome, fn, ttl):
+        resultado[nome] = executar_com_trava(nome, fn, b, ttl, origem="agendador")
+
+    threads = [threading.Thread(target=_uma, args=(n, f, t), name=f"rotina-{n}", daemon=True)
+               for n, f, t in ativas if f is not manutencao]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return resultado

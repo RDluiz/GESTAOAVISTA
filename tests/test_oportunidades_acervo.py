@@ -88,7 +88,14 @@ def test_backup_diario_marca_o_dia_so_depois_do_sucesso():
 
 
 def test_o_app_dispara_o_backup_no_boot():
+    """Desde 06/10/2026 (PLANO_ESCALA_100, etapa 2) o boot chama
+    `rotinas.iniciar_no_boot`, que inclui o backup na lista de rotinas — e o
+    agendador separado usa a mesma lista. A guarda continua: o backup não
+    pode voltar a depender de algo de fora do app."""
     from pathlib import Path
-    main = (Path(__file__).resolve().parent.parent / "web" / "backend" / "app" /
-            "main.py").read_text(encoding="utf-8")
-    assert "iniciar_backup_diario" in main
+    app_dir = Path(__file__).resolve().parent.parent / "web" / "backend" / "app"
+    main = (app_dir / "main.py").read_text(encoding="utf-8")
+    rot = (app_dir / "rotinas.py").read_text(encoding="utf-8")
+    assert "iniciar_no_boot" in main
+    assert "executar_backup_diario" in rot
+    assert '("backup", backup' in rot

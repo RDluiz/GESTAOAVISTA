@@ -99,126 +99,20 @@ async def lifespan(app: FastAPI):
               f"A API vai subir, mas as rotinas de manutenção foram puladas.")
 
     if b is not None:
-        # Reagregação de views e VACUUM são operações SÍNCRONAS e pesadas
-        # (dezenas de milhares de linhas, banco de 100 MB). Rodando direto
-        # aqui, elas bloqueiam o event loop do asyncio: o processo aceita a
-        # porta mas não responde a NENHUMA requisição até terminarem.
-        # Vão para uma thread — a API sobe na hora e a manutenção acontece
-        # em paralelo.
-        import threading as _th
-
-        def _manutencao_inicial():
-            # Materialized views
-            try:
-                b.db.reagregar_vendas()
-                b.db.reagregar_contratos()
-            except Exception as e:
-                print(f"Views: reagregação falhou ({e})")
-            # VACUUM + ANALYZE (uma vez por dia)
-            try:
-                from datetime import datetime as _dt
-                hoje_str = _dt.now().strftime('%Y-%m-%d')
-                if b.db.get_meta('ultimo_vacuum', '') != hoje_str:
-                    resultado = b.db.otimizar_banco()
-                    if resultado.get('ok'):
-                        b.db.set_meta('ultimo_vacuum', hoje_str)
-                        print(f"VACUUM: {resultado.get('mensagem', '')}")
-                    else:
-                        print(f"VACUUM falhou: {resultado.get('mensagem', '')}")
-            except Exception as e:
-                print(f"VACUUM: não executado ({e})")
-            # Conserta links do PNCP gravados com a rota antiga (/app/compras/ → 404).
-            if MODULO("pncp"):
-                try:
-                    from services import pncp_service as _pncp
-                    n = _pncp.corrigir_links(b.db)
-                    if n:
-                        print(f"PNCP: {n} link(s) corrigido(s).")
-                except Exception as e:
-                    print(f"PNCP: correção de links não executada ({e})")
-
-        _th.Thread(target=_manutencao_inicial, daemon=True).start()
-
-        # Recalcula os hashes de vendas pela fórmula canônica. Uma vez só,
-        # marcado em app_meta. Thread separada porque são 66 mil UPDATEs:
-        # rápido em disco local, mas em banco sobre pasta de rede chega a meio
-        # minuto — e nada disso pode atrasar a subida do sistema.
-        try:
-            def _recalc():
-                try:
-                    r = b.db.recalcular_hashes_vendas()
-                    if r.get("atualizados"):
-                        print(f"Vendas: {r['atualizados']} hashes recalculados "
-                              f"({r.get('hashes_repetidos', 0)} repetidos).")
-                except Exception as e:
-                    print(f"Vendas: recálculo de hashes adiado ({e})")
-
-            _th.Thread(target=_recalc, daemon=True).start()
-        except Exception as e:
-            print(f"Vendas: recálculo de hashes não iniciado ({e})")
-
-        # Monitor do PNCP: uma verificação por dia, em thread separada — a
-        # inicialização não espera por ela. (Só se o módulo estiver ativo.)
-        if MODULO("pncp"):
-            try:
-                from app.routers.pncp import iniciar_varredura_automatica
-                if iniciar_varredura_automatica(b):
-                    print("PNCP: verificação diária iniciada em segundo plano.")
-            except Exception as e:
-                print(f"PNCP: verificação diária não iniciada ({e})")
-
-        # Backup diário. Era um script solto (`backup_auto.py`) que dependia de
-        # um agendador externo do Windows — parou em 11/08/2026 e ninguém
-        # soube, porque nada aqui dependia dele para funcionar. Um mês sem
-        # backup enquanto o banco era alterado todo dia.
-        # Agora segue a mesma disciplina das outras rotinas: uma vez por dia,
-        # em thread separada, marcando o dia SÓ depois do sucesso — se falhar,
-        # o próximo boot tenta de novo.
-        try:
-            from app.rotina_backup import iniciar_backup_diario
-            if iniciar_backup_diario(b):
-                print("Backup: rotina diária iniciada em segundo plano.")
-        except Exception as e:
-            print(f"Backup: rotina diária não iniciada ({e})")
-
-        # Oportunidades: varre as moléculas prioritárias em todo o país, uma vez ao dia.
-        if MODULO("oportunidades"):
-            try:
-                from app.routers.oportunidades import iniciar_varredura_automatica as _op_auto
-                if _op_auto(b):
-                    print("Oportunidades: varredura diária iniciada em segundo plano.")
-            except Exception as e:
-                print(f"Oportunidades: varredura diária não iniciada ({e})")
-
-        # CAPAG: uma verificação por dia no CKAN do Tesouro (metadado leve).
-        # A planilha (20+ MB) só é baixada de verdade quando o recurso lá
-        # mudou desde a última vez — na prática, poucas vezes por ano
-        # (o dataset é quadrimestral). Mesma receita de "já rodei hoje?" do
-        # monitor do PNCP acima, para não checar de novo a cada reinício.
-        if MODULO("prospeccao"):
-            try:
-                from datetime import datetime as _dt_capag
-
-                def _capag_diario():
-                    try:
-                        from services import capag_service as _capag
-                        r = _capag.verificar_atualizacao(b.db)
-                        for tipo, info in r.items():
-                            if info.get("atualizado"):
-                                print(f"CAPAG: {tipo} atualizado "
-                                      f"(referência {info.get('referencia', '?')}).")
-                    except Exception as e:
-                        print(f"CAPAG: verificação diária falhou ({e})")
-
-                hoje_str = _dt_capag.now().strftime('%Y-%m-%d')
-                if b.db.get_meta('capag_ultima_verificacao', '') != hoje_str:
-                    # Marca antes de rodar: se a checagem falhar no meio, não
-                    # insiste a cada reinício do sistema no mesmo dia.
-                    b.db.set_meta('capag_ultima_verificacao', hoje_str)
-                    _th.Thread(target=_capag_diario, daemon=True).start()
-                    print("CAPAG: verificação diária iniciada em segundo plano.")
-            except Exception as e:
-                print(f"CAPAG: verificação diária não iniciada ({e})")
+        # Rotinas diárias (manutenção do banco, backup, varredura do PNCP,
+        # Oportunidades, CAPAG). Desde 06/10/2026 (PLANO_ESCALA_100, etapa 2)
+        # moram em app/rotinas.py, cada uma protegida por uma trava no banco
+        # (app/trava_rotina.py) — duas cópias da API nunca rodam a mesma
+        # varredura. Com AGENDADOR_EXTERNO=1 no .env, a API não dispara nada:
+        # quem roda é `web/backend/agendador.py`, num horário fixo, todo dia.
+        # O histórico de cada rotina (por que marca o dia antes/depois, o
+        # backup que parou em 11/08/2026 etc.) está nos módulos de cada uma.
+        from app import rotinas as _rotinas
+        if _rotinas.agendador_externo():
+            print("Rotinas diárias: a cargo do agendador separado (AGENDADOR_EXTERNO=1).")
+        else:
+            nomes = _rotinas.iniciar_no_boot(b)
+            print(f"Rotinas diárias iniciadas em segundo plano: {', '.join(nomes)}.")
 
     app.state.backend = b
     yield
