@@ -24,15 +24,12 @@ _CONFIG_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "config.json")
 )
 
-_FALLBACK = {
-    "ALYNE": ["SP"],
-    "ANA": ["AM", "RO", "AC", "RR", "PA", "AP"],
-    "CLOVES": ["DF", "GO", "MS", "MT", "TO"],
-    "DEBORAH": ["RJ", "ES", "MG"],
-    "DIANE": ["RS", "PR", "SC"],
-    "JAMILLE": ["PE", "BA", "SE", "AL"],
-    "LUIZ": ["PB", "RN", "CE", "PI", "MA"],
-}
+# Reserva fixa REMOVIDA em 06/10/2026 (PLANO_ESCALA_100, 5.6). Ela trazia
+# nomes de 2025 (DEBORAH, JAMILLE) que não batem mais com a tabela
+# `consultores`: se o banco e o config.json falhassem juntos, o escopo de
+# acesso viria de uma lista velha escrita no código. Sem fonte confiável, o
+# mapa fica vazio e todo consultor cai no fail-closed de `get_user_ufs`.
+_FALLBACK: dict = {}
 
 
 def get_consultores_full() -> list[dict] | None:
@@ -106,9 +103,12 @@ def get_mapa_consultores() -> dict:
 
     lst = get_consultores_full()
     if lst:
+        # Só consultor ATIVO dá escopo (5.5, 06/10/2026). Antes, desativar o
+        # consultor em Configurações não tirava as UFs de quem tinha aquele
+        # setor — `listar_consultores` traz ativos e inativos.
         mapa = {
             c["nome"].upper(): [u.upper() for u in (c.get("ufs") or [])]
-            for c in lst
+            for c in lst if c.get("ativo", True)
         }
         _mapacache = mapa
         return mapa
@@ -135,7 +135,7 @@ def get_consultor_clientes() -> dict[str, list[str]]:
             return {}
         resultado = {}
         for c in lst:
-            if c.get("clientes"):
+            if c.get("clientes") and c.get("ativo", True):
                 resultado[c["nome"].upper()] = [cli.upper() for cli in c["clientes"]]
         _consultor_clientes_cache = resultado
         return resultado

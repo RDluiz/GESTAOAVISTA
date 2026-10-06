@@ -98,6 +98,8 @@ ROTAS_ADMIN = [
     ("POST", "/api/importar/contratos", "substitui tabela de contratos"),
     ("POST", "/api/importar/vendas", "insere vendas em massa"),
     ("DELETE", "/api/vendas/", "apaga todas as vendas"),
+    ("PUT", "/api/auth/users/{user_id}", "muda papel/setor/situação de conta"),
+    ("POST", "/api/auth/users/{user_id}/redefinir-senha", "gera senha temporária"),
 ]
 
 

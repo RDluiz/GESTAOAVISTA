@@ -156,10 +156,17 @@ def test_escopo_usuario_admin_usa_param():
 
 
 def test_escopo_usuario_consultor_sem_setor_nao_ganha_escopo():
-    """Consultor sem setor (dado corrompido) → não recebe escopo algum."""
+    """Consultor sem setor (dado corrompido) → não recebe escopo algum.
+
+    Atualizado em 06/10/2026 (PLANO_ESCALA_100, 5.1): a versão anterior
+    aceitava (None, None) — e (None, None) é exatamente o escopo de ADMIN.
+    O teste conferia só o setor e deixava passar UFs = None (irrestrito).
+    O contrato agora é o sentinela nos dois: não enxerga nada.
+    """
     user = {"role": "consultor", "setor": None}
-    setor, _ = app_deps.escopo_usuario(user, "ANA")
-    assert setor is None
+    setor, ufs = app_deps.escopo_usuario(user, "ANA")
+    assert setor == app_deps.SEM_ESCOPO_SENTINEL
+    assert ufs == [app_deps.SEM_ESCOPO_SENTINEL]
 
 
 # ──────────────────────────────────────────────────────────────────────────

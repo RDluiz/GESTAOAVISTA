@@ -31,6 +31,16 @@ class UserOut(BaseModel):
     ativo: int
     created_at: str
     deve_trocar_senha: bool = False
+    # False quando o setor do consultor não bate com um consultor ATIVO de
+    # Configurações — a conta está bloqueada por fail-closed (06/10/2026).
+    setor_valido: bool = True
+
+
+class UserUpdate(BaseModel):
+    email: str
+    role: str
+    setor: Optional[str] = None
+    ativo: bool = True
 
 
 class ChangePassword(BaseModel):

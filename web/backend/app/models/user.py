@@ -90,8 +90,8 @@ def init_user_db():
         from passlib.context import CryptContext
         pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-        # 1) Usuários existentes do seed antigo: sincroniza papel/setor/email
-        #    e marca troca obrigatória se ainda usam senha padrão conhecida.
+        # 1) Usuários existentes do seed antigo: marca troca obrigatória se
+        #    ainda usam senha padrão conhecida (não mexe em papel/setor).
         for username, email, role, setor in _SEED_ANTIGO:
             _marcar_se_senha_antiga(conn, pwd_ctx, username, email, role, setor)
 
@@ -110,21 +110,22 @@ def init_user_db():
 
 
 def _marcar_se_senha_antiga(conn, pwd_ctx, username, email, role, setor):
-    """Sincroniza role/setor/email e marca deve_trocar_senha=1 quando a senha
-    atual do usuário ainda é uma das padrão antigas conhecidas.
+    """Marca deve_trocar_senha=1 quando a senha atual do usuário ainda é uma
+    das padrão antigas conhecidas. Não altera papel, setor nem e-mail.
 
     hashed_password NUNCA é alterada aqui.
     """
     existing = conn.execute(
-        "SELECT id, role, setor, email, hashed_password, deve_trocar_senha "
+        "SELECT id, hashed_password, deve_trocar_senha "
         "FROM users WHERE username = ?", (username,)).fetchone()
     if not existing:
         return  # usuário não existe — não criar automaticamente
-    if (existing["role"] != role or existing["setor"] != setor
-            or existing["email"] != email):
-        conn.execute(
-            "UPDATE users SET role=?, setor=?, email=? WHERE id=?",
-            (role, setor, email, existing["id"]))
+    # REMOVIDO em 06/10/2026 (PLANO_ESCALA_100, 5.2): aqui havia um UPDATE
+    # que, a cada boot, recolocava papel/setor/e-mail do seed de 2025 nas 9
+    # contas antigas. Toda edição feita pelo admin era desfeita no reinício
+    # seguinte — e foi assim que DEBORAH voltou para o setor "DEBORAH",
+    # que não existe mais na tabela `consultores`. O cadastro agora é do
+    # admin, pela tela de usuários; o seed só sinaliza senha padrão antiga.
     if existing["hashed_password"] and not existing["deve_trocar_senha"]:
         for senha in _SENHAS_PADRAO_ANTIGAS:
             try:
@@ -237,5 +238,94 @@ def change_password(username: str, current_password: str, new_password: str) -> 
         return {"ok": True, "mensagem": "Senha alterada com sucesso"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+    finally:
+        conn.close()
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Administração de contas (PLANO_ESCALA_100, 5.4 — 06/10/2026)
+# ──────────────────────────────────────────────────────────────────────────
+
+PAPEIS_VALIDOS = ("admin", "supervisor", "consultor")
+
+
+def validar_papel_setor(role: str, setor: str | None, setores_validos) -> tuple[str | None, str | None]:
+    """Normaliza e valida o par papel/setor de uma conta.
+
+    Devolve (setor_normalizado, erro). Regras:
+    - papel precisa ser admin, supervisor ou consultor;
+    - consultor PRECISA de setor, e o setor precisa ser um consultor ATIVO
+      cadastrado em Configurações (`setores_validos`) — consultor sem setor
+      enxergava o país inteiro até 06/10/2026;
+    - admin/supervisor não têm setor (veem tudo); o que vier é descartado.
+    """
+    if role not in PAPEIS_VALIDOS:
+        return None, f"Perfil inválido: '{role}'. Use admin, supervisor ou consultor."
+    if role != "consultor":
+        return None, None
+    setor_n = (setor or "").strip().upper()
+    if not setor_n:
+        return None, "Consultor precisa de um setor (o consultor cadastrado em Configurações)."
+    validos = {str(v).strip().upper() for v in (setores_validos or [])}
+    if setor_n not in validos:
+        return None, (f"Setor '{setor_n}' não está cadastrado (ou está inativo) em "
+                      f"Configurações → Consultores. Cadastre-o lá primeiro.")
+    return setor_n, None
+
+
+def get_user_by_id(user_id: int) -> dict | None:
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def contar_admins_ativos(excluir_id: int | None = None) -> int:
+    conn = _get_conn()
+    try:
+        if excluir_id is None:
+            return conn.execute(
+                "SELECT COUNT(*) FROM users WHERE role='admin' AND ativo=1").fetchone()[0]
+        return conn.execute(
+            "SELECT COUNT(*) FROM users WHERE role='admin' AND ativo=1 AND id<>?",
+            (excluir_id,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def update_user(user_id: int, *, email: str, role: str, setor: str | None, ativo: bool) -> dict:
+    """Atualiza e-mail, papel, setor e situação. A validação de regra de
+    negócio (setor cadastrado, último admin, autoedição) fica no router."""
+    conn = _get_conn()
+    try:
+        conn.execute(
+            "UPDATE users SET email=?, role=?, setor=?, ativo=? WHERE id=?",
+            (email, role, setor, 1 if ativo else 0, user_id))
+        conn.commit()
+        return {"ok": True}
+    except sqlite3.IntegrityError as e:
+        return {"ok": False, "error": f"E-mail já usado por outra conta ({e})."}
+    finally:
+        conn.close()
+
+
+def redefinir_senha(user_id: int) -> dict:
+    """Gera uma senha temporária, grava o hash e obriga a troca no próximo
+    login. A senha em texto só existe na resposta desta chamada — não é
+    gravada nem logada."""
+    from passlib.context import CryptContext
+    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    senha = secrets.token_urlsafe(9)
+    conn = _get_conn()
+    try:
+        cur = conn.execute(
+            "UPDATE users SET hashed_password=?, deve_trocar_senha=1 WHERE id=?",
+            (pwd_ctx.hash(senha), user_id))
+        conn.commit()
+        if cur.rowcount == 0:
+            return {"ok": False, "error": "Usuário não encontrado"}
+        return {"ok": True, "senha_temporaria": senha}
     finally:
         conn.close()

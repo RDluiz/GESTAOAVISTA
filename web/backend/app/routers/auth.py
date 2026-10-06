@@ -4,9 +4,11 @@ from fastapi.security import OAuth2PasswordRequestForm
 from app.limiter import limiter  # instância ÚNICA (ver app/limiter.py)
 from app.security import verify_password, create_access_token
 from app.models.user import (
-    get_user_by_username, list_users, create_user, change_password
+    get_user_by_username, list_users, create_user, change_password,
+    validar_papel_setor, get_user_by_id, contar_admins_ativos, update_user,
+    redefinir_senha,
 )
-from app.schemas.auth import Token, UserCreate, UserOut, ChangePassword
+from app.schemas.auth import Token, UserCreate, UserOut, UserUpdate, ChangePassword
 from app.deps import get_current_user, require_admin
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -64,17 +66,74 @@ def me(current_user: dict = Depends(get_current_user)):
     }
 
 
+def _setores_validos() -> list[str]:
+    """Consultores ATIVOS de Configurações — os únicos setores que dão escopo."""
+    from app.mapa import get_mapa_consultores
+    return list(get_mapa_consultores().keys())
+
+
 @router.get("/users", response_model=list[UserOut])
 def get_users(_admin=Depends(require_admin)):
-    return list_users()
+    validos = {s.upper() for s in _setores_validos()}
+    out = []
+    for u in list_users():
+        u = dict(u)
+        u["setor_valido"] = (
+            u.get("role") != "consultor"
+            or (bool(u.get("setor")) and str(u["setor"]).strip().upper() in validos)
+        )
+        out.append(u)
+    return out
 
 
 @router.post("/users", response_model=dict)
 def add_user(body: UserCreate, _admin=Depends(require_admin)):
-    result = create_user(body.username, body.email, body.password, body.role, body.setor)
+    setor, erro = validar_papel_setor(body.role, body.setor, _setores_validos())
+    if erro:
+        raise HTTPException(status_code=400, detail=erro)
+    if len(body.password or "") < 8:
+        raise HTTPException(status_code=400, detail="A senha inicial deve ter pelo menos 8 caracteres.")
+    result = create_user(body.username, body.email, body.password, body.role, setor)
     if not result["ok"]:
         raise HTTPException(status_code=400, detail=result["error"])
     return result
+
+
+@router.put("/users/{user_id}", response_model=dict)
+def edit_user(user_id: int, body: UserUpdate, admin_atual: dict = Depends(require_admin)):
+    """Edita e-mail, perfil, setor e situação (ativo/inativo) de uma conta.
+
+    Travas (mesma regra da exclusão): ninguém se rebaixa nem se desativa, e o
+    último administrador ativo não pode deixar de sê-lo. Desativar tem efeito
+    na próxima requisição da pessoa — `get_current_user` só aceita conta ativa.
+    """
+    alvo = get_user_by_id(user_id)
+    if not alvo:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    setor, erro = validar_papel_setor(body.role, body.setor, _setores_validos())
+    if erro:
+        raise HTTPException(status_code=400, detail=erro)
+    if user_id == admin_atual.get("id") and (body.role != "admin" or not body.ativo):
+        raise HTTPException(status_code=400,
+                            detail="Você não pode rebaixar nem desativar a própria conta.")
+    deixa_de_ser_admin = alvo["role"] == "admin" and alvo["ativo"] and (
+        body.role != "admin" or not body.ativo)
+    if deixa_de_ser_admin and contar_admins_ativos(excluir_id=user_id) < 1:
+        raise HTTPException(status_code=400,
+                            detail="Não é possível tirar o último administrador ativo do sistema.")
+    r = update_user(user_id, email=body.email.strip(), role=body.role, setor=setor, ativo=body.ativo)
+    if not r["ok"]:
+        raise HTTPException(status_code=400, detail=r["error"])
+    return {"ok": True, "mensagem": f"Usuário '{alvo['username']}' atualizado"}
+
+
+@router.post("/users/{user_id}/redefinir-senha", response_model=dict)
+def reset_user_password(user_id: int, _admin=Depends(require_admin)):
+    """Gera senha temporária (mostrada UMA vez ao admin) e obriga a troca."""
+    r = redefinir_senha(user_id)
+    if not r["ok"]:
+        raise HTTPException(status_code=404, detail=r["error"])
+    return r
 
 
 @router.delete("/users/{user_id}")

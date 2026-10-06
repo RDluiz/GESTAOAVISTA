@@ -391,6 +391,18 @@ class ContratosService:
         
         return df_final
 
+    def _mapa_consultores(self) -> dict:
+        """{NOME: [UFs]} dos consultores ATIVOS da tabela `consultores`;
+        cai no config.json só se o banco não responder."""
+        try:
+            lst = self.db.listar_consultores()
+            if lst:
+                return {c["nome"].upper(): [u.upper() for u in c.get("ufs") or []]
+                        for c in lst if c.get("ativo", True)}
+        except Exception:
+            pass
+        return {k.upper(): v for k, v in (MAPA_CONSULTORES or {}).items()}
+
     def gerar_relatorio_saldo_contrato_por_produto(self, df_contratos=None, filtro_uf="", filtro_lab=""):
         """
         Gera relatório de saldo de contrato por PRODUTO.
@@ -416,8 +428,12 @@ class ContratosService:
         # Filtro por UF ou Consultor (obrigatório)
         uf = str(filtro_uf).strip().upper()
         if uf and "uf_cliente" in df.columns:
-            if uf in MAPA_CONSULTORES:
-                ufs = MAPA_CONSULTORES[uf]
+            # Mapa vivo da tabela `consultores` (06/10/2026, PLANO_ESCALA_100
+            # 5.7). Antes vinha do config.json congelado no import: consultor
+            # criado ou editado em Configurações não era reconhecido aqui.
+            mapa = self._mapa_consultores()
+            if uf in mapa:
+                ufs = mapa[uf]
                 df = df[df["uf_cliente"].astype(str).str.upper().str.strip().isin(ufs)]
             else:
                 df = df[df["uf_cliente"].astype(str).str.upper().str.contains(uf, na=False)]

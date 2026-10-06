@@ -70,6 +70,15 @@ def require_admin_ou_supervisor(current_user: dict = Depends(get_current_user)) 
     raise HTTPException(status_code=403, detail="Acesso restrito a administradores ou supervisores.")
 
 
+# Sentinela de "consultor sem escopo configurado" — nunca bate com uma UF
+# real (todas têm 2 letras). Usado em vez de lista vazia [] para que
+# qualquer checagem downstream escrita como `if ufs:` (verdadeiro/falso)
+# continue filtrando por algo impossível, e não pule o filtro por engano
+# (lista vazia é "falsy" em Python e algumas checagens usam `if ufs:` em
+# vez de `if ufs is not None:` — ver P0-1 da auditoria de 11/08/2026).
+SEM_ESCOPO_SENTINEL = "__SEM_ESCOPO__"
+
+
 def get_user_setor(user: dict) -> str | None:
     """Retorna o setor do usuário consultor.
 
@@ -79,16 +88,21 @@ def get_user_setor(user: dict) -> str | None:
     role = user.get("role")
     if role in ("admin", "supervisor"):
         return None
-    return user.get("setor")
+    setor = (user.get("setor") or "").strip()
+    if not setor:
+        # CORRIGIDO em 06/10/2026 (PLANO_ESCALA_100, 5.1): consultor sem
+        # setor devolvia None aqui — e None, em todo o código, quer dizer
+        # "sem restrição" (igual admin). A tela de usuários oferecia
+        # "— Sem restrição —" para consultor: a conta nascia vendo o país
+        # inteiro. Agora é fail-closed, como setor não cadastrado.
+        logger.warning(
+            "get_user_setor: usuário '%s' (papel '%s') sem setor — "
+            "bloqueando por fail-closed.", user.get("username"), role)
+        sinalizar_fail_closed(f"usuário '{user.get('username')}' sem setor")
+        return SEM_ESCOPO_SENTINEL
+    return setor
 
 
-# Sentinela de "consultor sem escopo configurado" — nunca bate com uma UF
-# real (todas têm 2 letras). Usado em vez de lista vazia [] para que
-# qualquer checagem downstream escrita como `if ufs:` (verdadeiro/falso)
-# continue filtrando por algo impossível, e não pule o filtro por engano
-# (lista vazia é "falsy" em Python e algumas checagens usam `if ufs:` em
-# vez de `if ufs is not None:` — ver P0-1 da auditoria de 11/08/2026).
-SEM_ESCOPO_SENTINEL = "__SEM_ESCOPO__"
 
 
 def get_user_ufs(user: dict) -> list[str] | None:
@@ -111,6 +125,8 @@ def get_user_ufs(user: dict) -> list[str] | None:
     setor = get_user_setor(user)
     if not setor:
         return None
+    if setor == SEM_ESCOPO_SENTINEL:
+        return [SEM_ESCOPO_SENTINEL]
     from app.mapa import get_mapa_consultores
     mapa = get_mapa_consultores()
     chave = setor.upper()
@@ -145,10 +161,11 @@ def escopo_usuario(user: dict, consultor_param: str | None = None) -> tuple[str 
     role = user.get("role")
     if role in ("admin", "supervisor"):
         return consultor_param or None, get_user_ufs(user)
-    setor = user.get("setor")
-    if not setor:
-        # Usuário consultor sem setor — não deve existir; não dá escopo.
-        return None, None
+    setor = get_user_setor(user)
+    if setor == SEM_ESCOPO_SENTINEL:
+        # Consultor sem setor. Antes de 06/10/2026 devolvia (None, None) —
+        # que é o escopo de ADMIN (irrestrito). Agora não enxerga nada.
+        return SEM_ESCOPO_SENTINEL, [SEM_ESCOPO_SENTINEL]
     return str(setor).strip().upper(), get_user_ufs(user)
 
 
