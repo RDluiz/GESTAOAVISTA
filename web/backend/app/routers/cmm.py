@@ -41,7 +41,31 @@ def invalidar_cache_vendas():
     with _pp_cache_lock:
         _pp_cache.clear()
 
-def _carregar_vendas_cmm(backend):
+def _col_uf_cmm(df, nomes=("uf_cliente", "ufcliente", "uf", "estado")):
+    """A coluna de UF exatamente como as rotas do CMM a escolhem (primeira
+    coluna do DataFrame, na ordem dele, cujo nome está em `nomes`)."""
+    return next((c for c in df.columns if c.lower() in nomes), None)
+
+
+def _fatia_uf(df, user_ufs, nomes=("uf_cliente", "ufcliente", "uf", "estado"), exige=None):
+    """Recorta pelo escopo ANTES da cópia (PLANO_ESCALA_100, etapa 4).
+
+    Mesma expressão do filtro de setor das rotas, que continua aplicado depois:
+    o resultado final não muda, só a memória e o tempo. `exige` = nome de
+    coluna obrigatório para recortar (senão devolve a cópia inteira e deixa a
+    rota decidir, como antes).
+    """
+    if df is None:
+        return None
+    if user_ufs is None:
+        return df.copy()
+    c_uf = _col_uf_cmm(df, nomes)
+    if not c_uf or (exige and c_uf.lower() != exige):
+        return df.copy()
+    return df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
+
+
+def _carregar_vendas_cmm(backend, user_ufs=None):
     """Carrega vendas com cache thread-safe.
 
     Só cacheia resultado NÃO-vazio. Antes, um "sem vendas" travava o cache
@@ -53,7 +77,7 @@ def _carregar_vendas_cmm(backend):
     """
     with _vendas_cache_lock:
         if _vendas_cache["df"] is not None:
-            return _vendas_cache["df"].copy()
+            return _fatia_uf(_vendas_cache["df"], user_ufs, ("uf", "uf_cliente", "ufcliente", "estado"))
     try:
         df = backend.carregar_vendas()
         with _vendas_cache_lock:
@@ -175,7 +199,7 @@ def _calcular_ultima_compra(df_contratos: pd.DataFrame, df_vendas: pd.DataFrame,
     return df
 
 
-def _get_cmm_base(backend):
+def _get_cmm_base(backend, user_ufs=None):
     """Base CMM 'por contrato' inteira, ja computada e cacheada.
 
     Carrega TODOS os contratos e calcula o CMM historico + ultima compra UMA vez.
@@ -190,7 +214,10 @@ def _get_cmm_base(backend):
     """
     with _cmm_base_lock:
         if _cmm_base_cache["df"] is not None:
-            return _cmm_base_cache["df"].copy()
+            # Só recorta quando a coluna de escopo é `uf_cliente`: a regra
+            # "vigentes / último vencido" agrupa por uf_cliente, então recortar
+            # por ela mantém cada grupo inteiro e o resultado idêntico.
+            return _fatia_uf(_cmm_base_cache["df"], user_ufs, exige="uf_cliente")
     df = backend.contratos.db.carregar_contratos_gerencial()
     if df is None or df.empty:
         logger.warning("carregar_contratos_gerencial() veio vazio para o CMM — não cacheando, tenta de novo na próxima chamada.")
@@ -227,7 +254,7 @@ def _get_cmm_base(backend):
         base = df
     with _cmm_base_lock:
         _cmm_base_cache["df"] = base.copy()
-    return base.copy()
+    return _fatia_uf(base, user_ufs, exige="uf_cliente")
 
 
 @router.get("/")
@@ -248,12 +275,18 @@ def calcular_cmm(
 ):
     user_ufs = get_user_ufs(current_user)
     try:
-        # Base inteira ja computada (CMM + ultima compra) e cacheada; aqui so filtramos.
-        df = _get_cmm_base(backend)
+        # Base inteira ja computada (CMM + ultima compra) e cacheada; aqui so
+        # recortamos o escopo do usuário antes da cópia (etapa 4) e filtramos.
+        df = _get_cmm_base(backend, user_ufs)
     except Exception as e:
         logger.exception("Falha em carregar contratos do CMM")
         return {"erro": f"Erro ao carregar contratos: {e}", "total": 0, "dados": []}
     if df is None or df.empty:
+        with _cmm_base_lock:
+            base = _cmm_base_cache["df"]
+        if user_ufs is not None and base is not None and not base.empty:
+            # Recorte vazio ≠ base vazia: mesma resposta de antes do recorte.
+            return {"total": 0, "dados": [], "offset": offset, "limit": limit}
         return {"total": 0, "dados": []}
 
     hoje = pd.Timestamp.now().normalize()
@@ -1094,7 +1127,7 @@ def cmm_por_produto(
         _cached = _pp_cache.get(_pp_sig)
     if _cached is not None:
         return _cached
-    df_vendas = _carregar_vendas_cmm(backend)
+    df_vendas = _carregar_vendas_cmm(backend, user_ufs)
     if df_vendas is None or df_vendas.empty:
         return {"total": 0, "dados": [], "modo": "por_produto"}
 
@@ -1105,7 +1138,9 @@ def cmm_por_produto(
             df_vendas = df_vendas[df_vendas[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
 
     try:
-        df_contratos = backend.contratos.db.carregar_contratos_gerencial()
+        # Escopo no WHERE (etapa 4): antes lia os 32 mil contratos do banco a
+        # cada chamada e filtrava a UF no pandas logo abaixo.
+        df_contratos = backend.contratos.db.carregar_contratos_gerencial(ufs=user_ufs)
     except Exception:
         df_contratos = pd.DataFrame()
 

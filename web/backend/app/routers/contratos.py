@@ -90,8 +90,34 @@ def _sem_internas(df):
     return descompactar_texto(df.drop(columns=[COL_BUSCA], errors="ignore"))
 
 
-def _carregar_contratos():
-    """Carrega a base completa de contratos da tabela SQL."""
+def _fatia_escopo(df, user_ufs):
+    """Recorta a base pelo escopo do usuário ANTES de qualquer cópia.
+
+    PLANO_ESCALA_100, etapa 4 (06/10/2026). Antes, toda requisição fazia
+    `.copy()` da tabela inteira (32 mil contratos, ~61 MB descompactados) e só
+    no fim filtrava a UF. Para o consultor, a fatia é de 3 a 14 vezes menor.
+
+    Usa EXATAMENTE a mesma expressão do filtro de setor de `_aplicar_filtros`
+    (UF da coluna uf_cliente, maiúscula, sem espaço, `isin`), que continua
+    aplicado depois — o resultado final é idêntico, só a memória muda.
+    Admin/supervisor (None) recebem a cópia inteira, como antes.
+    """
+    if df is None:
+        return None
+    if user_ufs is None:
+        return df.copy()
+    c_uf = _col_by_name(_cols_lower(df), "uf_cliente", "ufcliente", "uf cliente", "uf", "estado")
+    if not c_uf:
+        return df.iloc[:0].copy()  # fail-closed, igual a _aplicar_filtros
+    return df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
+
+
+def _carregar_contratos(user_ufs=None):
+    """Carrega a base de contratos (do cache em memória ou da tabela SQL).
+
+    Com `user_ufs`, devolve só a fatia do escopo do usuário (ver
+    `_fatia_escopo`). Sem ele, a base inteira — uso interno e admin.
+    """
     try:
         from app.deps import get_backend as _gb
         b = _gb()
@@ -100,7 +126,7 @@ def _carregar_contratos():
         if sig is not None:
             with _cache_lock:
                 if _contratos_cache["sig"] == sig and _contratos_cache["df"] is not None:
-                    return _contratos_cache["df"].copy()
+                    return _fatia_escopo(_contratos_cache["df"], user_ufs)
 
         df = b.contratos.db.carregar_dataframe("contratos")
         if df is not None and not df.empty:
@@ -117,13 +143,13 @@ def _carregar_contratos():
             with _cache_lock:
                 _contratos_cache["sig"] = sig
                 _contratos_cache["df"] = df.copy()
-            return df
+            return df if user_ufs is None else _fatia_escopo(df, user_ufs)
     except Exception as e:
         logger.warning(f"Erro ao carregar contratos: {e}")
     try:
         from app.deps import get_backend as _gb
         df = _gb().carregar_painel_contratos()
-        return df
+        return df if user_ufs is None else _fatia_escopo(df, user_ufs)
     except Exception as e:
         logger.warning(f"Fallback de carregar_painel_contratos falhou: {e}")
         return None
@@ -294,7 +320,7 @@ def listar_contratos(
     """Retorna o painel de contratos com filtros completos e paginação."""
     user_ufs = get_user_ufs(current_user)
     try:
-        df = _carregar_contratos()
+        df = _carregar_contratos(user_ufs)
     except Exception as e:
         logger.exception("Falha em listar contratos")
         return {"erro": str(e), "total": 0, "contratos": []}
@@ -354,11 +380,12 @@ def chips_contratos(
                     and not get_todos_clientes_alocados())
         if usar_agg:
             ano_int = int(ano) if ano else None
-            df_agg = backend.db.carregar_agg_contratos(uf=uf, vigencia_ano=ano_int)
+            # Escopo no WHERE (etapa 4). Antes: `if user_ufs:` depois da leitura
+            # — lista vazia (consultor só com clientes específicos) é falsa em
+            # Python e pulava o filtro, mostrando os totais do país inteiro.
+            df_agg = backend.db.carregar_agg_contratos(uf=uf, vigencia_ano=ano_int,
+                                                       ufs_permitidas=user_ufs)
             if not df_agg.empty:
-                # Filtro de setor
-                if user_ufs:
-                    df_agg = df_agg[df_agg["uf"].astype(str).str.upper().str.strip().isin(user_ufs)]
 
                 uf_totals = df_agg.groupby("uf")["vl_total"].sum()
                 ufs = [{"uf": str(u), "total": float(v)} for u, v in uf_totals.sort_values(ascending=False).items()]
@@ -373,8 +400,8 @@ def chips_contratos(
                 consultores.sort(key=lambda x: x["total"], reverse=True)
                 return {"consultores": consultores, "ufs": ufs}
 
-        # Fallback: carrega dados completos
-        df = _carregar_contratos()
+        # Fallback: carrega a fatia do escopo do usuário
+        df = _carregar_contratos(user_ufs)
         if df is None or df.empty:
             return {"consultores": [], "ufs": []}
 
@@ -416,7 +443,7 @@ def resumo_financeiro(
     """Retorna totais financeiros agregados por UF."""
     user_ufs = get_user_ufs(current_user)
     try:
-        df = _carregar_contratos()
+        df = _carregar_contratos(user_ufs)
     except Exception as e:
         logger.exception("Falha em resumo financeiro")
         return {"erro": str(e)}
@@ -462,7 +489,7 @@ def stats_contratos(
     """
     user_ufs = get_user_ufs(current_user)
     try:
-        df = _carregar_contratos()
+        df = _carregar_contratos(user_ufs)
         if df is None or df.empty:
             return {"total_contratos": 0, "vl_total": 0.0, "faturado_total": 0.0, "conversao_media": 0.0}
 
@@ -512,7 +539,12 @@ def vendas_do_contrato(
         import pandas as pd
         from urllib.parse import unquote
         contrato_nro = unquote(contrato_nro)
-        df = _carregar_contratos()
+        # CORRIGIDO em 06/10/2026 (PLANO_ESCALA_100, etapa 4): esta rota não
+        # olhava o escopo. Qualquer consultor logado via as vendas de qualquer
+        # contrato do país sabendo o número. Agora o contrato precisa estar na
+        # fatia do usuário, e as vendas devolvidas são recortadas pelas UFs dele.
+        user_ufs = get_user_ufs(current_user)
+        df = _carregar_contratos(user_ufs)
         if df is None or df.empty:
             return {"total": 0, "vendas": []}
 
@@ -530,6 +562,10 @@ def vendas_do_contrato(
         # Tenta via backend
         try:
             vendas = backend.buscar_vendas_por_termo(contrato_nro)
+            if isinstance(vendas, pd.DataFrame) and not vendas.empty and user_ufs is not None:
+                from app.deps import aplicar_filtro_setor
+                c_uf_v = _col_by_name(_cols_lower(vendas), "uf", "uf_cliente", "estado")
+                vendas = aplicar_filtro_setor(vendas, c_uf_v or "uf", user_ufs)
             if isinstance(vendas, pd.DataFrame) and not vendas.empty:
                 vendas = vendas.fillna("").astype(str)
                 return {"total": len(vendas), "vendas": vendas.to_dict(orient="records")}
@@ -567,6 +603,8 @@ def saldo_por_produto(
             c_uf = _col_by_name(cl, "uf_cliente", "ufcliente", "uf", "estado")
             if c_uf:
                 df = df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
+            else:
+                df = df.iloc[:0]  # fail-closed (06/10/2026): sem coluna de UF, nada
 
         if uf:
             c_uf = _col_by_name(cl, "uf_cliente", "ufcliente", "uf", "estado")

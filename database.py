@@ -471,11 +471,18 @@ class DatabaseManager:
         """Retorna conexão de leitura cacheada por thread (WAL, RLock).
         NÃO feche — é reutilizada automaticamente.
         Para escritas, use get_connection() (abre/fecha normal)."""
-        conn = getattr(self._thread_local, '_read_conn', None)
+        # Chaveado pelo caminho do banco (06/10/2026): o `threading.local` é
+        # da CLASSE, então duas instâncias na mesma thread (testes, scripts de
+        # cópia, agendador) dividiam a conexão — a segunda lia o banco da
+        # primeira. Achado ao escrever tests/test_escopo_antes_da_copia.py.
+        conns = getattr(self._thread_local, '_read_conns', None)
+        if conns is None:
+            conns = self._thread_local._read_conns = {}
+        conn = conns.get(self.db_path)
         if conn is None:
             conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
             conn.execute("PRAGMA busy_timeout=10000")
-            self._thread_local._read_conn = conn
+            conns[self.db_path] = conn
         return conn
 
     def init_db(self):
@@ -1794,12 +1801,26 @@ class DatabaseManager:
             logger.error(f"Erro ao reagregar contratos: {e}")
             return {"ok": False, "mensagem": str(e)}
 
-    def carregar_agg_contratos(self, uf: str = None, vigencia_ano: int = None):
-        """Carrega agg_contratos com filtros opcionais."""
+    def carregar_agg_contratos(self, uf: str = None, vigencia_ano: int = None,
+                               ufs_permitidas: list | None = None):
+        """Carrega agg_contratos com filtros opcionais.
+
+        `ufs_permitidas` (06/10/2026, PLANO_ESCALA_100 etapa 4): o escopo do
+        usuário vai para o WHERE — o consultor recebe só as linhas das UFs
+        dele, em vez de a tabela inteira ser lida e filtrada no pandas.
+        None = sem restrição (admin); lista vazia = nenhuma linha.
+        """
         conn = self.get_read_connection()
         try:
             query = "SELECT * FROM agg_contratos WHERE 1=1"
             params = []
+            if ufs_permitidas is not None:
+                ufs_ok = [str(u).strip().upper() for u in ufs_permitidas if str(u).strip()]
+                if not ufs_ok:
+                    query += " AND 1=0"
+                else:
+                    query += f" AND UPPER(TRIM(uf)) IN ({','.join('?' * len(ufs_ok))})"
+                    params.extend(ufs_ok)
             if uf:
                 query += " AND uf = ?"
                 params.append(uf.strip().upper())
@@ -2206,11 +2227,13 @@ class DatabaseManager:
             if fechar:
                 conn.close()
 
-    def carregar_contratos_gerencial(self, data_min=None, ano=None):
+    def carregar_contratos_gerencial(self, data_min=None, ano=None, ufs=None):
         """
         Carrega contratos fazendo join com info extra.
         - data_min: ex. '2024-01-01' -> só contratos com vigencia >= essa data
         - ano: ex. 2023 -> só contratos daquele ano (ignora data_min)
+        - ufs: lista de UFs do escopo do usuário -> vai para o WHERE
+          (PLANO_ESCALA_100, etapa 4). None = todas; lista vazia = nenhuma.
         - Sem parâmetros: carrega TODOS os contratos (para bater com a planilha importada)
         """
         conn = self.get_read_connection()
@@ -2240,8 +2263,16 @@ class DatabaseManager:
             elif data_min is not None:
                 where_parts.append("( c.vigencia >= ? )")
                 params.append(data_min)
+            if ufs is not None:
+                ufs_ok = [str(u).strip().upper() for u in ufs if str(u).strip()]
+                if ufs_ok:
+                    where_parts.append(
+                        f"( UPPER(TRIM(c.uf_cliente)) IN ({','.join('?' * len(ufs_ok))}) )")
+                    params.extend(ufs_ok)
+                else:
+                    where_parts.append("( 1=0 )")
             if where_parts:
-                query += " WHERE " + where_parts[0]
+                query += " WHERE " + " AND ".join(where_parts)
             df = pd.read_sql_query(query, conn, params=params if params else None)
             return df
         except Exception as e:

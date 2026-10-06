@@ -38,8 +38,43 @@ _reservas_cache = {"sig": None, "df": None}
 _reservas_lock = threading.Lock()
 
 
-def _carregar_reservas(backend):
-    """Retorna o DataFrame de cache_reservas, usando cache com assinatura."""
+def _col_uf_reservas(df):
+    """A coluna de UF que as rotas de reservas usam, na mesma ordem de busca."""
+    cols_lower = {c.lower(): c for c in df.columns}
+    return (cols_lower.get("uf") or cols_lower.get("uf_cliente")
+            or cols_lower.get("uf contrato") or cols_lower.get("uf faturamento")
+            or cols_lower.get("estado"))
+
+
+def _fatia_escopo_reservas(df, user_ufs):
+    """Recorta pelo escopo do usuário ANTES da cópia (PLANO_ESCALA_100, etapa 4).
+
+    As rotas continuam aplicando o filtro de setor (com interseção de UF
+    manual/consultor) depois; este recorte é o mesmo `isin(user_ufs)` sobre a
+    mesma coluna, então o resultado final não muda — só deixa de copiar as
+    13 mil reservas do país a cada requisição de consultor. Sem coluna de UF,
+    devolve a base inteira: as rotas têm um caminho próprio por cliente.
+    """
+    if user_ufs is None:
+        return df.copy()
+    c_uf = _col_uf_reservas(df)
+    if not c_uf:
+        return df.copy()
+    return df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
+
+
+def _base_reservas_vazia() -> bool:
+    """A base INTEIRA (cache em memória) está vazia? Usado para não confundir
+    "nada no escopo do consultor" com "banco de reservas vazio"."""
+    with _reservas_lock:
+        base = _reservas_cache.get("df")
+    return base is None or base.empty
+
+
+def _carregar_reservas(backend, user_ufs=None):
+    """Retorna o DataFrame de cache_reservas, usando cache com assinatura.
+
+    Com `user_ufs`, só a fatia do escopo do usuário (`_fatia_escopo_reservas`)."""
     db = backend.contratos.db
     sig = None
     try:
@@ -58,7 +93,7 @@ def _carregar_reservas(backend):
     if sig is not None:
         with _reservas_lock:
             if _reservas_cache["sig"] == sig and _reservas_cache["df"] is not None:
-                return _reservas_cache["df"].copy()
+                return _fatia_escopo_reservas(_reservas_cache["df"], user_ufs)
 
     df = db.carregar_dataframe("cache_reservas")
     # 32,8 → 5,9 MB. Quem serializa precisa chamar `descompactar_texto`.
@@ -67,7 +102,7 @@ def _carregar_reservas(backend):
     with _reservas_lock:
         _reservas_cache["sig"] = sig
         _reservas_cache["df"] = df
-    return df.copy()
+    return _fatia_escopo_reservas(df, user_ufs)
 
 
 # ── Lookup Contrato → Processo, cacheado por assinatura da tabela contratos ──
@@ -180,7 +215,7 @@ def chips_reservas(
 ):
     """Retorna totais por UF e consultor (contagem de registros) para os chips."""
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend)
+    df = _carregar_reservas(backend, user_ufs)
     if df is None or df.empty:
         return {"consultores": [], "ufs": []}
 
@@ -230,9 +265,14 @@ def listar_reservas(
 ):
     """Retorna as reservas do cache_reservas com filtros opcionais."""
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend)
+    df = _carregar_reservas(backend, user_ufs)
 
     if df is None or df.empty:
+        # Com o recorte por escopo (etapa 4), "vazio" pode ser só "nada nas
+        # UFs deste consultor". O aviso de banco vazio só vale se a base
+        # inteira estiver vazia — senão a resposta é a mesma de antes do recorte.
+        if user_ufs is not None and not _base_reservas_vazia():
+            return {"total": 0, "reservas": []}
         return {"total": 0, "reservas": [], "aviso": "Banco de reservas vazio. Importe um arquivo."}
 
     cols_lower = {c.lower(): c for c in df.columns}
@@ -342,7 +382,7 @@ def totais_reservas(
 ):
     """Retorna agregações: total registros, soma valor, média dias em reserva."""
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend)
+    df = _carregar_reservas(backend, user_ufs)
 
     if df is None or df.empty:
         return {"total": 0, "soma_valor": 0.0, "media_dias": 0}
@@ -647,13 +687,15 @@ def meta_reservas(
 ):
     """Retorna metadados: total de registros, UFs disponíveis, data mais recente.
     Aplica os mesmos filtros de setor da listagem para consistência."""
-    df = _carregar_reservas(backend)
+    user_ufs = get_user_ufs(current_user)
+    df = _carregar_reservas(backend, user_ufs)
 
     if df is None or df.empty:
-        return {"total": 0, "ufs": [], "data_mais_recente": None, "tem_dados": False}
+        # "tem_dados" fala da BASE, não do escopo (ver listar_reservas).
+        tem = user_ufs is not None and not _base_reservas_vazia()
+        return {"total": 0, "ufs": [], "data_mais_recente": None, "tem_dados": tem}
 
     cols_lower = {c.lower(): c for c in df.columns}
-    user_ufs = get_user_ufs(current_user)
 
     # Aplica filtro de setor do usuário (igual à listagem)
     if user_ufs is not None:
