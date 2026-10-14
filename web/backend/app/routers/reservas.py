@@ -214,16 +214,24 @@ def chips_reservas(
     backend=Depends(get_backend),
 ):
     """Retorna totais por UF e consultor (contagem de registros) para os chips."""
+    # `consultores_ok` diz ao front se a lista de consultores foi lida de
+    # verdade. Sem isso, "nenhum consultor" (banco ocupado/lockado, cache de
+    # consultores recém-invalidado por outro processo) e "lista realmente
+    # vazia" chegavam iguais — um 200 com `consultores: []` — e a página não
+    # tinha como saber que devia tentar de novo: a faixa sumia até o F5.
+    from app.mapa import get_consultores_full
+    consultores_ok = bool(get_consultores_full())
+
     user_ufs = get_user_ufs(current_user)
     df = _carregar_reservas(backend, user_ufs)
     if df is None or df.empty:
-        return {"consultores": [], "ufs": []}
+        return {"consultores": [], "ufs": [], "consultores_ok": consultores_ok}
 
     cols_lower = {c.lower(): c for c in df.columns}
     col_uf = (cols_lower.get("uf") or cols_lower.get("uf_cliente")
               or cols_lower.get("uf contrato") or cols_lower.get("estado"))
     if not col_uf:
-        return {"consultores": [], "ufs": []}
+        return {"consultores": [], "ufs": [], "consultores_ok": consultores_ok}
 
     # Coluna de cliente (para atribuir clientes específicos ao consultor certo)
     col_cliente = (cols_lower.get("cliente contrato") or cols_lower.get("cliente faturamento")
@@ -251,7 +259,10 @@ def chips_reservas(
         df, col_uf=col_uf, col_cliente=col_cliente, col_valor=col_valor
     )
 
-    return {"consultores": consultores, "ufs": ufs}
+    if not consultores_ok:
+        logger.warning("chips de reservas: lista de consultores indisponível "
+                       "nesta chamada — devolvendo consultores_ok=False para o front tentar de novo.")
+    return {"consultores": consultores, "ufs": ufs, "consultores_ok": consultores_ok}
 
 
 @router.get("/")

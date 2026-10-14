@@ -124,12 +124,78 @@ export default function ReservasPage() {
       .catch(() => setOutlookDisponivel(false))
   }, [isAdmin])
 
-  // Carrega chips ao montar (independente de admin)
-  useEffect(() => {
-    api.get('/reservas/chips')
-      .then(r => setChips(r.data))
-      .catch(() => {})
+  // Chips de consultores/UFs — com autocorreção.
+  //
+  // Antes era UMA chamada no mount com `.catch(() => {})`. Se o backend
+  // respondesse 200 com `consultores: []` (lista de consultores ainda não
+  // lida: banco ocupado numa importação, cache recém-invalidado por outro
+  // processo, API subindo) ou se a chamada falhasse de vez, a faixa de
+  // consultores sumia e NADA a trazia de volta — só o F5. O retry do axios
+  // não ajuda aqui: ele só cobre erro de rede/5xx, não um 200 incompleto.
+  //
+  // Agora: resposta sem consultores (ou com `consultores_ok === false`) é
+  // tratada como incompleta e tentada de novo com espera crescente; e a
+  // busca também se repete quando o mapa de consultores do contexto termina
+  // de carregar e quando a aba volta a ficar visível com a faixa vazia.
+  const { MAPA, mapaCarregado } = useConsultor()
+  const qtdConsultoresMapa = Object.keys(MAPA || {}).length
+  const chipsReqRef = useRef(0)
+  const chipsTimerRef = useRef(null)
+
+  const carregarChips = useCallback(() => {
+    const req = ++chipsReqRef.current
+    clearTimeout(chipsTimerRef.current)
+    let tentativa = 0
+
+    const tentar = () => {
+      api.get('/reservas/chips')
+        .then(r => {
+          if (req !== chipsReqRef.current) return  // chamada mais nova já assumiu
+          const d = r.data || {}
+          const consultores = Array.isArray(d.consultores) ? d.consultores : []
+          const ufs = Array.isArray(d.ufs) ? d.ufs : []
+          setChips(prev => {
+            // Nunca troca uma faixa boa por uma incompleta (há UFs mas não
+            // vieram consultores). Base vazia de verdade (sem UFs) limpa tudo.
+            if (!consultores.length && ufs.length && prev.consultores.length) {
+              return { ...prev, ufs }
+            }
+            return { consultores, ufs }
+          })
+          const incompleta = d.consultores_ok === false || (!consultores.length && ufs.length > 0)
+          if (incompleta) agendar()
+        })
+        .catch(() => { if (req === chipsReqRef.current) agendar() })
+    }
+    const agendar = () => {
+      tentativa += 1
+      if (tentativa > 5) return
+      chipsTimerRef.current = setTimeout(tentar, Math.min(tentativa * 2000, 8000))
+    }
+    tentar()
   }, [])
+
+  // Mount + quando o mapa de consultores do contexto fica pronto/muda.
+  useEffect(() => {
+    carregarChips()
+  }, [carregarChips, mapaCarregado, qtdConsultoresMapa])
+
+  // Aba volta a ficar visível com a faixa de consultores vazia → busca de novo.
+  const chipsRef = useRef(chips)
+  chipsRef.current = chips
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && !chipsRef.current.consultores.length) {
+        carregarChips()
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      clearTimeout(chipsTimerRef.current)
+      chipsReqRef.current += 1  // invalida respostas pendentes após desmontar
+    }
+  }, [carregarChips])
 
   const carregarMeta = useCallback(() => {
     api.get('/reservas/meta')
@@ -257,7 +323,7 @@ export default function ReservasPage() {
   function handleImportSuccess() {
     carregarMeta()
     carregar()
-    api.get('/reservas/chips').then(r => setChips(r.data)).catch(() => {})
+    carregarChips()
   }
 
   function handleApagar() {
