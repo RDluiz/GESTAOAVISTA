@@ -37,7 +37,7 @@ logger = logging.getLogger("oncoprod.kpi")
 #: recalcula na hora, sem esperar o dia virar (em 26/10/2026 o de-para de
 #: produtos entrou às 11:48 e os não captados do dia, feitos às 11:22, só
 #: seriam refeitos no dia seguinte).
-VERSAO_REGRA = "2026-10-26a"
+VERSAO_REGRA = "2026-10-26b"   # b: coluna moleculas (filtro produto/molécula)
 _META_VERSAO = "kpi_versao_ligacao"
 
 
@@ -61,7 +61,7 @@ COLUNAS = ["chave", "codigo", "seq", "modalidade", "grupo", "regional", "uf", "c
            "id_erp", "cnpj", "resultado", "chave_proposta",
            "tem_contrato", "contratos", "n_contratos", "processo_tem_contrato",
            "qtd_contratada", "qtd_faturada", "saldo", "vl_contratado", "vigencia_contrato",
-           "vendeu", "valor_vendido", "primeira_nf", "dias_ate_1a_nf", "calculado_em"]
+           "vendeu", "valor_vendido", "primeira_nf", "dias_ate_1a_nf", "moleculas", "calculado_em"]
 
 #: Status de item da proposta que contam como vitória.
 GANHO = "Ganho"
@@ -127,6 +127,7 @@ def garantir_tabela(db) -> None:
             qtd_contratada REAL, qtd_faturada REAL, saldo REAL, vl_contratado REAL,
             vigencia_contrato TEXT,          -- maior vigência entre os contratos do trio
             vendeu INTEGER,                  -- contratos.faturado > 0
+            moleculas TEXT,                  -- base da molécula do item ("PEMBROLIZUMABE"), p/ filtro
             valor_vendido REAL, primeira_nf TEXT, dias_ate_1a_nf INTEGER,
             calculado_em TEXT)""")
         for c in ("grupo", "regional", "resultado", "data_abertura"):
@@ -228,9 +229,28 @@ def calcular(cl, pr, ct, vd, hoje: str | None = None) -> pd.DataFrame:
             x[c] = None
     if "vigencia_contrato" not in x.columns:
         x["vigencia_contrato"] = None
+    if "moleculas" not in x.columns:
+        x["moleculas"] = None          # preenchida em recalcular (precisa do banco)
     out = x[COLUNAS].copy()
     out["dias_ate_1a_nf"] = out.dias_ate_1a_nf.astype("Int64")
     return out
+
+
+def _moleculas_dos_itens(db) -> dict:
+    """chave do item (código sem zeros ou "N:<nome>") → bases da molécula, "A, B"."""
+    try:
+        from services import kpi_nao_captados as NC
+        from services import kpi_produtos as KP
+        conn = db.get_connection()
+        try:
+            m = KP._mapa_origem(conn)
+        finally:
+            conn.close()
+        m.update({k: v for k, v in KP.mapa(db).items() if k not in m})
+        return {k: ", ".join(sorted(NC._moleculas(v))) or None for k, v in m.items()}
+    except Exception:  # noqa: BLE001 — sem molécula o filtro só usa o nome
+        logger.exception("KPI ligação: moléculas dos itens indisponíveis")
+        return {}
 
 
 def recalcular(db) -> dict:
@@ -238,9 +258,16 @@ def recalcular(db) -> dict:
     t0 = time.time()
     garantir_tabela(db)
     cl, pr, ct, vd = _ler(db)
+    mol_item = _moleculas_dos_itens(db)
     if cl.empty:
         return {"status": "vazio", "mensagem": "Nenhum item ativo no checklist."}
     out = calcular(cl, pr, ct, vd)
+    # Molécula do item (proposta > contratos > de-para), para o filtro
+    # "Produto / molécula": o PNCP não tem marca, só molécula.
+    from services import kpi_produtos as KP
+    ids = dict(zip(cl.chave, zip(cl.id_item_norm, cl.get("produto", pd.Series([None] * len(cl))))))
+    out["moleculas"] = [mol_item.get(KP.chave_item(*ids.get(ch, (None, None))))
+                        or mol_item.get(str((ids.get(ch) or (None,))[0] or "").strip().lstrip("0")) for ch in out.chave]
     linhas = [tuple(None if pd.isna(v) else (int(v) if isinstance(v, (bool,)) else v)
                     for v in r) for r in out.astype(object).itertuples(index=False, name=None)]
     conn = db.get_connection()

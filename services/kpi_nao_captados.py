@@ -388,7 +388,7 @@ def listar(db, ufs=None, somente_abertos=False, classe="nao_captado", incluir_de
     if ufs is not None:
         df = df[df.uf.astype(str).str.upper().isin({u.upper() for u in ufs})]
     if filtrar is not None:
-        df = filtrar(df, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg")
+        df = filtrar(df, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg", col_mol="moleculas")
     if df.empty:
         return {"itens": [], "total": 0, "abertos": 0, "contagem": {}, "decididos": 0, "calculado_em": None}
     contagem = df.classe.value_counts().to_dict()

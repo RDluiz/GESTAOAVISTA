@@ -213,6 +213,11 @@ async def kpi_religar(current_user: dict = Depends(require_admin), backend=Depen
 #              no PNCP, CNPJ ou vínculo aprovado (orgao_vinculos), porque quem
 #              publica nem sempre é quem compra.
 #   cliente    parte do nome, sem acento/caixa ("paraiba", "ebserh").
+#   produto    marca e/ou molécula ("keytruda", "pembrolizumabe"). Casa pelo
+#              nome comercial (checklist, proposta, contrato) OU pela molécula;
+#              a marca digitada vira a(s) molécula(s) dos itens que a têm, e é
+#              assim que chega ao PNCP, que só tem molécula. O aviso de títulos
+#              (por cliente) não usa este filtro.
 #   de / ate   período de ABERTURA do checklist (funil e DL sem venda).
 #
 # O setor do usuário (`get_user_ufs`) é aplicado SEMPRE e antes de tudo:
@@ -314,7 +319,26 @@ def _casa_clientes(df, col_cnpj, col_uasg, cnpjs: set, vinculos: dict):
     return m
 
 
-def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=None, clientes=None, db=None):
+def _mols(txt) -> set:
+    return {m.strip() for m in str(txt or "").split(",") if m.strip()}
+
+
+def _moleculas_do_termo(v, termo: str) -> set:
+    """Moléculas (base) que o termo indica: as dos itens cujo nome comercial OU
+    molécula contém o termo. "keytruda" → {PEMBROLIZUMABE}."""
+    if v.empty or "moleculas" not in v.columns:
+        return set()
+    q = norm(termo)
+    hit = v[norm_series(v.produto.fillna("")).str.contains(q, regex=False) |
+            norm_series(v.moleculas.fillna("")).str.contains(q, regex=False)]
+    out = set()
+    for m in hit.moleculas.dropna().unique():
+        out |= _mols(m)
+    return out
+
+
+def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=None, clientes=None, db=None,
+            produto=None):
     """Monta `filtrar(df, col_uf, col_cliente, col_reg, col_cnpj, col_uasg)`.
 
     `clientes` = CNPJs (lista "a,b") — o filtro de cliente que funciona nas três
@@ -343,9 +367,25 @@ def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=No
                 (cnpjs_cons.update(alvo) if nome_cons.upper() == consultor else cnpjs_outros.update(alvo))
             cnpjs_outros -= cnpjs_cons
 
-    def filtrar(df, col_uf, col_cliente, col_reg=None, col_cnpj=None, col_uasg=None):
+    termo_prod = norm(produto) if produto and str(produto).strip() else ""
+    mols_prod = _moleculas_do_termo(v, produto) if termo_prod else set()
+
+    def filtrar(df, col_uf, col_cliente, col_reg=None, col_cnpj=None, col_uasg=None,
+                col_produto=None, col_mol=None):
         if df is None or df.empty:
             return df
+        if termo_prod:
+            tem_p = bool(col_produto and col_produto in df.columns)
+            tem_m = bool(col_mol and col_mol in df.columns)
+            if tem_p or tem_m:
+                m = pd.Series(False, index=df.index)
+                if tem_p:
+                    m |= norm_series(df[col_produto].fillna("")).str.contains(termo_prod, regex=False)
+                if tem_m:
+                    m |= df[col_mol].map(lambda x: bool(_mols(x) & mols_prod) or termo_prod in norm(x))
+                df = df[m]
+                if df.empty:
+                    return df
         uf = df[col_uf].astype(str).str.upper().str.strip()
         if ufs_user is not None:
             df, uf = df[uf.isin(set(ufs_user))], uf[uf.isin(set(ufs_user))]
@@ -379,6 +419,7 @@ def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=No
 
     filtrar.descricao = {"consultor": consultor or None, "regional": regional or None,
                          "ufs": ufs_sel, "cliente": cliente or None, "clientes": sorted(cnpjs_sel) or None,
+                         "produto": produto or None, "moleculas_do_produto": sorted(mols_prod) or None,
                          "ufs_da_regional": ufs_reg, "setor_do_usuario": ufs_user}
     return filtrar
 
@@ -393,7 +434,7 @@ def kpi_opcoes(current_user: dict = Depends(get_current_user), backend=Depends(g
     """Valores para os seletores da barra de filtros (já no setor do usuário)."""
     v = _vinculos(backend.db)
     if v.empty:
-        return {"consultores": [], "regionais": [], "ufs": [], "clientes": []}
+        return {"consultores": [], "regionais": [], "ufs": [], "clientes": [], "produtos": []}
     f = _filtro(current_user, v, db=backend.db)
     vv = f(v, "uf", "cliente", "regional", col_cnpj="cnpj")
     mapa = get_mapa_consultores()
@@ -412,7 +453,24 @@ def kpi_opcoes(current_user: dict = Depends(get_current_user), backend=Depends(g
         "nomes": g.cliente.agg(lambda s: sorted(set(s))[:4]),
         "uf": g.uf.agg(lambda s: ", ".join(sorted(set(s)))),
         "itens": g.size()}).reset_index().sort_values("itens", ascending=False))
+    # Sugestões do filtro produto/molécula: moléculas e marcas (1ª palavra do
+    # nome comercial) do checklist, com quantos itens.
+    from services import kpi_produtos as KP
+    sug = {}
+    if "moleculas" in vv.columns:
+        for ms, n in vv.moleculas.dropna().value_counts().items():
+            for m in _mols(ms):
+                k = ("molécula", m)
+                sug[k] = sug.get(k, 0) + int(n)
+    for prod, n in (vv.produto.dropna().value_counts().items() if "produto" in vv.columns else []):
+        mc = KP.marca(prod)
+        if mc:
+            k = ("marca", mc)
+            sug[k] = sug.get(k, 0) + int(n)
+    produtos = [{"termo": t, "tipo": tp, "itens": n}
+                for (tp, t), n in sorted(sug.items(), key=lambda x: -x[1])[:3000]]
     return {
+        "produtos": produtos,
         "consultores": consultores,
         "regionais": sorted(r for r in vv.regional.dropna().astype(str).unique() if r),
         "ufs": sorted(ufs_vis),
@@ -421,23 +479,24 @@ def kpi_opcoes(current_user: dict = Depends(get_current_user), backend=Depends(g
     }
 
 
-def _base(backend, current_user, regional, consultor, ufs, cliente, clientes=None):
+def _base(backend, current_user, regional, consultor, ufs, cliente, clientes=None, produto=None):
     db = backend.db
     v = _vinculos(db)
-    return db, v, _filtro(current_user, v, regional, consultor, ufs, cliente, clientes, db=db)
+    return db, v, _filtro(current_user, v, regional, consultor, ufs, cliente, clientes, db=db, produto=produto)
 
 
 @router.get("/painel")
 def kpi_painel(regional: str | None = Query(None), consultor: str | None = Query(None),
                ufs: str | None = Query(None), cliente: str | None = Query(None),
                clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
+               produto: str | None = Query(None, description="marca e/ou molécula"),
                de: str = Query("2025-01-01"), ate: str | None = Query(None),
                current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     ate = _ate(ate)
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     if v.empty:
         return {"vazio": True}
-    vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj")
+    vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj", col_produto="produto", col_mol="moleculas")
     dl = L.funil(vf, de=de, ate=ate, grupo="Dispensa", por=None)
     # Ganho→venda por modalidade: referência de TODAS as regionais (só o setor do usuário).
     modal = L.funil(v, de=de, ate=ate, por="grupo", ufs=get_user_ufs(current_user))
@@ -467,14 +526,15 @@ def kpi_painel(regional: str | None = Query(None), consultor: str | None = Query
 def kpi_dispensas(regional: str | None = Query(None), consultor: str | None = Query(None),
                   ufs: str | None = Query(None), cliente: str | None = Query(None),
                clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
+               produto: str | None = Query(None, description="marca e/ou molécula"),
                   de: str = Query("2025-01-01"), ate: str | None = Query(None),
                   por: str = Query("uf", pattern="^(uf|regional|cliente|modalidade|status_checklist)$"),
                   current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     ate = _ate(ate)
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     if v.empty:
         return {"vazio": True}
-    vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj")
+    vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj", col_produto="produto", col_mol="moleculas")
     return {"por_uf": L.funil(vf, de=de, ate=ate, grupo="Dispensa", por=por, por_limite=300),
             "sem_venda": P.dl_sem_venda(db, v, de=de, filtrar=f), "filtros": f.descricao}
 
@@ -504,11 +564,12 @@ def kpi_motivo_apagar(chave: str, current_user: dict = Depends(get_current_user)
 def kpi_nao_captados(regional: str | None = Query(None), consultor: str | None = Query(None),
                      ufs: str | None = Query(None), cliente: str | None = Query(None),
                clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
+               produto: str | None = Query(None, description="marca e/ou molécula"),
                      somente_abertos: bool = Query(False),
                      classe: str = Query("nao_captado", pattern="^(nao_captado|edital_sem_o_item|data_remarcada|captado)$"),
                      incluir_decididos: bool = Query(False), limite: int = Query(500, ge=1, le=5000),
                      current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     return NC.listar(_nc(db), somente_abertos=somente_abertos, classe=classe,
                      incluir_decididos=incluir_decididos, limite=limite, filtrar=f)
 
@@ -532,9 +593,10 @@ def kpi_nc_decisao(body: DecisaoIn, current_user: dict = Depends(get_current_use
 def kpi_saldo(regional: str | None = Query(None), consultor: str | None = Query(None),
               ufs: str | None = Query(None), cliente: str | None = Query(None),
                clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
+               produto: str | None = Query(None, description="marca e/ou molécula"),
               dias: int = Query(90, ge=1, le=365),
               current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     return P.saldo_a_vencer(db, dias=dias, filtrar=f)
 
 
@@ -567,12 +629,12 @@ async def kpi_produto_molecula(body: ProdutoMoleculaIn, current_user: dict = Dep
 @router.get("/dl_andamento")
 def kpi_dl_andamento(regional: str | None = Query(None), consultor: str | None = Query(None),
                      ufs: str | None = Query(None), cliente: str | None = Query(None),
-                     clientes: str | None = Query(None),
+                     clientes: str | None = Query(None), produto: str | None = Query(None),
                      etapa: str | None = Query(None, pattern="^(contrato|resultado|aviso|revogada|aguardando|sem_publicacao|divergencia)$"),
                      de: str | None = Query(None), ate: str | None = Query(None),
                      limite: int = Query(2000, ge=1, le=10000),
                      current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     DLA.recalcular_se_velho(db)
 
     def filtrar(df, *a, **kw):
@@ -610,10 +672,10 @@ def kpi_mudancas(carga_id: int | None = Query(None), aba: str | None = Query(Non
                  tipo: str | None = Query(None, pattern="^(novo|saiu|voltou|alterado)$"),
                  campo: str | None = Query(None), de_valor: str | None = Query(None), para_valor: str | None = Query(None),
                  regional: str | None = Query(None), consultor: str | None = Query(None),
-                 ufs: str | None = Query(None), cliente: str | None = Query(None), clientes: str | None = Query(None),
+                 ufs: str | None = Query(None), cliente: str | None = Query(None), clientes: str | None = Query(None), produto: str | None = Query(None),
                  limite: int = Query(2000, ge=1, le=20000),
                  current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     return MUD.resumo(db, carga_id=carga_id, filtrar=f, aba=aba, tipo=tipo, campo=campo,
                       de=de_valor, para=para_valor, limite=limite)
 

@@ -94,7 +94,7 @@ const pctDe = (a, b) => (b ? (a * 100) / b : 0)
 
 // ═══ Filtros (consultor, regional, UF, cliente, período) ═══════════════════
 
-export const FILTROS_VAZIOS = { consultor: '', regional: '', ufs: [], clientes: [], cliente: '', de: '', ate: '' }
+export const FILTROS_VAZIOS = { consultor: '', regional: '', ufs: [], clientes: [], cliente: '', produto: '', de: '', ate: '' }
 
 /** Filtros da tela → parâmetros da API (vazios ficam de fora). */
 export function paramsDe(f) {
@@ -104,6 +104,7 @@ export function paramsDe(f) {
   if (f.ufs?.length) p.ufs = f.ufs.join(',')
   if (f.clientes?.length) p.clientes = f.clientes.join(',')
   if (f.cliente?.trim()) p.cliente = f.cliente.trim()
+  if (f.produto?.trim()) p.produto = f.produto.trim()
   if (f.de) p.de = f.de
   if (f.ate) p.ate = f.ate
   return p
@@ -191,6 +192,28 @@ function SeletorClientes({ opcoes, filtros, mudar }) {
   )
 }
 
+/**
+ * Marca e/ou molécula ("keytruda", "pembrolizumabe"). O backend casa pelo nome
+ * comercial OU pela molécula; a marca vira a molécula para chegar ao PNCP.
+ * Aplica 600 ms depois de parar de digitar, ou no Enter.
+ */
+function CampoProduto({ opcoes, filtros, mudar }) {
+  const [txt, setTxt] = useState(filtros.produto || '')
+  useEffect(() => { setTxt(filtros.produto || '') }, [filtros.produto])
+  useEffect(() => {
+    const t = setTimeout(() => { if ((txt || '') !== (filtros.produto || '')) mudar({ ...filtros, produto: txt }) }, 600)
+    return () => clearTimeout(t)
+  }, [txt]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      <input list="kpi-produtos" value={txt} onChange={e => setTxt(e.target.value)} aria-label="Produto ou molécula"
+        onKeyDown={e => { if (e.key === 'Enter') mudar({ ...filtros, produto: txt }) }}
+        placeholder="marca ou molécula" className="h-10 w-52 rounded-lg border border-gray-300 bg-white text-sm px-2" />
+      <datalist id="kpi-produtos">{(opcoes?.produtos || []).slice(0, 1500).map(p => <option key={`${p.tipo}|${p.termo}`} value={p.termo}>{p.tipo} · {p.itens} itens</option>)}</datalist>
+    </>
+  )
+}
+
 export function ChipsClientes({ opcoes, filtros, mudar }) {
   const porCnpj = Object.fromEntries((opcoes?.clientes || []).map(c => [c.cnpj, c]))
   if (!filtros.clientes.length && !filtros.cliente) return null
@@ -223,7 +246,7 @@ export function ChipsClientes({ opcoes, filtros, mudar }) {
 export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
   const set = (k) => (e) => mudar({ ...filtros, [k]: e.target.value })
   const consultorSel = opcoes?.consultores?.find(c => c.nome === filtros.consultor)
-  const ativos = ['consultor', 'regional', 'cliente', 'de', 'ate'].filter(k => filtros[k]).length
+  const ativos = ['consultor', 'regional', 'cliente', 'produto', 'de', 'ate'].filter(k => filtros[k]).length
     + (filtros.ufs.length ? 1 : 0) + (filtros.clientes.length ? 1 : 0)
   const campo = 'h-10 rounded-lg border border-gray-300 bg-white text-sm px-2'
   const rotulo = 'flex flex-col gap-1 text-xs font-semibold text-gray-600'
@@ -246,6 +269,7 @@ export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
         </label>
         <div className={rotulo}>UF<SeletorUfs opcoes={opcoes?.ufs || []} valor={filtros.ufs} mudar={(ufs) => mudar({ ...filtros, ufs })} /></div>
         <div className={rotulo}>Cliente<SeletorClientes opcoes={opcoes} filtros={filtros} mudar={mudar} /></div>
+        <div className={rotulo}>Produto / molécula<CampoProduto opcoes={opcoes} filtros={filtros} mudar={mudar} /></div>
         <div className={rotulo}>Abertura do checklist
           <span className="flex items-center gap-1.5">
             <input type="date" aria-label="Abertura de" value={filtros.de} onChange={set('de')} className={`${campo} w-[150px]`} />
@@ -259,6 +283,9 @@ export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
         )}
       </div>
       <ChipsClientes opcoes={opcoes} filtros={filtros} mudar={mudar} />
+      {filtros.produto && (
+        <p className="text-xs text-gray-600">Produto/molécula "<b>{filtros.produto}</b>": casa pelo nome comercial (checklist, proposta, contrato) ou pela molécula; no PNCP, que só tem molécula, vale a molécula. O aviso de títulos vencidos não usa este filtro.</p>
+      )}
       {filtros.clientes.length > 0 && (
         <p className="text-xs text-gray-600">Cliente pelo CNPJ: vale no checklist, nos contratos e no PNCP — lá também pelos vínculos aprovados em Vínculos PNCP (quem publica nem sempre é quem compra).</p>
       )}

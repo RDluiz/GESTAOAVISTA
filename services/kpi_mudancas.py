@@ -55,6 +55,13 @@ def _contexto(conn, df: pd.DataFrame) -> pd.DataFrame:
         pr["codigo"] = pr.codigo.astype(str).str.replace(r"\.0$", "", regex=True)
         if not cl.empty:   # CNPJ da proposta vem do checklist de origem
             pr = pr.merge(cl.drop_duplicates("codigo")[["codigo", "cnpj"]], on="codigo", how="left")
+    # molécula: do item (cl) pela tabela de ligação; da proposta, pelo nome do produto
+    vin = _q(conn, "SELECT chave, produto AS _p, moleculas FROM kpi_vinculos")
+    if not vin.empty:
+        cl = cl.merge(vin[["chave", "moleculas"]], on="chave", how="left") if not cl.empty else cl
+        por_nome = vin.dropna(subset=["moleculas"]).drop_duplicates("_p").set_index("_p").moleculas.to_dict()
+        if not pr.empty:
+            pr["moleculas"] = pr.produto.map(por_nome)
     a = df[df.aba == "cl"].merge(cl, on="chave", how="left") if not cl.empty else df[df.aba == "cl"]
     b = df[df.aba == "pr"].merge(pr, on="chave", how="left") if not pr.empty else df[df.aba == "pr"]
     return pd.concat([a, b], ignore_index=True)
@@ -85,7 +92,7 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
         if c not in df.columns:
             df[c] = None
     if filtrar is not None:
-        df = filtrar(df, "uf", "cliente", "regional", col_cnpj="cnpj")
+        df = filtrar(df, "uf", "cliente", "regional", col_cnpj="cnpj", col_produto="produto", col_mol="moleculas")
     por_tipo = {f"{a}|{t}": int(n) for (a, t), n in df.groupby(["aba", "tipo"]).size().items()}
     alt = df[df.tipo == "alterado"]
     campos = alt.campo.value_counts().to_dict()

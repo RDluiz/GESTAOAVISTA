@@ -340,6 +340,21 @@ item, 1.906 mudanças de campo; proposta 488 entraram, 27 saíram, 13 voltaram, 
 Testes: `tests/test_kpi_mudancas.py` (cota ME/EPP, concorrentes, troca de item, oscilação de um
 dia, sumiço longo, relatório de qualidade), `tests/test_kpi_historico.py`.
 
+## Filtro produto / molécula (26/10/2026)
+Pedido do Luiz: buscar por nome de molécula e/ou marca. Campo **Produto / molécula** na barra
+(parâmetro `produto=`), com sugestões das moléculas e marcas do checklist (`/api/kpi/opcoes`).
+
+- Casa pelo **nome comercial** (checklist, proposta, contrato) **ou pela molécula** (base sem sal).
+- A marca digitada vira a(s) molécula(s) dos itens que a têm — "keytruda" → PEMBROLIZUMABE — e é
+  assim que chega ao **PNCP** (não captados, andamento das DL), que só tem molécula.
+- `kpi_vinculos.moleculas`: molécula de cada item (proposta > contratos > de-para), 99% dos
+  itens. Saldo a vencer usa o `principio_ativo` do contrato.
+- O aviso de títulos vencidos (por cliente) não usa o filtro.
+
+Ex. real (NE-Luiz, "keytruda"): 7 itens de DL, 42,9% viraram venda; 2 DL ganhas sem venda
+(R$ 17,8 mi); 4 não captados de pembrolizumabe (SES-MA, SESAP-RN…); 1 saldo a vencer (R$ 1,64 mi).
+Testes: `test_filtro_produto_*` em `tests/test_kpi_painel.py`.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

@@ -74,7 +74,7 @@ def test_motivo_valida_e_sobrescreve(db):
 def test_saldo_a_vencer_janela_e_valor(db):
     hoje = date(2026, 10, 26)
     d = lambda n: (hoje + timedelta(days=n)).isoformat() + " 00:00:00"
-    _exec(db, """CREATE TABLE contratos (id INTEGER PRIMARY KEY, contrato TEXT, cnpj TEXT, orgao TEXT, uf_cliente TEXT,
+    _exec(db, """CREATE TABLE contratos (id INTEGER PRIMARY KEY, contrato TEXT, cnpj TEXT, principio_ativo TEXT, orgao TEXT, uf_cliente TEXT,
                  regional TEXT, descricao TEXT, laboratorio TEXT, modalidade TEXT, vigencia TEXT,
                  data_contrato TEXT, qtd_contratada REAL, faturado REAL, saldo REAL, valor_unt REAL)""",
           ("INSERT INTO contratos (id, contrato, orgao, uf_cliente, regional, descricao, laboratorio, modalidade, "
@@ -523,3 +523,45 @@ def test_rotas_andamento_registradas():
     from app.main import app
     p = app.openapi()["paths"]
     assert "/api/kpi/dl_andamento" in p and "/api/kpi/dl_andamento/conferir" in p
+
+
+# ── Filtro produto / molécula ───────────────────────────────────────────────
+
+V_PROD = pd.DataFrame([
+    {"uf": "CE", "regional": "NE - LUIZ", "cliente": "SESA", "cnpj": "1", "produto": "KEYTRUDA 100MG 4ML", "moleculas": "PEMBROLIZUMABE"},
+    {"uf": "CE", "regional": "NE - LUIZ", "cliente": "SESA", "cnpj": "1", "produto": "KEYTRUDA SFI 100MG", "moleculas": "PEMBROLIZUMABE"},
+    {"uf": "PB", "regional": "NE - LUIZ", "cliente": "SES", "cnpj": "2", "produto": "OPDIVO 40MG", "moleculas": "NIVOLUMABE"},
+    {"uf": "PB", "regional": "NE - LUIZ", "cliente": "SES", "cnpj": "2", "produto": "ENTYVIO 300MG", "moleculas": None},
+])
+
+
+def test_filtro_produto_marca_vira_molecula_no_pncp(monkeypatch):
+    R = _rotas_kpi(monkeypatch, {}, {})
+    f = R._filtro({"role": "admin"}, V_PROD, produto="keytruda")
+    assert f.descricao["moleculas_do_produto"] == ["PEMBROLIZUMABE"]
+    assert len(f(V_PROD, "uf", "cliente", "regional", col_produto="produto", col_mol="moleculas")) == 2
+    pncp = pd.DataFrame([{"uf": "CE", "orgao": "X", "moleculas": "PEMBROLIZUMABE"},
+                         {"uf": "CE", "orgao": "Y", "moleculas": "NIVOLUMABE, PEMBROLIZUMABE"},
+                         {"uf": "CE", "orgao": "Z", "moleculas": "NIVOLUMABE"}])
+    assert list(f(pncp, "uf", "orgao", None, col_mol="moleculas").orgao) == ["X", "Y"]
+
+
+def test_filtro_produto_por_molecula_e_por_nome_sem_molecula(monkeypatch):
+    R = _rotas_kpi(monkeypatch, {}, {})
+    f = R._filtro({"role": "admin"}, V_PROD, produto="Nivolumabe")
+    assert list(f(V_PROD, "uf", "cliente", "regional", col_produto="produto", col_mol="moleculas").produto) == ["OPDIVO 40MG"]
+    f2 = R._filtro({"role": "admin"}, V_PROD, produto="entyvio")       # item sem molécula: casa pelo nome
+    assert list(f2(V_PROD, "uf", "cliente", "regional", col_produto="produto", col_mol="moleculas").produto) == ["ENTYVIO 300MG"]
+    contratos = pd.DataFrame([{"uf": "CE", "orgao": "A", "descricao": "KEYTRUDA SOL INJ", "moleculas": None},
+                              {"uf": "CE", "orgao": "B", "descricao": "PEMBROLIZUMABE GENERICO", "moleculas": "PEMBROLIZUMABE"},
+                              {"uf": "CE", "orgao": "C", "descricao": "OUTRO", "moleculas": "OUTRA"}])
+    fk = R._filtro({"role": "admin"}, V_PROD, produto="keytruda")
+    assert list(fk(contratos, "uf", "orgao", None, col_produto="descricao", col_mol="moleculas").orgao) == ["A", "B"]
+
+
+def test_filtro_produto_nao_se_aplica_onde_nao_ha_produto(monkeypatch):
+    """Aviso de títulos (por cliente) não tem produto: o filtro não esvazia."""
+    R = _rotas_kpi(monkeypatch, {}, {})
+    f = R._filtro({"role": "admin"}, V_PROD, produto="keytruda")
+    tit = pd.DataFrame([{"uf": "CE", "cliente": "SESA"}])
+    assert len(f(tit, "uf", "cliente", None)) == 1

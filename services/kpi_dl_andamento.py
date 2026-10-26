@@ -389,7 +389,7 @@ def listar(db, filtrar=None, etapa: str | None = None, limite: int = 2000) -> di
     if df.empty:
         return {"itens": [], "total": 0, "contagem": {}, "resumo": {}, "calculado_em": None}
     if filtrar is not None:
-        df = filtrar(df, "uf", "cliente", "regional", col_cnpj="cnpj")
+        df = filtrar(df, "uf", "cliente", "regional", col_cnpj="cnpj", col_mol="moleculas")
     df = df.copy()
     df["aguardando"] = (df.etapa == "sem_publicacao") & (df.dias_desde_abertura <= ESPERA_NORMAL)
     contagem = df.etapa.value_counts().to_dict()

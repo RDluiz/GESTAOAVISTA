@@ -47,12 +47,13 @@ def _cod(s) -> str:
 
 
 def _filtra(df: pd.DataFrame, ufs, regional=None, col_uf="uf", col_reg="regional",
-            filtrar=None, col_cliente="cliente", col_cnpj="cnpj") -> pd.DataFrame:
+            filtrar=None, col_cliente="cliente", col_cnpj="cnpj", col_produto="produto") -> pd.DataFrame:
     """Setor (`ufs`), regional e, por fim, os filtros da tela (`filtrar`, montado
     no router: consultor, UF, cliente — ver routers/kpi.py::_filtro)."""
     if filtrar is not None:
         df = filtrar(df, col_uf, col_cliente, col_reg if col_reg in df.columns else None,
-                     col_cnpj=col_cnpj if col_cnpj in df.columns else None)
+                     col_cnpj=col_cnpj if col_cnpj in df.columns else None,
+                     col_produto=col_produto, col_mol="moleculas")
     if ufs is not None:
         df = df[df[col_uf].astype(str).str.upper().isin({u.upper() for u in ufs})]
     if regional and col_reg in df.columns:
@@ -154,7 +155,7 @@ def saldo_a_vencer(db, ufs=None, dias: int = 90, assinados_desde: str = "2025-01
     conn = db.get_connection()
     try:
         df = pd.read_sql_query("""
-            SELECT id, contrato, cnpj, orgao, uf_cliente AS uf, regional, descricao, laboratorio,
+            SELECT id, contrato, cnpj, orgao, uf_cliente AS uf, regional, descricao, principio_ativo, laboratorio,
                    modalidade, substr(vigencia,1,10) AS vigencia, substr(data_contrato,1,10) AS data_contrato,
                    qtd_contratada, faturado, saldo, valor_unt
             FROM contratos
@@ -163,7 +164,10 @@ def saldo_a_vencer(db, ufs=None, dias: int = 90, assinados_desde: str = "2025-01
             conn, params=(hoje, limite, assinados_desde))
     finally:
         conn.close()
-    df = _filtra(df, ufs, filtrar=filtrar, col_cliente="orgao", col_reg="_sem_regional")
+    if filtrar is not None and not df.empty:   # molécula do contrato, para o filtro produto/molécula
+        from services import kpi_nao_captados as NC
+        df["moleculas"] = df.principio_ativo.map(lambda p: ", ".join(sorted(NC._moleculas(p))) or None)
+    df = _filtra(df, ufs, filtrar=filtrar, col_cliente="orgao", col_reg="_sem_regional", col_produto="descricao")
     for c in ("qtd_contratada", "faturado", "saldo", "valor_unt"):
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
     df["saldo_rs"] = df.saldo * df.valor_unt
