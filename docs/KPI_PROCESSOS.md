@@ -206,6 +206,37 @@ real; o sinal útil para a ROBERTA é o "sem o item", que agora aparece no card 
 Testes: `test_cliente_por_cnpj_chega_ao_pncp_pelo_vinculo`,
 `test_consultor_de_clientes_exclusivos_chega_ao_pncp`, `test_opcoes_lista_clientes_por_cnpj`.
 
+## Nome comercial → molécula (26/10/2026)
+Pergunta do Luiz: o checklist traz o nome comercial, que muda no contrato e não aparece no PNCP —
+qual o impacto? Medido antes de mexer:
+
+| Ponto | Impacto medido | Decisão |
+|---|---|---|
+| Checklist → contrato | nenhum: liga pelo código do item (92,2%) | — |
+| Contrato → venda com nome diferente (marca+dose) | 3 itens saem da DL sem venda (R$ 0,1 mi de 349,8 mi); funil 24,0% → 24,1% | **não fazer** |
+| Apresentação (dose/forma) no PNCP | 6 dos 284 não captados do NE; 63% do PNCP sem descrição de item | **não fazer** |
+| Itens do checklist sem molécula | 385 itens / 166 produtos fora do cruzamento com o PNCP | **feito** |
+
+`services/kpi_produtos.py` completa a molécula de quem não resolve pelo código do item:
+1. **manual** (tela Não captados → "Produtos do checklist sem molécula") — vence sempre, nunca
+   apagado pelo recálculo; registra quem e quando; desfazer volta ao automático;
+2. **catálogo**: a marca (1ª palavra do nome) em `produtos_prioritarios` com uma molécula só —
+   conferidas uma a uma: 94 de 94 certas;
+3. **genérico no nome**: o nome já traz uma molécula conhecida (CL VANCOMICINA, ABIRATERONA…),
+   só com um candidato.
+
+Tabela `kpi_produto_molecula` (chave = código do item sem zeros, ou "N:<nome>" sem código).
+O cruzamento com o PNCP (`kpi_nao_captados._ler`) usa o de-para com a prioridade
+proposta > contratos > de-para. Salvar na tela refaz os não captados na hora (~3 s).
+
+Resultado com os dados de 26/10: 167 produtos (395 itens) resolvidos sozinhos (136 catálogo, 31
+genérico); **115 produtos (171 itens) pendentes** para preencher (LEVOID, NOXX, BENICAR, BOTOX,
+CIMZIA…). Universo do PNCP +83 contratações (4.959 → 5.042); no NE: não captados 284 → 285,
+editais captados sem o item 295 → 303. O ganho foi menor que a estimativa (até 53 no NE): a
+maioria desses editais já tinha checklist do mesmo órgão e data.
+Testes: `test_de_para_catalogo_generico_e_pendente`, `test_de_para_manual_vence_e_sobrevive_ao_recalculo`,
+`test_nao_captados_usa_o_de_para`, `test_rotas_de_para_registradas`.
+
 ## Próximas fases
 5. Conferência ao vivo no PNCP pelo nº do processo (o estudo confirmou 96% da amostra) e
    andamento da DL publicada só depois da homologação.

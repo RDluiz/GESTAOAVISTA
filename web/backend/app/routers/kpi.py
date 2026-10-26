@@ -16,6 +16,8 @@
 - POST /api/kpi/nao_captados/decisao   "já captado" / "não é nosso" / desfazer
 - GET  /api/kpi/saldo_a_vencer    aba Saldo a vencer
 - GET  /api/kpi/opcoes            valores dos seletores (consultores, regionais, UFs, clientes)
+- GET  /api/kpi/produtos_molecula de-para produto comercial → molécula (pendentes, automáticos, manuais)
+- POST /api/kpi/produto_molecula  grava/desfaz o de-para manual e refaz os não captados
 
 Setor: toda leitura passa pelas UFs do usuário (`get_user_ufs`). O filtro de
 REGIONAL (rótulo da planilha, ex. "NE - LUIZ") vale direto para o que vem do
@@ -41,6 +43,7 @@ from pydantic import BaseModel
 
 from services import kpi_ligacao as L
 from services import kpi_nao_captados as NC
+from services import kpi_produtos as KP
 from services import kpi_painel as P
 from services import kpi_processos as K
 
@@ -524,3 +527,26 @@ def kpi_saldo(regional: str | None = Query(None), consultor: str | None = Query(
               current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
     return P.saldo_a_vencer(db, dias=dias, filtrar=f)
+
+
+# ── De-para produto comercial → molécula ────────────────────────────────────
+
+@router.get("/produtos_molecula")
+def kpi_produtos_molecula(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    return KP.listar(backend.db)
+
+
+class ProdutoMoleculaIn(BaseModel):
+    chave: str
+    produto: str | None = None
+    principio_ativo: str | None = None   # vazio = desfaz o manual
+
+
+@router.post("/produto_molecula")
+async def kpi_produto_molecula(body: ProdutoMoleculaIn, current_user: dict = Depends(get_current_user),
+                               backend=Depends(get_backend)):
+    r = KP.salvar(backend.db, body.chave, body.produto or "", body.principio_ativo,
+                  current_user.get("username") or "")
+    # A molécula muda o universo dos não captados: refaz já (~3 s).
+    r["nao_captados"] = await run_in_threadpool(NC.recalcular, backend.db)
+    return r

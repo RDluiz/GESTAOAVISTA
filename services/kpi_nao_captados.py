@@ -139,17 +139,33 @@ def _ler(db, desde: str):
                         encerramento_proposta enc, link
                  FROM pncp_cruzamentos WHERE tipo='Edital' AND data_publicacao >= ?""", (desde,)),
         ], ignore_index=True)
-        cl = q("""SELECT codigo, uf, cnpj_dig, cliente, data_abertura, observacoes_internas, id_item_norm
+        cl = q("""SELECT codigo, uf, cnpj_dig, cliente, data_abertura, observacoes_internas, id_item_norm, produto
                   FROM kpi_checklist WHERE ativo = 1""")
         # item → princípio ativo: proposta (o mesmo código de item) e contratos
+        # Ordem = prioridade crescente (calcular usa keep="last"): de-para
+        # (entra na frente, logo abaixo) < contratos < proposta.
         mapa = pd.concat([
-            q("SELECT id_item_norm i, principio_ativo pa FROM kpi_proposta WHERE principio_ativo IS NOT NULL"),
             q("SELECT item i, principio_ativo pa FROM contratos WHERE principio_ativo IS NOT NULL"),
+            q("SELECT id_item_norm i, principio_ativo pa FROM kpi_proposta WHERE principio_ativo IS NOT NULL"),
         ], ignore_index=True)
         vin = q("""SELECT cnpj_alvo, valor, ancora_cnpj FROM orgao_vinculos
                    WHERE status='aprovado' AND ativo=1""")
     finally:
         conn.close()
+    # De-para produto comercial → molécula (services/kpi_produtos.py): completa
+    # os itens que nem a proposta nem os contratos resolvem pelo código.
+    try:
+        from services import kpi_produtos as KP
+        KP.calcular(db)
+        extra = KP.mapa(db)
+        if extra:
+            mapa = pd.concat([pd.DataFrame({"i": list(extra), "pa": list(extra.values())}), mapa],
+                             ignore_index=True)
+            cl = cl.copy()
+            cl["id_item_norm"] = [KP.chave_item(i, p) if KP.chave_item(i, p) in extra else i
+                                  for i, p in zip(cl.id_item_norm, cl.get("produto", [None] * len(cl)))]
+    except Exception:  # noqa: BLE001 — de-para fora do ar não derruba o cruzamento
+        logger.exception("KPI: de-para de produtos indisponível; seguindo sem ele.")
     return pncp, cl, mapa, vin
 
 
@@ -165,10 +181,10 @@ def calcular(pncp, cl, mapa, vin, hoje: str | None = None) -> pd.DataFrame:
 
     # ── checklist no nível do edital ──
     mapa = mapa.dropna().copy()
-    mapa["i"] = mapa.i.astype(str).str.strip().str.lstrip("0")
-    pa_do_item = mapa.drop_duplicates("i").set_index("i").pa.to_dict()
+    mapa["i"] = mapa.i.astype(str).str.strip().map(lambda s: s if s.startswith("N:") else s.lstrip("0"))
+    pa_do_item = mapa.drop_duplicates("i", keep="last").set_index("i").pa.to_dict()
     cl = cl.copy()
-    cl["pa"] = cl.id_item_norm.astype(str).str.lstrip("0").map(pa_do_item)
+    cl["pa"] = cl.id_item_norm.astype(str).map(lambda s: s if s.startswith("N:") else s.lstrip("0")).map(pa_do_item)
     K = cl.groupby("codigo").agg(uf=("uf", "first"), cnpj=("cnpj_dig", "first"), cli=("cliente", "first"),
                                  ab=("data_abertura", "first"), obs=("observacoes_internas", "first"),
                                  pas=("pa", lambda s: "|".join(sorted({x for x in s if isinstance(x, str)})))

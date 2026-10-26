@@ -351,3 +351,71 @@ def test_opcoes_lista_clientes_por_cnpj(db, monkeypatch):
     o = R.kpi_opcoes(current_user={"role": "admin"}, backend=b)
     assert o["clientes"][0] == {"cnpj": DLOG, "nome": "DEPART DE LOGIS ESPLANADA DO MINIST",
                                 "nomes": ["DEPART DE LOGIS ESPLANADA DO MINIST"], "uf": "DF", "itens": 2}
+
+
+# ── De-para produto comercial → molécula ────────────────────────────────────
+
+from services import kpi_produtos as KP  # noqa: E402
+
+
+def _base_produtos(db):
+    _exec(db,
+          "CREATE TABLE kpi_checklist (id_item_norm TEXT, produto TEXT, ativo INTEGER)",
+          ("INSERT INTO kpi_checklist VALUES (?,?,1)", [
+              ("1287", "KEYTRUDA 100MG", ), ("632", "ENTYVIO 108MG 0,68ML INJ C 2 CAN"),
+              ("1076", "CLOR VANCOMICINA 500MG 20AMP BLA"), ("153", "LEVOID 25MCG C 30 COMP"),
+              ("700", "AUSTEDO 12MG"), ("", "PRODUTO SEM CODIGO XYZ")]),
+          "CREATE TABLE kpi_proposta (id_item_norm TEXT, principio_ativo TEXT)",
+          ("INSERT INTO kpi_proposta VALUES (?,?)", [("1287", "PEMBROLIZUMABE")]),
+          "CREATE TABLE contratos (item TEXT, principio_ativo TEXT)",
+          ("INSERT INTO contratos VALUES (?,?)", [("999", "CLORIDRATO DE VANCOMICINA")]),
+          "CREATE TABLE produtos_prioritarios (nome TEXT, marca TEXT, principio_ativo TEXT)",
+          ("INSERT INTO produtos_prioritarios VALUES (?,?,?)", [
+              ("VEDOLIZUMABE | 300 mg", "ENTYVIO", "VEDOLIZUMABE"),
+              ("DEUTETRABENAZINA 9", "AUSTEDO", "DEUTETRABENAZINA"),
+              ("DEUTETRABENAZINA 12", "AUSTEDO", "DEUTETRABENAZINA")]))
+
+
+def test_de_para_catalogo_generico_e_pendente(db):
+    _base_produtos(db)
+    r = KP.calcular(db)
+    m = KP.mapa(db)
+    assert m == {"632": "VEDOLIZUMABE", "1076": "CLORIDRATO DE VANCOMICINA", "700": "DEUTETRABENAZINA"}
+    l = KP.listar(db)
+    assert {x["produto"] for x in l["pendentes"]} == {"LEVOID 25MCG C 30 COMP", "PRODUTO SEM CODIGO XYZ"}
+    assert {x["chave"]: x["origem"] for x in l["automaticos"]} == {"632": "catalogo", "1076": "nome_generico",
+                                                                    "700": "catalogo"}
+    assert r["pendentes"] == 2
+
+
+def test_de_para_manual_vence_e_sobrevive_ao_recalculo(db):
+    _base_produtos(db)
+    KP.calcular(db)
+    KP.salvar(db, "153", "LEVOID 25MCG C 30 COMP", "levotiroxina sodica", "luiz")
+    KP.salvar(db, "632", "ENTYVIO", "VEDOLIZUMABE (CORRIGIDO)", "luiz")
+    KP.calcular(db)
+    m = KP.mapa(db)
+    assert m["153"] == "LEVOTIROXINA SODICA" and m["632"] == "VEDOLIZUMABE (CORRIGIDO)"
+    assert {x["chave"] for x in KP.listar(db)["manuais"]} == {"153", "632"}
+    KP.salvar(db, "632", "ENTYVIO", "", "luiz")        # desfaz → volta o automático
+    KP.calcular(db)
+    assert KP.mapa(db)["632"] == "VEDOLIZUMABE"
+
+
+def test_nao_captados_usa_o_de_para():
+    """Item sem molécula pelo código passa a contar: o edital vira 'captado'."""
+    pncp = pd.DataFrame([_pncp(nc="E1", pa="VEDOLIZUMABE")])
+    cl = pd.DataFrame([_k(id_item_norm="632")])
+    sem = NC.calcular(pncp, cl, MAPA, VIN, hoje="2026-10-26")
+    assert sem.empty                                   # vedolizumabe fora do portfólio
+    com = NC.calcular(pncp, cl, pd.concat([pd.DataFrame([{"i": "632", "pa": "VEDOLIZUMABE"}]), MAPA]),
+                      VIN, hoje="2026-10-26")
+    assert com.classe.tolist() == ["captado"]
+
+
+def test_rotas_de_para_registradas():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.main import app
+    p = app.openapi()["paths"]
+    assert "/api/kpi/produtos_molecula" in p and "/api/kpi/produto_molecula" in p

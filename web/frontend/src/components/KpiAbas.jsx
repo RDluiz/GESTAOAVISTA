@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, Download, ExternalLink, Filter, X } from 'lucide-react'
 import {
-  apagarKpiMotivo, decidirKpiNaoCaptado, getKpiDispensas, getKpiNaoCaptados, getKpiSaldo, salvarKpiMotivo,
+  apagarKpiMotivo, decidirKpiNaoCaptado, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
+  salvarKpiMotivo, salvarKpiProdutoMolecula,
 } from '../api/kpi'
 import { linhaCSV } from '../utils/format'
 
@@ -506,6 +507,83 @@ function TabelaNc({ itens, decidir }) {
   )
 }
 
+// ═══ De-para produto comercial → molécula ══════════════════════════════════
+
+const ROTULO_ORIGEM = { manual: 'Manual', catalogo: 'Catálogo (marca)', nome_generico: 'Genérico no nome' }
+
+function LinhaDePara({ r, salvo }) {
+  const [pa, setPa] = useState(r.origem === 'pendente' ? '' : (r.principio_ativo || ''))
+  const [estado, setEstado] = useState('')
+  const salvar = (valor) => {
+    setEstado('salvando')
+    salvarKpiProdutoMolecula(r.chave, r.produto, valor)
+      .then(() => { setEstado(''); salvo() })
+      .catch(e => setEstado(e?.response?.data?.detail || e.message))
+  }
+  return (
+    <tr className="border-t border-gray-100 align-top">
+      <td className="px-4 py-2 min-w-[220px]">{r.produto}<div className="text-xs text-gray-500">item {r.chave.startsWith('N:') ? 'sem código' : r.chave}</div></td>
+      <td className="px-3 py-2 text-right">{fmtInt(r.itens)}</td>
+      <td className="px-3 py-2">{r.origem === 'pendente' ? <Pill tom="alerta">Sem molécula</Pill> : <Pill tom={r.origem === 'manual' ? 'info' : 'neutro'}>{ROTULO_ORIGEM[r.origem]}</Pill>}
+        {r.usuario && <div className="text-xs text-gray-500 mt-0.5">{r.usuario} · {fmtDia(r.em)}</div>}</td>
+      <td className="px-4 py-2 min-w-[300px]">
+        <div className="flex gap-1.5">
+          <input list="kpi-moleculas" value={pa} onChange={e => setPa(e.target.value)} placeholder="princípio ativo"
+            aria-label={`Molécula de ${r.produto}`} className="h-8 flex-1 rounded border border-gray-300 text-xs px-2" />
+          <button type="button" disabled={!pa.trim() || estado === 'salvando'} onClick={() => salvar(pa)}
+            className="px-2.5 h-8 rounded bg-brand-700 text-white text-xs font-semibold disabled:opacity-40">Salvar</button>
+          {r.origem === 'manual' && <button type="button" onClick={() => salvar('')} className="px-2 h-8 rounded text-xs text-gray-600 underline">desfazer</button>}
+        </div>
+        {estado && estado !== 'salvando' && <div className="text-xs text-red-700 mt-1">{estado}</div>}
+        {estado === 'salvando' && <div className="text-xs text-gray-600 mt-1">Salvando e refazendo os não captados...</div>}
+      </td>
+    </tr>
+  )
+}
+
+/**
+ * Produtos do checklist cuja molécula o sistema não acha pelo código do item
+ * (services/kpi_produtos.py). Sem molécula, o item não entra no cruzamento com
+ * o PNCP. O automático (catálogo pela marca, genérico no nome) já vale; o
+ * manual vence sempre e não é apagado pela recarga.
+ */
+function DeParaProdutos({ mudou }) {
+  const [d, setD] = useState(null)
+  const [aberto, setAberto] = useState(false)
+  const [verAuto, setVerAuto] = useState(false)
+  const carregar = () => getKpiProdutosMolecula().then(setD).catch(() => setD({ pendentes: [], automaticos: [], manuais: [], moleculas_conhecidas: [] }))
+  useEffect(() => { carregar() }, [])
+  if (!d) return null
+  const pend = d.pendentes.reduce((a, r) => a + (r.itens || 0), 0)
+  const linhas = verAuto ? [...d.manuais, ...d.automaticos] : d.pendentes
+  return (
+    <Secao titulo={`Produtos do checklist sem molécula (${fmtInt(d.pendentes.length)})`}
+      sub={`O checklist traz o nome comercial; a molécula vem do código do item (proposta e contratos). Estes ${fmtInt(d.pendentes.length)} produtos (${fmtInt(pend)} itens) não resolvem assim e ficam fora do cruzamento com o PNCP. ${fmtInt(d.automaticos.length)} outros foram resolvidos sozinhos pelo catálogo ou pelo nome genérico; ${fmtInt(d.manuais.length)} preenchidos à mão.`}
+      acao={<button type="button" onClick={() => setAberto(a => !a)} className="px-3 h-9 rounded-lg border border-gray-300 bg-white text-sm text-gray-700 hover:bg-gray-50 inline-flex items-center gap-1.5">
+        {aberto ? 'Fechar' : 'Preencher'} <ChevronDown size={14} className={aberto ? 'rotate-180' : ''} /></button>}>
+      {aberto && (
+        <>
+          <div className="px-4 pb-2 flex gap-2">
+            <button type="button" onClick={() => setVerAuto(false)} className={`px-3 h-8 rounded-full text-xs font-semibold border ${!verAuto ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-gray-700 border-gray-300'}`}>Sem molécula ({fmtInt(d.pendentes.length)})</button>
+            <button type="button" onClick={() => setVerAuto(true)} className={`px-3 h-8 rounded-full text-xs font-semibold border ${verAuto ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-gray-700 border-gray-300'}`}>Já resolvidos — conferir ({fmtInt(d.automaticos.length + d.manuais.length)})</button>
+          </div>
+          <datalist id="kpi-moleculas">{d.moleculas_conhecidas.map(m => <option key={m} value={m} />)}</datalist>
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-600 sticky top-0"><tr>
+                <th className="text-left px-4 py-2">Produto (nome comercial)</th><th className="text-right px-3 py-2">Itens</th>
+                <th className="text-left px-3 py-2">Origem</th><th className="text-left px-4 py-2">Molécula</th></tr></thead>
+              <tbody>{linhas.map(r => <LinhaDePara key={r.chave} r={r} salvo={() => { carregar(); mudou?.() }} />)}
+                {linhas.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-center text-gray-500">Nada aqui.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Secao>
+  )
+}
+
 export function NaoCaptados({ filtros }) {
   const [classe, setClasse] = useState('nao_captado')
   const [abertos, setAbertos] = useState(false)
@@ -524,6 +602,8 @@ export function NaoCaptados({ filtros }) {
     (d?.itens || []).map(r => [r.orgao, r.uf, r.moleculas, r.modalidade, r.data_publicacao, r.encerramento,
       r.orgao_no_checklist ? 'sim' : 'não', r.codigo_checklist, r.decisao, r.link]))
   return (
+    <div className="flex flex-col gap-4">
+    <DeParaProdutos mudou={carregar} />
     <Secao titulo="Contratações do PNCP × checklist"
       sub="Mesma UF, órgão compatível (CNPJ, raiz, vínculo aprovado, UASG ou nome), abertura a até 7 dias do fim da proposta e molécula em comum. Universo: o radar do PNCP do sistema, desde 2025."
       acao={<BotaoCsv onClick={exportar} />}>
@@ -544,6 +624,7 @@ export function NaoCaptados({ filtros }) {
         </>
       )}
     </Secao>
+    </div>
   )
 }
 

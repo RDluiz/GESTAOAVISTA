@@ -24,3 +24,6 @@ export const decidirKpiNaoCaptado = (numero_controle, decisao) =>
   api.post('/kpi/nao_captados/decisao', { numero_controle, decisao }).then(r => r.data)
 export const getKpiSaldo = (params = {}) => api.get('/kpi/saldo_a_vencer', { params }).then(r => r.data)
 export const getKpiOpcoes = () => api.get('/kpi/opcoes').then(r => r.data)
+export const getKpiProdutosMolecula = () => api.get('/kpi/produtos_molecula').then(r => r.data)
+export const salvarKpiProdutoMolecula = (chave, produto, principio_ativo) =>
+  api.post('/kpi/produto_molecula', { chave, produto, principio_ativo }, { timeout: 120000 }).then(r => r.data)
