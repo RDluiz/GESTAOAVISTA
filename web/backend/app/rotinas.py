@@ -163,9 +163,12 @@ def kpi_processos(b):
     from app.routers.kpi import pasta_anexos, limpar_anexos_antigos
     try:
         r = K.importar_do_outlook(b.db, pasta_anexos(),
-                                  desde=datetime.combine(date.today(), dtime.min))
+                                  desde=datetime.combine(date.today(), dtime.min),
+                                  data_exigida=date.today().isoformat())
     except K.ErroCarga as e:
-        if "Nenhum e-mail" in str(e):
+        # Ainda não chegou (ou chegou só um anexo de outro dia): pulada, sem
+        # espera de 1 h — o agendador tenta de novo em 10 min.
+        if "Nenhum e-mail" in str(e) or "ainda não chegou" in str(e):
             return None
         raise
     limpar_anexos_antigos(pasta_anexos())

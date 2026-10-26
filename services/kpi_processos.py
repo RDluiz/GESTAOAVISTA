@@ -771,8 +771,25 @@ def buscar_anexo_outlook(destino_dir: str, desde: datetime | None = None, callba
     return _buscar()
 
 
-def importar_do_outlook(db, destino_dir: str, desde: datetime | None = None, callback=None) -> dict:
+def importar_do_outlook(db, destino_dir: str, desde: datetime | None = None, callback=None,
+                        data_exigida: str | None = None) -> dict:
+    """Baixa o anexo mais recente e importa.
+
+    `data_exigida` (ISO) é a trava da rotina automática: se a data do NOME do
+    arquivo não for essa, nada é importado e levanta `ErroCarga` com
+    "Planilha de hoje ainda não chegou" — a rotina trata como "pulada", sem
+    espera de falha. Motivo (26/10/2026): o filtro de data do Outlook falhou e
+    a rotina pegou o e-mail de 17/11/2025, com layout antigo; a carga foi
+    recusada e a espera de 1 h atrasou a planilha do dia. O botão manual não
+    passa `data_exigida` — quem clica decide o que importa.
+    """
     caminho, recebido, nome = buscar_anexo_outlook(destino_dir, desde, callback)
+    if data_exigida and data_do_arquivo(nome) != data_exigida:
+        try:
+            os.remove(caminho)
+        except OSError:
+            pass
+        raise ErroCarga(f"Planilha de hoje ainda não chegou (último anexo: {nome}).")
     if callback:
         callback("Lendo a planilha (pode levar 1 a 2 minutos)...")
     return importar_arquivo(db, caminho, origem="outlook", nome_arquivo=nome,

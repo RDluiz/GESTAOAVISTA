@@ -315,3 +315,33 @@ def test_outlook_respeita_o_corte_de_data(monkeypatch, tmp_path):
     _outlook_falso(monkeypatch, msgs)
     with pytest.raises(K.ErroCarga):
         K.buscar_anexo_outlook(str(tmp_path), desde=datetime(2026, 10, 26))
+
+
+def test_rotina_ignora_anexo_que_nao_e_de_hoje(monkeypatch, db, tmp_path):
+    """A falha de 26/10/2026: e-mail recebido HOJE (encaminhado, ou filtro de
+    data do Outlook falhando) trazendo planilha de OUTRO dia. A rotina não
+    importa, não registra falha e não entra na espera de 1 h."""
+    from app import rotinas as R
+    from app.routers import kpi as rk
+    monkeypatch.setattr(K, "outlook_disponivel", lambda: True)
+    monkeypatch.setattr(rk, "pasta_anexos", lambda: str(tmp_path))
+    hoje = datetime.now().replace(hour=8, minute=20, second=0, microsecond=0)
+    _outlook_falso(monkeypatch, [
+        _Msg(hoje, "KPI DE PROCESSOS DIÁRIO", ["KPI PROCESSOS 17.11.2025.xlsx"])])
+
+    class B:
+        pass
+    b = B(); b.db = db
+    assert R.kpi_processos(b) is None
+    assert K.listar_cargas(db) == []
+    assert not list(tmp_path.glob("*.xlsx")), "anexo de outro dia não fica na pasta"
+
+
+def test_botao_manual_aceita_anexo_de_outro_dia(monkeypatch, db, tmp_path):
+    """Sem `data_exigida` (botão), o anexo é importado normalmente."""
+    nome = "KPI PROCESSOS 23.10.2026.xlsx"
+    _outlook_falso(monkeypatch, [_Msg(datetime(2026, 10, 26, 8, 20), "KPI DE PROCESSOS DIÁRIO", [nome])])
+    real = _xlsx(tmp_path / "fonte.xlsx", [_linha_cl()], [_linha_pr()])
+    monkeypatch.setattr(_Att, "SaveAsFile", lambda self, p: __import__("shutil").copy(real, p))
+    r = K.importar_do_outlook(db, str(tmp_path / "anexos"))
+    assert r["status"] == "ok"

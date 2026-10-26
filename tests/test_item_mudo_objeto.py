@@ -20,6 +20,8 @@ O objeto é o texto do EDITAL, não do item. Por isso só vale quando declara UM
 dose: listando 150 mg e 200 mg, `extrair_dose_mg` devolveria a maior e casaria a
 linha errada. É a trava de `analisar_inequivoco`.
 """
+from datetime import date, timedelta
+
 import pytest
 
 from services.apresentacao import analisar_inequivoco, doses_distintas
@@ -28,6 +30,17 @@ from services.pncp_service import carregar_flags
 CNPJ = "07954571000104"
 PA = "PEMBROLIZUMABE"
 NOSSA = "KEYTRUDA 100MG 4ML SOL INJ X 4ML"
+# Datas RELATIVAS a hoje. O teste nasceu com vigência fixa em 08/10/2026 e
+# "quebrou" sozinho em 26/10/2026: vencido o contrato, a referência passa a ser
+# o fim da vigência (`referencia = ini if vig >= hoje else vig` em
+# `carregar_flags`) e o achado de 21/08 vira ANTERIOR — amarelo, como a regra
+# manda. O que se testa aqui é o item mudo, não a passagem do calendário: o
+# contrato fica sempre vigente e o achado sempre depois do início.
+HOJE = date.today()
+INICIO = (HOJE - timedelta(days=200)).isoformat()
+VIGENCIA = (HOJE + timedelta(days=165)).isoformat()
+PUBLICACAO = (HOJE - timedelta(days=60)).isoformat()
+
 OBJETO = ("AQUISIÇÃO DE PEMBROLIZUMABE, SOLUCAO INJETAVEL, FRASCO/AMPOLA 4ML, "
           "100MG/4ML PARA ATENDER DEMANDA JUDICIAL")
 
@@ -37,13 +50,13 @@ def _monta(conn, *, objeto, descricao_item="", fornecedor="CM HOSPITALAR S.A."):
                     principio_ativo, descricao, vigencia, data_contrato, vl_total)
                     VALUES (?,?,?,?,?,?,?,?,?)""",
                  ("12844-03-2026", "07.954.571/0001-04", "SESA CE", "CE", PA,
-                  NOSSA, "2026-10-08", "2026-04-08", 1000.0))
+                  NOSSA, VIGENCIA, INICIO, 1000.0))
     conn.execute("""INSERT INTO pncp_cruzamentos
                     (cnpj_orgao, principio_ativo, orgao_contrato, uf_cliente,
                      numero_controle, data_publicacao, posterior, status,
                      fornecedor, descricao_item, objeto)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                 (CNPJ, PA, "SESA CE", "CE", "C-2026-1", "2026-08-21", 1,
+                 (CNPJ, PA, "SESA CE", "CE", "C-2026-1", PUBLICACAO, 1,
                   "CONCORRENTE", fornecedor, descricao_item, objeto))
     conn.commit()
 
