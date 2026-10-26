@@ -9,3 +9,7 @@ export const enviarKpiPlanilha = (arquivo, forcar = false) => {
   fd.append('file', arquivo)
   return api.post('/kpi/importar', fd, { params: { forcar }, timeout: 600000 }).then(r => r.data)
 }
+
+// Fase 2 — ligação checklist ↔ contrato ↔ venda (services/kpi_ligacao.py).
+export const getKpiLigacao = () => api.get('/kpi/ligacao').then(r => r.data)
+export const getKpiFunil = (params = {}) => api.get('/kpi/funil', { params }).then(r => r.data)

@@ -1,4 +1,4 @@
-# Processos KPI — fase 1: importação diária
+# Processos KPI — importação diária (fase 1) e ligação interna (fase 2)
 
 Estudo e plano completos: doc "KPI de Processos × PNCP" (23/10/2026).
 
@@ -60,6 +60,40 @@ teste agora são relativas a hoje. O código de produção estava certo.
 (Proposta: 19.837 itens, 7.806 editais, R$ 48,55 bi). Leitura + gravação: 16 s.
 Reimportação forçada: 0 novos, 0 alterados.
 
+## Fase 2 — ligação interna (`services/kpi_ligacao.py`, 26/10/2026)
+Cada item ATIVO do checklist ganha uma linha em `kpi_vinculos` (tabela DERIVADA, refeita
+inteira a cada recálculo — a regra "silêncio não apaga" vale para as tabelas de origem):
+
+| De | Para | Chave |
+|---|---|---|
+| checklist | proposta (resultado da sessão) | `codigo` = `Checklist Origem` + sequência sem zeros (1ª linha da proposta) |
+| checklist | contratos | CNPJ só dígitos + processo só dígitos **sem zeros à esquerda** + item sem zeros |
+| contrato | vendas | contrato só dígitos + UF + produto (maiúsculo, sem acento, espaço único) |
+
+- **Vendeu** = soma de `contratos.faturado` > 0 no trio. Valor vendido e 1ª NF vêm de `vendas`.
+- `processo_tem_contrato` marca o item cujo processo tem contrato, mas não aquele item.
+- **Quando recalcula:** ao fim de cada carga boa do KPI (falha aqui não desfaz a carga); na
+  rotina diária, se a planilha do dia já entrou mas a ligação é de outro dia; no 1º acesso do dia
+  às rotas; e sob demanda em `POST /api/kpi/religar` (admin). Leva ~2 s.
+- **Rotas:** `GET /api/kpi/ligacao` (aceitação), `GET /api/kpi/funil?grupo=Dispensa&por=regional&de=&ate=`
+  (respeita o setor do usuário: consultor só vê as UFs dele; setor não cadastrado vê nada).
+- **Tela:** Processos KPI mostra o funil da dispensa por regional e o % de ligação com a meta.
+- Testes: `tests/test_kpi_ligacao.py` (trio com zeros/pontuação diferentes, mesmo processo em
+  outro órgão não liga, contrato sem faturamento não é venda, banco sem contratos não quebra a
+  carga, percentuais do funil, filtro de setor, corte da aceitação, recálculo 1×/dia, rotas).
+
+**Armadilha encontrada no 1º cálculo:** `kpi_checklist.processo_dig` tira os zeros à esquerda
+e o lado dos contratos não tirava — a ligação caiu para 64,2%. Normalizados os dois lados: 92,2%.
+
+### Aceitação (planilha de 22/10/2026 × banco de 26/10/2026)
+- **92,2%** dos 7.710 itens ganhos com abertura até 30/06/2026 ligados a contrato (7.107). Meta: 92%. ✔
+- Dispensa, abertura jan/25–jul/26: 3.569 itens, 2.391 cotados, 1.714 ganhos, 857 venderam →
+  **24,0% / 34,0% / 46,2%** — idêntico ao estudo de 23/10, regional por regional. ✔
+- Faturado R$ 255,8 mi (estudo: 255,5 — vendas novas desde sexta); 1ª NF: mediana 63 dias. ✔
+- Outras modalidades (% ganho→venda / % checklist→venda): Pregão 62,1 / 17,7; Bloqueio judicial
+  36,2 / 34,4; Adesão de ata 66,2 / 46,7 — iguais ao estudo.
+
 ## Próximas fases
-2. Ligação interna: checklist ↔ contratos (CNPJ + processo + item) ↔ vendas.
-3. Telas: funil, DL ganha sem venda, saldo a vencer, aviso de inadimplência.
+3. Telas: funil por modalidade/cliente/indústria, DL ganha sem venda, saldo a vencer, aviso de
+   inadimplência.
+4. PNCP: não captados, andamento da DL publicada só após homologação.

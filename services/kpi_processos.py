@@ -586,7 +586,17 @@ def importar_arquivo(db, caminho: str, origem: str = "upload", nome_arquivo: str
         pass
     logger.info("KPI: carga %s ok (%s) — checklist %s, proposta %s, %.1fs", carga_id, nome,
                 resultado["cl"], resultado["pr"], dur)
-    return {**base, "status": "ok", "carga_id": carga_id, "duracao_s": dur, **resumo}
+    # Fase 2: refaz a ligação checklist ↔ contrato ↔ venda. Falhar aqui não
+    # desfaz a carga — os dados de origem já estão gravados; o funil só fica
+    # com a ligação anterior até o próximo recálculo.
+    ligacao = None
+    try:
+        from services import kpi_ligacao
+        ligacao = kpi_ligacao.recalcular(db)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("KPI: ligação não recalculada após a carga %s: %s", carga_id, e)
+    return {**base, "status": "ok", "carga_id": carga_id, "duracao_s": dur, **resumo,
+            "ligacao": ligacao}
 
 
 def _registrar_falha(db, base: dict, msg: str, t0: float) -> dict:

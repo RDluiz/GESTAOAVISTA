@@ -159,6 +159,9 @@ def kpi_processos(b):
         return None
     ult = K.status(b.db).get("ultima_carga_ok")
     if ult and ult.get("data_planilha") == date.today().isoformat():
+        # Planilha do dia já entrou; contratos/vendas podem ter mudado depois.
+        from services import kpi_ligacao
+        kpi_ligacao.recalcular_se_velho(b.db)
         return None
     from app.routers.kpi import pasta_anexos, limpar_anexos_antigos
     try:

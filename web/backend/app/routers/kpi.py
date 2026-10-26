@@ -5,6 +5,9 @@
 - GET  /api/kpi/cargas            histórico das cargas
 - POST /api/kpi/importar          upload manual do .xlsx (admin)
 - POST /api/kpi/importar_outlook  busca o e-mail do dia no Outlook (admin, SSE)
+- GET  /api/kpi/ligacao           resumo da ligação checklist ↔ contrato ↔ venda (fase 2)
+- GET  /api/kpi/funil             funil checklist → cotado → ganho → vendeu
+- POST /api/kpi/religar           refaz a ligação agora (admin)
 
 A carga em si mora em services/kpi_processos.py; aqui só há transporte.
 """
@@ -20,7 +23,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.deps import get_backend, get_current_user, require_admin
+from app.deps import get_backend, get_current_user, get_user_ufs, require_admin
+from services import kpi_ligacao as L
 from services import kpi_processos as K
 
 router = APIRouter(prefix="/api/kpi", tags=["kpi"])
@@ -127,3 +131,34 @@ def kpi_importar_outlook(somente_hoje: bool = Query(False),
 
     return StreamingResponse(eventos(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ── Fase 2: ligação interna ─────────────────────────────────────────────────
+
+def _vinculos(db):
+    L.recalcular_se_velho(db)
+    return L.ler_vinculos(db)
+
+
+@router.get("/ligacao")
+def kpi_ligacao(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    v = _vinculos(backend.db)
+    if v.empty:
+        return {"itens": 0, "calculado_em": None}
+    return {**L.resumo(v), "calculado_em": L.calculado_em(backend.db)}
+
+
+@router.get("/funil")
+def kpi_funil(de: str = Query("2025-01-01"), ate: str = Query("2026-07-31"),
+              grupo: str | None = Query(None, description="Dispensa, Pregão, Bloqueio judicial, Adesão de ata, Outras"),
+              por: str | None = Query("regional", pattern="^(regional|uf|grupo|modalidade|status_checklist)$"),
+              current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    v = _vinculos(backend.db)
+    if v.empty:
+        return {"de": de, "ate": ate, "grupo": grupo, "total": None, "linhas": []}
+    return L.funil(v, de=de, ate=ate, grupo=grupo, por=por, ufs=get_user_ufs(current_user))
+
+
+@router.post("/religar")
+async def kpi_religar(current_user: dict = Depends(require_admin), backend=Depends(get_backend)):
+    return await run_in_threadpool(L.recalcular, backend.db)

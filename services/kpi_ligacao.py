@@ -1,0 +1,318 @@
+"""Processos KPI — fase 2: ligação interna checklist ↔ proposta ↔ contrato ↔ venda.
+
+Cada item ATIVO do checklist (planilha KPI, aba "1 - BASE CL") ganha uma linha
+em `kpi_vinculos` dizendo o que aconteceu com ele depois:
+
+    checklist ──(codigo + seq)──────────────────────► proposta  (resultado: Ganho, Perdido…)
+    checklist ──(CNPJ + processo + item, só dígitos,
+                 item sem zeros à esquerda)──────────► contratos (qtd, faturado, saldo)
+    contrato  ──(contrato só dígitos + UF + produto)─► vendas    (1ª NF, valor faturado)
+
+Chaves medidas no estudo de 23/10/2026 (docs/KPI_PROCESSOS.md):
+  · checklist → contrato pelo trio CNPJ+processo+item liga 92,2% dos itens
+    ganhos até jun/26; o processo sozinho repete entre órgãos e o item sozinho
+    repete entre processos — só o trio é identidade;
+  · `contratos.faturado > 0` é o "vendeu": conferido contra a tabela de vendas,
+    concordam em 95% dos itens de contrato desde mar/24.
+
+`kpi_vinculos` é DERIVADA: refaz-se inteira a cada recálculo (depois de cada
+carga do KPI, e sob demanda). A regra "silêncio da fonte não apaga" vale para as
+tabelas de origem (`kpi_checklist`, `kpi_proposta`), não para este cache — aqui
+uma linha sumir só significa que o item saiu do checklist ativo.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+import time
+import unicodedata
+from datetime import date, datetime
+
+import pandas as pd
+
+logger = logging.getLogger("oncoprod.kpi")
+
+TABELA = "kpi_vinculos"
+
+#: Status de item da proposta que contam como vitória.
+GANHO = "Ganho"
+
+
+def grupo_modalidade(m) -> str:
+    """Mesmo agrupamento do estudo: 'DISPENSA – PRIVADO' entra em Dispensa."""
+    s = str(m or "").upper()
+    if "DISPENSA" in s:
+        return "Dispensa"
+    if "PREG" in s:
+        return "Pregão"
+    if "JUDICIAL" in s:
+        return "Bloqueio judicial"
+    if "ADES" in s:
+        return "Adesão de ata"
+    return "Outras"
+
+
+def _dig(s) -> str:
+    return re.sub(r"\D", "", str(s or ""))
+
+
+def _proc(s) -> str:
+    """Processo só dígitos e sem zeros à esquerda — igual a `kpi_checklist.processo_dig`.
+
+    '084.865/2024-52' e '84865/2024-52' são o mesmo processo; sem tirar os
+    zeros dos DOIS lados a ligação caía de 92% para 64% (medido em 26/10/2026).
+    """
+    return _dig(s).lstrip("0")
+
+
+def _item(s) -> str:
+    s = str(s if s is not None else "").strip()
+    if s.endswith(".0"):
+        s = s[:-2]
+    return s.lstrip("0")
+
+
+def _prod(s) -> str:
+    s = unicodedata.normalize("NFKD", str(s or "").upper()).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def garantir_tabela(db) -> None:
+    conn = db.get_connection()
+    try:
+        conn.execute(f"""CREATE TABLE IF NOT EXISTS {TABELA} (
+            chave TEXT PRIMARY KEY,          -- = kpi_checklist.chave
+            codigo TEXT, seq TEXT,
+            modalidade TEXT, grupo TEXT, regional TEXT, uf TEXT, cliente TEXT,
+            status_checklist TEXT, data_abertura TEXT, valor_checklist REAL,
+            resultado TEXT,                  -- status_item da proposta (NULL = sem proposta)
+            chave_proposta TEXT,
+            tem_contrato INTEGER, contratos TEXT, n_contratos INTEGER,
+            processo_tem_contrato INTEGER,
+            qtd_contratada REAL, qtd_faturada REAL, saldo REAL, vl_contratado REAL,
+            vendeu INTEGER,                  -- contratos.faturado > 0
+            valor_vendido REAL, primeira_nf TEXT, dias_ate_1a_nf INTEGER,
+            calculado_em TEXT)""")
+        for c in ("grupo", "regional", "resultado", "data_abertura"):
+            conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABELA}_{c} ON {TABELA}({c})")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _ler_se_existe(conn, tabela: str, colunas: list[str]) -> pd.DataFrame:
+    """Lê a tabela; se ela não existe (vale também para banco anexado), vazio."""
+    try:
+        conn.execute(f"SELECT 1 FROM {tabela} LIMIT 0")
+    except sqlite3.OperationalError:
+        return pd.DataFrame(columns=colunas)
+    return pd.read_sql_query(f"SELECT {', '.join(colunas)} FROM {tabela}", conn)
+
+
+def _ler(db):
+    conn = db.get_connection()
+    try:
+        cl = pd.read_sql_query("""
+            SELECT chave, codigo, seq_norm AS seq, cnpj_dig, processo_dig, id_item_norm,
+                   modalidade, regional, uf, cliente, status_checklist, data_abertura,
+                   valor_total AS valor_checklist
+            FROM kpi_checklist WHERE ativo = 1""", conn)
+        pr = pd.read_sql_query("""
+            SELECT chave, checklist_origem, seq_norm, status_item
+            FROM kpi_proposta WHERE ativo = 1 ORDER BY id""", conn)
+        # Sem a tabela (banco novo, testes do módulo KPI) = nada ligado, não erro.
+        ct = _ler_se_existe(conn, "contratos", [
+            "contrato", "cnpj", "processo", "item", "uf_cliente", "descricao",
+            "qtd_contratada", "faturado", "saldo", "vl_total"])
+        vd = _ler_se_existe(conn, "vendas", ["contrato", "uf", "produto", "data_emissao", "valor_total"])
+    finally:
+        conn.close()
+    return cl, pr, ct, vd
+
+
+def calcular(cl, pr, ct, vd, hoje: str | None = None) -> pd.DataFrame:
+    """Função pura (DataFrames in, DataFrame out) — é o que os testes exercitam."""
+    hoje = hoje or date.today().isoformat()
+    x = cl.copy()
+
+    # 1) resultado da sessão — 1ª linha da proposta para (checklist, sequência)
+    pr = pr.copy()
+    pr["k"] = list(zip(pr.checklist_origem.astype(str).str.strip(), pr.seq_norm.astype(str)))
+    pr = pr.drop_duplicates("k")
+    res = dict(zip(pr.k, pr.status_item))
+    chp = dict(zip(pr.k, pr.chave))
+    kk = list(zip(x.codigo.astype(str).str.strip(), x.seq.astype(str)))
+    x["resultado"] = [res.get(k) for k in kk]
+    x["chave_proposta"] = [chp.get(k) for k in kk]
+
+    # 2) contratos pelo trio CNPJ + processo + item
+    ct = ct.copy()
+    for c in ("qtd_contratada", "faturado", "saldo", "vl_total"):
+        ct[c] = pd.to_numeric(ct[c], errors="coerce").fillna(0.0)
+    ct["k"] = list(zip(ct.cnpj.map(_dig), ct.processo.map(_proc), ct.item.map(_item)))
+    ct["kp"] = list(zip(ct.cnpj.map(_dig), ct.processo.map(_proc)))
+
+    # 3) vendas por contrato + UF + produto, agregadas por item de contrato
+    vd = vd.copy()
+    vd["valor_total"] = pd.to_numeric(vd.valor_total, errors="coerce").fillna(0.0)
+    vd["kv"] = list(zip(vd.contrato.map(_dig), vd.uf.astype(str).str.upper(), vd["produto"].map(_prod)))
+    v_ini = vd.groupby("kv").data_emissao.min().to_dict()
+    v_val = vd.groupby("kv").valor_total.sum().to_dict()
+    ct["kv"] = list(zip(ct.contrato.map(_dig), ct.uf_cliente.astype(str).str.upper(), ct.descricao.map(_prod)))
+    ct["primeira_nf"] = pd.to_datetime(ct.kv.map(v_ini), errors="coerce")
+    ct["valor_vendido"] = ct.kv.map(v_val).fillna(0.0)
+
+    g = ct.groupby("k").agg(
+        n_contratos=("contrato", "nunique"),
+        contratos=("contrato", lambda s: " | ".join(sorted({str(v) for v in s if v})[:5])),
+        qtd_contratada=("qtd_contratada", "sum"), qtd_faturada=("faturado", "sum"),
+        saldo=("saldo", "sum"), vl_contratado=("vl_total", "sum"),
+        valor_vendido=("valor_vendido", "sum"), primeira_nf=("primeira_nf", "min"))
+    procs = set(ct.kp)
+
+    x["k"] = list(zip(x.cnpj_dig.fillna("").map(_dig), x.processo_dig.fillna("").map(_proc), x.id_item_norm.fillna("").map(_item)))
+    x = x.join(g, on="k")
+    x["tem_contrato"] = x.n_contratos.notna().astype(int)
+    x["processo_tem_contrato"] = [int((_dig(a), _proc(b)) in procs) for a, b in zip(x.cnpj_dig.fillna(""), x.processo_dig.fillna(""))]
+    for c in ("n_contratos", "qtd_contratada", "qtd_faturada", "saldo", "vl_contratado", "valor_vendido"):
+        x[c] = x[c].fillna(0)
+    x["n_contratos"] = x.n_contratos.astype(int)
+    x["vendeu"] = (x.qtd_faturada > 0).astype(int)
+    ab = pd.to_datetime(x.data_abertura, errors="coerce")
+    nf = pd.to_datetime(x.primeira_nf, errors="coerce")
+    x["dias_ate_1a_nf"] = (nf - ab).dt.days
+    x["primeira_nf"] = nf.dt.strftime("%Y-%m-%d").where(nf.notna(), None)
+    x["grupo"] = x.modalidade.map(grupo_modalidade)
+    x["calculado_em"] = datetime.now().isoformat(timespec="seconds")
+    cols = ["chave", "codigo", "seq", "modalidade", "grupo", "regional", "uf", "cliente",
+            "status_checklist", "data_abertura", "valor_checklist", "resultado", "chave_proposta",
+            "tem_contrato", "contratos", "n_contratos", "processo_tem_contrato",
+            "qtd_contratada", "qtd_faturada", "saldo", "vl_contratado", "vendeu",
+            "valor_vendido", "primeira_nf", "dias_ate_1a_nf", "calculado_em"]
+    out = x[cols].copy()
+    out["dias_ate_1a_nf"] = out.dias_ate_1a_nf.astype("Int64")
+    return out
+
+
+def recalcular(db) -> dict:
+    """Refaz `kpi_vinculos` e devolve o resumo de aceitação."""
+    t0 = time.time()
+    garantir_tabela(db)
+    cl, pr, ct, vd = _ler(db)
+    if cl.empty:
+        return {"status": "vazio", "mensagem": "Nenhum item ativo no checklist."}
+    out = calcular(cl, pr, ct, vd)
+    linhas = [tuple(None if pd.isna(v) else (int(v) if isinstance(v, (bool,)) else v)
+                    for v in r) for r in out.astype(object).itertuples(index=False, name=None)]
+    conn = db.get_connection()
+    try:
+        conn.execute(f"DELETE FROM {TABELA}")
+        conn.executemany(
+            f"INSERT INTO {TABELA} ({','.join(out.columns)}) VALUES ({','.join('?' * len(out.columns))})",
+            linhas)
+        conn.commit()
+    finally:
+        conn.close()
+    r = resumo(out)
+    r["segundos"] = round(time.time() - t0, 1)
+    try:
+        db.set_meta("kpi_vinculos_calculado_em", datetime.now().isoformat(timespec="minutes"))
+    except Exception:
+        pass
+    logger.info("KPI ligação: %s itens, ganhos ligados %s%%, %ss",
+                r["itens"], r["aceitacao"]["pct_ganhos_com_contrato"], r["segundos"])
+    return r
+
+
+# ── Leituras ────────────────────────────────────────────────────────────────
+
+#: Corte da aceitação: item ganho com abertura até aqui já teve tempo de virar
+#: contrato (o estudo usou jun/26 com a planilha de 22/10/2026).
+CORTE_ACEITACAO = "2026-06-30"
+
+
+def resumo(v: pd.DataFrame, corte: str = CORTE_ACEITACAO) -> dict:
+    gan = v[(v.resultado == GANHO) & (v.data_abertura <= corte)]
+    return {
+        "itens": int(len(v)),
+        "com_resultado": int(v.resultado.notna().sum()),
+        "com_contrato": int(v.tem_contrato.sum()),
+        "vendeu": int(v.vendeu.sum()),
+        "aceitacao": {
+            "corte": corte, "ganhos": int(len(gan)),
+            "ganhos_com_contrato": int(gan.tem_contrato.sum()),
+            "pct_ganhos_com_contrato": round(gan.tem_contrato.mean() * 100, 1) if len(gan) else None,
+            "meta_pct": 92.0,
+        },
+    }
+
+
+def _pct(a, b):
+    return round(float(a) * 100.0 / float(b), 1) if b else None
+
+
+def funil(v: pd.DataFrame, de: str = "2025-01-01", ate: str = "2026-07-31",
+          grupo: str | None = None, por: str | None = "regional",
+          ufs: list[str] | None = None) -> dict:
+    """Funil checklist → cotado → ganho → vendeu.
+
+    "Cotado" = status do checklist 'Proposta'. Percentuais como no estudo:
+    % checklist→venda, % cotado→venda, % ganho→venda (ganho entre os cotados).
+    """
+    p = v[(v.data_abertura >= de) & (v.data_abertura <= ate)]
+    if ufs is not None:  # setor do usuário (None = vê tudo; lista vazia = nada)
+        p = p[p.uf.astype(str).str.upper().isin({u.upper() for u in ufs})]
+    if grupo:
+        p = p[p.grupo == grupo]
+
+    def linha(g):
+        cot = g[g.status_checklist == "Proposta"]
+        gan = cot[cot.resultado == GANHO]
+        dias = g.loc[g.vendeu == 1, "dias_ate_1a_nf"].dropna()
+        return {
+            "checklist": int(len(g)), "cotados": int(len(cot)), "ganhos": int(len(gan)),
+            "vendeu": int(g.vendeu.sum()),
+            "pct_checklist_venda": _pct(g.vendeu.sum(), len(g)),
+            "pct_cotado_venda": _pct(cot.vendeu.sum(), len(cot)),
+            "pct_ganho_venda": _pct(gan.vendeu.sum(), len(gan)),
+            "faturado": round(float(g.valor_vendido.sum()), 2),
+            "dias_1a_nf_mediana": float(dias.median()) if len(dias) else None,
+        }
+
+    out = {"de": de, "ate": ate, "grupo": grupo, "total": linha(p)}
+    if por:
+        out["por"] = por
+        out["linhas"] = sorted(({"chave": k, **linha(g)} for k, g in p.groupby(p[por].fillna("(vazio)"))),
+                               key=lambda r: -r["checklist"])
+    return out
+
+
+def calculado_em(db) -> str | None:
+    garantir_tabela(db)
+    conn = db.get_connection()
+    try:
+        r = conn.execute(f"SELECT MAX(calculado_em) FROM {TABELA}").fetchone()
+        return r[0] if r else None
+    finally:
+        conn.close()
+
+
+def recalcular_se_velho(db) -> dict | None:
+    """Recalcula quando a tabela está vazia ou é de outro dia.
+
+    Contratos e vendas entram por outras rotinas ao longo do dia; uma vez por
+    dia basta para o funil (o recálculo leva ~2 s com o acervo de 26/10/2026)."""
+    quando = calculado_em(db)
+    if quando and quando[:10] == date.today().isoformat():
+        return None
+    return recalcular(db)
+
+
+def ler_vinculos(db) -> pd.DataFrame:
+    garantir_tabela(db)
+    conn = db.get_connection()
+    try:
+        return pd.read_sql_query(f"SELECT * FROM {TABELA}", conn)
+    finally:
+        conn.close()
