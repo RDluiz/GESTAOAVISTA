@@ -133,3 +133,13 @@ def test_rotas_da_fase_2_registradas():
     paths = app.openapi()["paths"]
     for p in ("/api/kpi/ligacao", "/api/kpi/funil", "/api/kpi/religar"):
         assert p in paths
+
+
+def test_regra_nova_recalcula_no_mesmo_dia(db, tmp_path, monkeypatch):
+    """Mudou VERSAO_REGRA → o próximo acesso recalcula, sem esperar o dia virar."""
+    db.get_meta = lambda k, d=None: db.meta.get(k, d)
+    _carrega(db, tmp_path, [_linha_cl()], [_linha_pr()])
+    assert L.recalcular_se_velho(db) is None
+    monkeypatch.setattr(L, "VERSAO_REGRA", "versao-nova")
+    assert L.recalcular_se_velho(db)["itens"] == 1
+    assert L.recalcular_se_velho(db) is None

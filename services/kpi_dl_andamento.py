@@ -40,6 +40,27 @@ from services import kpi_nao_captados as NC
 
 logger = logging.getLogger("oncoprod.kpi")
 
+#: Versão da REGRA de cálculo. Mudou a regra → mude aqui: o próximo acesso
+#: recalcula na hora, sem esperar o dia virar (em 26/10/2026 o de-para de
+#: produtos entrou às 11:48 e os não captados do dia, feitos às 11:22, só
+#: seriam refeitos no dia seguinte).
+VERSAO_REGRA = "2026-10-26b"
+_META_VERSAO = "kpi_versao_dl_andamento"
+
+
+def _versao_gravada(db):
+    try:
+        return db.get_meta(_META_VERSAO)
+    except Exception:  # noqa: BLE001 — banco sem app_meta (testes)
+        return VERSAO_REGRA
+
+
+def _gravar_versao(db):
+    try:
+        db.set_meta(_META_VERSAO, VERSAO_REGRA)
+    except Exception:  # noqa: BLE001
+        pass
+
 TABELA = "kpi_dl_andamento"
 #: Janela publicação − abertura (dias). Medido em 26/10/2026 nos casamentos:
 #: mediana 4 dias, 90% até 130. Acima de 240 o casamento era quase sempre outra
@@ -283,6 +304,7 @@ def recalcular(db, desde: str = "2025-01-01") -> dict:
     r = {"dispensas": int(len(out)), "etapas": out.etapa.value_counts().to_dict() if not out.empty else {},
          "segundos": round(time.time() - t0, 1)}
     logger.info("KPI andamento DL: %s", r)
+    _gravar_versao(db)
     return r
 
 
@@ -297,7 +319,7 @@ def calculado_em(db) -> str | None:
 
 def recalcular_se_velho(db) -> dict | None:
     q = calculado_em(db)
-    if q and q[:10] == date.today().isoformat():
+    if q and q[:10] == date.today().isoformat() and _versao_gravada(db) == VERSAO_REGRA:
         return None
     return recalcular(db)
 

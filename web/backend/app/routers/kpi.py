@@ -552,6 +552,7 @@ async def kpi_produto_molecula(body: ProdutoMoleculaIn, current_user: dict = Dep
                   current_user.get("username") or "")
     # A molécula muda o universo dos não captados: refaz já (~3 s).
     r["nao_captados"] = await run_in_threadpool(NC.recalcular, backend.db)
+    r["dl_andamento"] = await run_in_threadpool(DLA.recalcular, backend.db)   # molécula muda o casamento da DL
     return r
 
 

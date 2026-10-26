@@ -33,6 +33,27 @@ import pandas as pd
 
 logger = logging.getLogger("oncoprod.kpi")
 
+#: Versão da REGRA de cálculo. Mudou a regra → mude aqui: o próximo acesso
+#: recalcula na hora, sem esperar o dia virar (em 26/10/2026 o de-para de
+#: produtos entrou às 11:48 e os não captados do dia, feitos às 11:22, só
+#: seriam refeitos no dia seguinte).
+VERSAO_REGRA = "2026-10-26a"
+_META_VERSAO = "kpi_versao_ligacao"
+
+
+def _versao_gravada(db):
+    try:
+        return db.get_meta(_META_VERSAO)
+    except Exception:  # noqa: BLE001 — banco sem app_meta (testes)
+        return VERSAO_REGRA
+
+
+def _gravar_versao(db):
+    try:
+        db.set_meta(_META_VERSAO, VERSAO_REGRA)
+    except Exception:  # noqa: BLE001
+        pass
+
 TABELA = "kpi_vinculos"
 
 COLUNAS = ["chave", "codigo", "seq", "modalidade", "grupo", "regional", "uf", "cliente",
@@ -239,6 +260,7 @@ def recalcular(db) -> dict:
         pass
     logger.info("KPI ligação: %s itens, ganhos ligados %s%%, %ss",
                 r["itens"], r["aceitacao"]["pct_ganhos_com_contrato"], r["segundos"])
+    _gravar_versao(db)
     return r
 
 
@@ -324,7 +346,7 @@ def recalcular_se_velho(db) -> dict | None:
     Contratos e vendas entram por outras rotinas ao longo do dia; uma vez por
     dia basta para o funil (o recálculo leva ~2 s com o acervo de 26/10/2026)."""
     quando = calculado_em(db)
-    if quando and quando[:10] == date.today().isoformat():
+    if quando and quando[:10] == date.today().isoformat() and _versao_gravada(db) == VERSAO_REGRA:
         return None
     return recalcular(db)
 
