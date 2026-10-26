@@ -1,0 +1,401 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { AlertTriangle, Download, ExternalLink } from 'lucide-react'
+import {
+  apagarKpiMotivo, decidirKpiNaoCaptado, getKpiDispensas, getKpiNaoCaptados, getKpiSaldo, salvarKpiMotivo,
+} from '../api/kpi'
+import { linhaCSV } from '../utils/format'
+
+/**
+ * Abas do painel Processos KPI (fases 3 e 4) — o painel simulado de 23/10/2026
+ * ligado aos dados reais. Toda regra mora no backend (services/kpi_painel.py,
+ * services/kpi_nao_captados.py); aqui só há exibição.
+ *
+ * Datas chegam como "AAAA-MM-DD": fatiar a string evita o fuso do navegador
+ * (tests/test_frontend_fuso.py).
+ */
+
+export const fmtDia = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '—')
+export const fmtInt = (n) => (n == null ? '—' : Number(n).toLocaleString('pt-BR'))
+export const fmtPct = (n) => (n == null ? '—' : `${Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`)
+export const fmtMi = (n) => {
+  if (n == null) return '—'
+  const v = Number(n)
+  if (Math.abs(v) >= 1e6) return `R$ ${(v / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mi`
+  if (Math.abs(v) >= 1e3) return `R$ ${Math.round(v / 1e3).toLocaleString('pt-BR')} mil`
+  return `R$ ${v.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}`
+}
+
+export function baixarCsv(nome, cabecalho, linhas) {
+  const txt = '﻿' + [linhaCSV(cabecalho), ...linhas.map(linhaCSV)].join('\r\n')
+  const url = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a'); a.href = url; a.download = nome; a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+const pill = {
+  ok: 'bg-emerald-100 text-emerald-800', neutro: 'bg-gray-100 text-gray-700',
+  alerta: 'bg-amber-100 text-amber-800', ruim: 'bg-red-100 text-red-800', info: 'bg-sky-100 text-sky-900',
+}
+export const Pill = ({ tom = 'neutro', children }) => (
+  <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${pill[tom]}`}>{children}</span>
+)
+
+export function Secao({ titulo, sub, acao, children }) {
+  return (
+    <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+      <div className="px-4 pt-4 pb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-gray-900">{titulo}</h2>
+          {sub && <p className="text-xs text-gray-600 mt-0.5">{sub}</p>}
+        </div>
+        {acao}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+const BotaoCsv = ({ onClick }) => (
+  <button type="button" onClick={onClick} className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg border border-gray-300 bg-white text-sm text-gray-700 hover:bg-gray-50">
+    <Download size={14} /> Exportar
+  </button>
+)
+
+function Carregando({ erro }) {
+  if (erro) return <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erro}</div>
+  return <div className="px-4 py-6 text-sm text-gray-600">Carregando...</div>
+}
+
+function Card({ rotulo, valor, detalhe, tom }) {
+  const cor = tom === 'ruim' ? 'text-red-700' : tom === 'alerta' ? 'text-amber-700' : 'text-brand-900'
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 flex flex-col gap-1">
+      <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">{rotulo}</span>
+      <span className={`text-2xl font-bold ${cor}`}>{valor}</span>
+      {detalhe && <span className="text-xs text-gray-600">{detalhe}</span>}
+    </div>
+  )
+}
+
+function Barra({ rotulo, valor, pct, largura, cor = '#0284c7' }) {
+  return (
+    <div className="grid items-center gap-3" style={{ gridTemplateColumns: 'minmax(120px, 160px) 1fr 90px' }}>
+      <span className="text-sm text-gray-700">{rotulo}</span>
+      <div className="h-3.5 bg-gray-100 rounded"><div className="h-3.5 rounded" style={{ width: `${Math.max(0, Math.min(100, largura))}%`, background: cor }} /></div>
+      <span className="text-sm text-right tabular-nums"><b>{valor}</b>{pct ? <span className="text-gray-500"> · {pct}</span> : null}</span>
+    </div>
+  )
+}
+
+const pctDe = (a, b) => (b ? (a * 100) / b : 0)
+
+// ═══ Visão geral ═══════════════════════════════════════════════════════════
+
+export function VisaoGeral({ dados, irPara }) {
+  if (!dados) return <Carregando />
+  if (dados.vazio) return <div className="text-sm text-gray-600">Ainda não há carga da planilha.</div>
+  const dl = dados.dl || {}
+  const t = dados.titulos || {}
+  const nc = dados.nao_captados || {}
+  const cores = ['#7dd3fc', '#38bdf8', '#0284c7', '#0c4a6e']
+  const passos = [
+    ['Entrou no checklist', dl.checklist], ['Cotado', dl.cotados], ['Ganho', dl.ganhos], ['Vendeu', dl.vendeu],
+  ]
+  const modalidades = [...(dados.modalidades || [])].sort((a, b) => (b.pct_ganho_venda || 0) - (a.pct_ganho_venda || 0))
+  const maior = Math.max(...modalidades.map(m => m.pct_ganho_venda || 0), 1)
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+        <Card rotulo="Dispensa → venda" valor={fmtPct(dl.pct_checklist_venda)}
+          detalhe={`${fmtInt(dl.vendeu)} de ${fmtInt(dl.checklist)} itens do checklist viraram nota · ${fmtPct(dl.pct_ganho_venda)} dos ganhos`} />
+        <Card rotulo="DL ganha sem venda" valor={fmtMi(dados.dl_sem_venda?.valor_total)} tom="alerta"
+          detalhe={`${fmtInt(dados.dl_sem_venda?.total)} itens com contrato e nenhuma nota · ${fmtInt(dados.dl_sem_venda?.com_motivo)} com motivo`} />
+        <Card rotulo="Não captados no PNCP" valor={fmtInt(nc.total)} tom={nc.total ? 'ruim' : undefined}
+          detalhe={`contratações com molécula que já cotamos · ${fmtInt(nc.abertos)} abertas hoje`} />
+        <Card rotulo="Saldo vence em 90 dias" valor={fmtMi(dados.saldo?.saldo_total)}
+          detalhe={`${fmtMi(dados.saldo?.saldo_sem_nota)} em itens sem nenhuma nota`} />
+      </div>
+
+      {t.checklists > 0 && (
+        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <AlertTriangle size={16} className="flex-shrink-0" />
+          <span><b>{fmtInt(t.checklists)} checklists</b> abertos desde {fmtDia(t.desde)} são de clientes com título vencido há mais de 30 dias.</span>
+          {t.clientes?.[0] && (
+            <span>{t.clientes[0].cliente} ({t.clientes[0].uf}) tem {fmtInt(t.clientes[0].checklists)} e {fmtMi(t.clientes[0].valor_vencido)} vencidos há {fmtInt(t.clientes[0].dias_atraso)} dias.</span>
+          )}
+          <Link to="/titulos" className="font-semibold text-amber-900 underline">Ver em Títulos</Link>
+        </div>
+      )}
+
+      <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))' }}>
+        <Secao titulo="Funil da dispensa" sub={`Abertura de ${fmtDia(dados.de)} a ${fmtDia(dados.ate)}${dados.regional ? ` · ${dados.regional}` : ' · todas as regionais'}`}>
+          <div className="px-4 pb-4 flex flex-col gap-2.5">
+            {passos.map(([r, v], i) => (
+              <Barra key={r} rotulo={r} valor={fmtInt(v)} pct={i ? fmtPct(pctDe(v, dl.checklist)) : ''}
+                largura={pctDe(v, dl.checklist)} cor={cores[i]} />
+            ))}
+            <p className="text-xs text-gray-500">Vendeu = item com contrato (mesmo CNPJ, processo e item) e quantidade faturada maior que zero.</p>
+          </div>
+        </Secao>
+        <Secao titulo="Ganho → venda por modalidade" sub="Todas as regionais · mesma regra e período">
+          <div className="px-4 pb-4 flex flex-col gap-2.5">
+            {modalidades.map(m => (
+              <Barra key={m.chave} rotulo={m.chave} valor={fmtPct(m.pct_ganho_venda)} largura={(m.pct_ganho_venda || 0) * 100 / maior}
+                cor={m.chave === 'Dispensa' ? '#b45309' : '#0284c7'} />
+            ))}
+            <p className="text-xs text-gray-500">
+              Mediana até a 1ª nota: {modalidades.filter(m => m.dias_1a_nf_mediana != null)
+                .map(m => `${m.chave.toLowerCase()} ${fmtInt(m.dias_1a_nf_mediana)} dias`).join(' · ')}
+            </p>
+          </div>
+        </Secao>
+      </div>
+
+      <Secao titulo="Abertos hoje e não captados" sub="Os que fecham primeiro"
+        acao={<button type="button" onClick={() => irPara('nc')} className="text-sm font-semibold text-brand-700 hover:underline">Ver os {fmtInt(nc.total)}</button>}>
+        <TabelaNc itens={nc.top_abertos || []} />
+      </Secao>
+
+      <p className="text-xs text-gray-500">
+        Ligação com contratos: {fmtPct(dados.ligacao?.aceitacao?.pct_ganhos_com_contrato)} dos itens ganhos até {fmtDia(dados.ligacao?.aceitacao?.corte)} (meta 92%).
+        Fontes: planilha KPI, contratos, vendas, títulos e o radar do PNCP do sistema (Prospecção, Oportunidades, Cruzamentos).
+      </p>
+    </div>
+  )
+}
+
+// ═══ Dispensas ═════════════════════════════════════════════════════════════
+
+export function Dispensas({ filtros }) {
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const [editando, setEditando] = useState(null)
+  const carregar = () => getKpiDispensas(filtros).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  useEffect(() => { setD(null); carregar() }, [filtros.regional]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d) return <Carregando erro={erro} />
+  if (d.vazio) return <div className="text-sm text-gray-600">Ainda não há carga da planilha.</div>
+  const f = d.por_uf, sv = d.sem_venda
+  const linhas = [...(f.linhas || []), { chave: 'Total', ...f.total, total: true }]
+  const exportarUf = () => baixarCsv('dispensa_por_uf.csv',
+    ['UF', 'Checklist', 'Cotados', 'Ganhos', 'Vendeu', '% checklist→venda', '% cotado→venda', '% ganho→venda', 'Faturado'],
+    linhas.map(l => [l.chave, l.checklist, l.cotados, l.ganhos, l.vendeu, l.pct_checklist_venda, l.pct_cotado_venda, l.pct_ganho_venda, l.faturado]))
+  const exportarSv = () => baixarCsv('dl_ganha_sem_venda.csv',
+    ['Cliente', 'UF', 'Edital', 'Produto', 'Contrato', 'Valor contratado', 'Vigência', 'Motivo', 'Detalhe', 'Registrado por'],
+    sv.itens.map(i => [i.cliente, i.uf, i.edital, i.produto, i.contrato, i.valor_contratado, i.vigencia, i.motivo?.motivo, i.motivo?.texto, i.motivo?.usuario]))
+  return (
+    <div className="flex flex-col gap-4">
+      <Secao titulo="Dispensa por UF" sub={`Checklist → cotado → ganho → vendeu · abertura de ${fmtDia(f.de)} a ${fmtDia(f.ate)}`} acao={<BotaoCsv onClick={exportarUf} />}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+              <th className="text-left px-4 py-2">UF</th><th className="text-right px-3 py-2">Checklist</th><th className="text-right px-3 py-2">Cotados</th>
+              <th className="text-right px-3 py-2">Ganhos</th><th className="text-right px-3 py-2">Vendeu</th>
+              <th className="text-right px-3 py-2">% checklist → venda</th><th className="text-right px-3 py-2">% ganho → venda</th>
+              <th className="text-right px-4 py-2">Faturado</th></tr></thead>
+            <tbody>{linhas.map(l => (
+              <tr key={l.chave} className={`border-t border-gray-100 ${l.total ? 'font-semibold bg-gray-50' : ''}`}>
+                <td className="px-4 py-2">{l.chave}</td><td className="text-right px-3 py-2">{fmtInt(l.checklist)}</td>
+                <td className="text-right px-3 py-2">{fmtInt(l.cotados)}</td><td className="text-right px-3 py-2">{fmtInt(l.ganhos)}</td>
+                <td className="text-right px-3 py-2">{fmtInt(l.vendeu)}</td><td className="text-right px-3 py-2">{fmtPct(l.pct_checklist_venda)}</td>
+                <td className="text-right px-3 py-2">{fmtPct(l.pct_ganho_venda)}</td><td className="text-right px-4 py-2">{fmtMi(l.faturado)}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+      </Secao>
+
+      <Secao titulo="DL ganha, com contrato, sem nenhuma nota"
+        sub={`${fmtInt(sv.total)} itens · ${fmtMi(sv.valor_total)} contratados · ${fmtInt(sv.com_motivo)} com motivo registrado · maiores valores primeiro`}
+        acao={<BotaoCsv onClick={exportarSv} />}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+              <th className="text-left px-4 py-2">Cliente</th><th className="text-left px-3 py-2">Edital</th><th className="text-left px-3 py-2">Produto</th>
+              <th className="text-left px-3 py-2">Contrato</th><th className="text-right px-3 py-2">Valor contratado</th>
+              <th className="text-left px-3 py-2">Vigência</th><th className="text-left px-4 py-2">Motivo</th></tr></thead>
+            <tbody>{sv.itens.map(i => (
+              <tr key={i.chave} className="border-t border-gray-100 align-top">
+                <td className="px-4 py-2 min-w-[200px]">{i.cliente}<div className="text-xs text-gray-500">{i.uf}</div></td>
+                <td className="px-3 py-2 whitespace-nowrap">{i.edital || '—'}</td>
+                <td className="px-3 py-2">{i.produto}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{i.contrato}</td>
+                <td className="px-3 py-2 text-right whitespace-nowrap">{fmtMi(i.valor_contratado)}</td>
+                <td className="px-3 py-2">{i.vigencia ? <Pill tom={i.vencido ? 'ruim' : 'ok'}>{i.vencido ? 'venceu' : 'vence'} {fmtDia(i.vigencia)}</Pill> : '—'}</td>
+                <td className="px-4 py-2 min-w-[190px]">
+                  {editando === i.chave
+                    ? <FormMotivo item={i} motivos={sv.motivos} fechar={() => setEditando(null)} salvo={() => { setEditando(null); carregar() }} />
+                    : i.motivo
+                      ? <button type="button" onClick={() => setEditando(i.chave)} className="text-left">
+                          <Pill tom="info">{i.motivo.motivo}</Pill>
+                          {i.motivo.texto && <div className="text-xs text-gray-600 mt-1">{i.motivo.texto}</div>}
+                          <div className="text-xs text-gray-500 mt-0.5">{i.motivo.usuario} · {fmtDia(i.motivo.em)}</div>
+                        </button>
+                      : <button type="button" onClick={() => setEditando(i.chave)} className="px-3 h-8 rounded-lg border border-brand-600 text-brand-700 text-xs font-semibold hover:bg-brand-50">Registrar motivo</button>}
+                </td>
+              </tr>))}
+              {sv.itens.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">Nenhuma DL ganha sem venda neste filtro.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </Secao>
+    </div>
+  )
+}
+
+function FormMotivo({ item, motivos, fechar, salvo }) {
+  const [motivo, setMotivo] = useState(item.motivo?.motivo || motivos[0])
+  const [texto, setTexto] = useState(item.motivo?.texto || '')
+  const [erro, setErro] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const salvar = () => {
+    setSalvando(true); setErro('')
+    salvarKpiMotivo(item.chave, motivo, texto).then(salvo)
+      .catch(e => setErro(e?.response?.data?.detail || e.message)).finally(() => setSalvando(false))
+  }
+  const apagar = () => apagarKpiMotivo(item.chave).then(salvo).catch(e => setErro(e?.response?.data?.detail || e.message))
+  return (
+    <div className="flex flex-col gap-1.5">
+      <select value={motivo} onChange={e => setMotivo(e.target.value)} className="h-8 rounded border border-gray-300 text-xs px-2">
+        {motivos.map(m => <option key={m}>{m}</option>)}
+      </select>
+      <input value={texto} onChange={e => setTexto(e.target.value)} placeholder={motivo === 'Outro' ? 'Descreva (obrigatório)' : 'Detalhe (opcional)'}
+        className="h-8 rounded border border-gray-300 text-xs px-2" />
+      {erro && <span className="text-xs text-red-700">{erro}</span>}
+      <div className="flex gap-1.5">
+        <button type="button" disabled={salvando} onClick={salvar} className="px-2.5 h-7 rounded bg-brand-700 text-white text-xs font-semibold disabled:opacity-50">Salvar</button>
+        <button type="button" onClick={fechar} className="px-2.5 h-7 rounded border border-gray-300 text-xs">Cancelar</button>
+        {item.motivo && <button type="button" onClick={apagar} className="px-2.5 h-7 rounded text-xs text-red-700">Apagar</button>}
+      </div>
+    </div>
+  )
+}
+
+// ═══ Não captados ══════════════════════════════════════════════════════════
+
+const ROTULO_CLASSE = {
+  nao_captado: 'Não captados', edital_sem_o_item: 'Edital captado, item não',
+  data_remarcada: 'Captado (data remarcada)', captado: 'Captados',
+}
+
+function TabelaNc({ itens, decidir }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+          <th className="text-left px-4 py-2">Órgão</th><th className="text-left px-3 py-2">UF</th>
+          <th className="text-left px-3 py-2">Moléculas que já cotamos</th><th className="text-left px-3 py-2">Modalidade</th>
+          <th className="text-left px-3 py-2">Fim da proposta</th><th className="text-left px-3 py-2">Conferência</th>
+          {decidir && <th className="text-left px-4 py-2">Decisão</th>}</tr></thead>
+        <tbody>{itens.map(r => (
+          <tr key={r.numero_controle} className="border-t border-gray-100 align-top">
+            <td className="px-4 py-2 min-w-[200px]">{r.orgao}{r.unidade ? <div className="text-xs text-gray-500">{r.unidade}</div> : null}
+              {r.link && <a href={r.link} target="_blank" rel="noreferrer" className="text-xs inline-flex items-center gap-1 mt-0.5">PNCP <ExternalLink size={11} /></a>}</td>
+            <td className="px-3 py-2">{r.uf}</td>
+            <td className="px-3 py-2">{r.moleculas}</td>
+            <td className="px-3 py-2 whitespace-nowrap">{r.modalidade}</td>
+            <td className="px-3 py-2 whitespace-nowrap">{r.encerramento ? fmtDia(r.encerramento) : `pub. ${fmtDia(r.data_publicacao)}`}
+              {r.aberto ? <div><Pill tom="ok">aberto</Pill></div> : null}</td>
+            <td className="px-3 py-2">{r.orgao_no_checklist ? <Pill tom="alerta">Órgão que já cotamos</Pill> : <Pill>Órgão novo</Pill>}
+              {r.codigo_checklist && <div className="text-xs text-gray-500 mt-0.5">checklist {r.codigo_checklist} ({r.casou_por})</div>}</td>
+            {decidir && (
+              <td className="px-4 py-2 whitespace-nowrap">
+                {r.decisao
+                  ? <span className="flex items-center gap-2"><Pill tom="info">{r.decisao === 'ja_captado' ? 'Já captado' : 'Não é nosso'}</Pill>
+                      <button type="button" onClick={() => decidir(r, null)} className="text-xs text-gray-600 underline">desfazer</button></span>
+                  : <span className="flex gap-1.5">
+                      <button type="button" onClick={() => decidir(r, 'ja_captado')} className="px-2.5 h-7 rounded border border-gray-300 text-xs hover:bg-gray-50">Já captado</button>
+                      <button type="button" onClick={() => decidir(r, 'nao_e_nosso')} className="px-2.5 h-7 rounded border border-gray-300 text-xs hover:bg-gray-50">Não é nosso</button>
+                    </span>}
+              </td>)}
+          </tr>))}
+          {itens.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">Nada neste filtro.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function NaoCaptados({ filtros }) {
+  const [classe, setClasse] = useState('nao_captado')
+  const [abertos, setAbertos] = useState(false)
+  const [decididos, setDecididos] = useState(false)
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const params = { regional: filtros.regional, classe, somente_abertos: abertos, incluir_decididos: decididos, limite: 2000 }
+  const carregar = () => getKpiNaoCaptados(params).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  useEffect(() => { setD(null); carregar() }, [filtros.regional, classe, abertos, decididos]) // eslint-disable-line react-hooks/exhaustive-deps
+  const decidir = (r, decisao) => decidirKpiNaoCaptado(r.numero_controle, decisao).then(carregar)
+    .catch(e => setErro(e?.response?.data?.detail || e.message))
+  const c = d?.contagem || {}
+  const chip = (on) => `px-3 h-8 rounded-full text-xs font-semibold border ${on ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`
+  const exportar = () => baixarCsv(`pncp_${classe}.csv`,
+    ['Órgão', 'UF', 'Moléculas', 'Modalidade', 'Publicação', 'Fim da proposta', 'Órgão já cotado', 'Checklist', 'Decisão', 'Link'],
+    (d?.itens || []).map(r => [r.orgao, r.uf, r.moleculas, r.modalidade, r.data_publicacao, r.encerramento,
+      r.orgao_no_checklist ? 'sim' : 'não', r.codigo_checklist, r.decisao, r.link]))
+  return (
+    <Secao titulo="Contratações do PNCP × checklist"
+      sub="Mesma UF, órgão compatível (CNPJ, raiz, vínculo aprovado, UASG ou nome), abertura a até 7 dias do fim da proposta e molécula em comum. Universo: o radar do PNCP do sistema, desde 2025."
+      acao={<BotaoCsv onClick={exportar} />}>
+      <div className="px-4 pb-3 flex flex-wrap gap-2 items-center">
+        {Object.keys(ROTULO_CLASSE).map(k => (
+          <button key={k} type="button" className={chip(classe === k)} onClick={() => setClasse(k)}>
+            {ROTULO_CLASSE[k]} ({fmtInt(c[k] || 0)})
+          </button>))}
+        <label className="flex items-center gap-1.5 text-xs text-gray-700 ml-2"><input type="checkbox" checked={abertos} onChange={e => setAbertos(e.target.checked)} /> Só abertos hoje{d ? ` (${fmtInt(d.abertos)})` : ''}</label>
+        <label className="flex items-center gap-1.5 text-xs text-gray-700"><input type="checkbox" checked={decididos} onChange={e => setDecididos(e.target.checked)} /> Mostrar decididos ({fmtInt(d?.decididos || 0)})</label>
+      </div>
+      {!d ? <Carregando erro={erro} /> : (
+        <>
+          {erro && <div className="mx-4 mb-2 text-sm text-red-700">{erro}</div>}
+          <TabelaNc itens={d.itens} decidir={decidir} />
+          {d.total > d.itens.length && <p className="px-4 py-2 text-xs text-gray-500">Mostrando {fmtInt(d.itens.length)} de {fmtInt(d.total)}. Use Exportar ou filtre.</p>}
+          <p className="px-4 py-2 text-xs text-gray-500">Calculado em {fmtDia(d.calculado_em)} {d.calculado_em?.slice(11, 16)} — refeito a cada carga da planilha e uma vez por dia.</p>
+        </>
+      )}
+    </Secao>
+  )
+}
+
+// ═══ Saldo a vencer ════════════════════════════════════════════════════════
+
+export function SaldoVencer({ filtros }) {
+  const [dias, setDias] = useState(90)
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  useEffect(() => {
+    setD(null)
+    getKpiSaldo({ regional: filtros.regional, dias }).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  }, [filtros.regional, dias])
+  const exportar = () => baixarCsv(`saldo_vence_${dias}d.csv`,
+    ['Órgão', 'UF', 'Contrato', 'Produto', 'Vigência', 'Dias', 'Qtd contratada', 'Qtd faturada', 'Saldo (qtd)', 'Saldo R$'],
+    (d?.itens || []).map(r => [r.orgao, r.uf, r.contrato, r.produto, r.vigencia, r.dias, r.qtd_contratada, r.faturado, r.saldo, r.saldo_rs]))
+  return (
+    <Secao titulo={`Saldo que vence em até ${dias} dias`}
+      sub={d ? `${fmtInt(d.total)} itens · ${fmtMi(d.saldo_total)} de saldo · ${fmtMi(d.saldo_sem_nota)} em itens sem nenhuma nota · contratos vigentes assinados desde 2025 · menos dias primeiro` : ''}
+      acao={<div className="flex gap-2 items-center">
+        <select value={dias} onChange={e => setDias(Number(e.target.value))} className="h-9 rounded-lg border border-gray-300 text-sm px-2">
+          {[30, 60, 90, 180].map(n => <option key={n} value={n}>{n} dias</option>)}
+        </select><BotaoCsv onClick={exportar} /></div>}>
+      {!d ? <Carregando erro={erro} /> : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+              <th className="text-left px-4 py-2">Órgão</th><th className="text-left px-3 py-2">UF</th><th className="text-left px-3 py-2">Contrato</th>
+              <th className="text-left px-3 py-2">Produto</th><th className="text-left px-3 py-2">Vence em</th>
+              <th className="text-right px-3 py-2">Já faturado</th><th className="text-right px-4 py-2">Saldo</th></tr></thead>
+            <tbody>{d.itens.map(r => (
+              <tr key={r.id} className="border-t border-gray-100">
+                <td className="px-4 py-2">{r.orgao}</td><td className="px-3 py-2">{r.uf}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{r.contrato}</td><td className="px-3 py-2">{r.produto}</td>
+                <td className="px-3 py-2"><Pill tom={r.dias <= 15 ? 'ruim' : r.dias <= 45 ? 'alerta' : 'neutro'}>{r.dias} dias</Pill>
+                  <div className="text-xs text-gray-500">{fmtDia(r.vigencia)}</div></td>
+                <td className="px-3 py-2 text-right whitespace-nowrap">{r.sem_nota ? <Pill tom="ruim">nenhuma nota</Pill> : `${fmtInt(r.faturado)} un.`}</td>
+                <td className="px-4 py-2 text-right whitespace-nowrap font-semibold">{fmtMi(r.saldo_rs)}<div className="text-xs text-gray-500 font-normal">{fmtInt(r.saldo)} un.</div></td>
+              </tr>))}
+              {d.itens.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">Nenhum saldo vencendo neste prazo.</td></tr>}
+            </tbody>
+          </table>
+        </div>)}
+    </Secao>
+  )
+}

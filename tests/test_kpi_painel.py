@@ -1,0 +1,223 @@
+"""Fases 3 e 4 do KPI: abas do painel (services/kpi_painel.py, services/kpi_nao_captados.py).
+
+Aceitação com a planilha real de 22/10/2026 e o banco de 26/10/2026 (ver
+docs/KPI_PROCESSOS.md): NE (CE, PB, RN, PI, MA) com 284 não captados — o número
+do estudo; NE-Luiz com 108 DLs ganhas sem venda (R$ 92,2 mi); 13 checklists de
+clientes com título vencido, SESAP-RN com 5 e R$ 5,67 mi há 512 dias; saldo a
+vencer em 90 dias R$ 5,37 mi com a data de 23/10 (igual ao estudo).
+"""
+import sqlite3
+from datetime import date, timedelta
+
+import pandas as pd
+import pytest
+
+from services import kpi_nao_captados as NC
+from services import kpi_painel as P
+from tests.test_kpi_processos import DB
+
+
+@pytest.fixture
+def db(tmp_path):
+    return DB(tmp_path / "t.db")
+
+
+def _exec(db, *sqls):
+    c = sqlite3.connect(db.p)
+    for s in sqls:
+        if isinstance(s, tuple):
+            c.executemany(s[0], s[1])
+        else:
+            c.execute(s)
+    c.commit(); c.close()
+
+
+# ── DL ganha sem venda + motivo ─────────────────────────────────────────────
+
+def _v(**kw):
+    b = dict(chave="k1", grupo="Dispensa", resultado="Ganho", tem_contrato=1, vendeu=0,
+             data_abertura="2026-01-10", uf="PB", regional="NE - LUIZ", cliente="SES-PB",
+             cod_edital="1/2026", produto="REVOLADE 50MG", contratos="13123-01-2026",
+             vl_contratado=100.0, saldo=10.0, vigencia_contrato="2026-07-30")
+    b.update(kw)
+    return b
+
+
+def test_dl_sem_venda_filtra_ordena_e_mostra_motivo(db):
+    v = pd.DataFrame([_v(), _v(chave="k2", vl_contratado=500.0, vigencia_contrato="2027-01-01"),
+                      _v(chave="k3", vendeu=1), _v(chave="k4", tem_contrato=0),
+                      _v(chave="k5", resultado="Perdido"), _v(chave="k6", grupo="Pregão"),
+                      _v(chave="k7", uf="SP", regional="SP - ALYNE")])
+    P.registrar_motivo(db, "k1", "Cliente ainda não pediu", None, "luiz")
+    r = P.dl_sem_venda(db, v, ufs=["PB"], hoje="2026-10-26")
+    assert [i["chave"] for i in r["itens"]] == ["k2", "k1"]
+    assert r["valor_total"] == 600.0 and r["com_motivo"] == 1
+    assert r["itens"][1]["vencido"] is True and r["itens"][0]["vencido"] is False
+    assert r["itens"][1]["motivo"]["usuario"] == "luiz"
+    assert P.dl_sem_venda(db, v, ufs=[])["total"] == 0          # setor vazio não vê nada
+
+
+def test_motivo_valida_e_sobrescreve(db):
+    with pytest.raises(ValueError):
+        P.registrar_motivo(db, "k", "inventado", None, "u")
+    with pytest.raises(ValueError):
+        P.registrar_motivo(db, "k", "Outro", "  ", "u")
+    P.registrar_motivo(db, "k", "Outro", "cliente mudou de fornecedor", "u")
+    P.registrar_motivo(db, "k", "Pedido em andamento", None, "v")
+    assert P._motivos(db)["k"]["motivo"] == "Pedido em andamento"
+    P.apagar_motivo(db, "k")
+    assert P._motivos(db) == {}
+
+
+# ── Saldo a vencer ──────────────────────────────────────────────────────────
+
+def test_saldo_a_vencer_janela_e_valor(db):
+    hoje = date(2026, 10, 26)
+    d = lambda n: (hoje + timedelta(days=n)).isoformat() + " 00:00:00"
+    _exec(db, """CREATE TABLE contratos (id INTEGER PRIMARY KEY, contrato TEXT, orgao TEXT, uf_cliente TEXT,
+                 regional TEXT, descricao TEXT, laboratorio TEXT, modalidade TEXT, vigencia TEXT,
+                 data_contrato TEXT, qtd_contratada REAL, faturado REAL, saldo REAL, valor_unt REAL)""",
+          ("INSERT INTO contratos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+              (1, "A", "SES", "PB", "", "X", "", "", d(3), "2025-05-01", 10, 2, 8, 100.0),
+              (2, "B", "SES", "PB", "", "Y", "", "", d(40), "2026-01-01", 5, 0, 5, 10.0),
+              (3, "C", "SES", "PB", "", "Z", "", "", d(120), "2026-01-01", 5, 0, 5, 10.0),   # fora da janela
+              (4, "D", "SES", "PB", "", "W", "", "", d(10), "2024-06-01", 5, 0, 5, 10.0),    # assinado antes de 2025
+              (5, "E", "SES", "PB", "", "V", "", "", d(10), "2026-01-01", 5, 5, 0, 10.0),    # sem saldo
+              (6, "F", "SES", "SP", "", "U", "", "", d(10), "2026-01-01", 5, 0, 5, 10.0),    # outra UF
+              (7, "G", "SES", "PB", "", "T", "", "", d(-1), "2026-01-01", 5, 0, 5, 10.0)]))  # já venceu
+    r = P.saldo_a_vencer(db, ufs=["PB"], hoje=hoje.isoformat())
+    assert [i["contrato"] for i in r["itens"]] == ["A", "B"]
+    assert r["saldo_total"] == 850.0 and r["saldo_sem_nota"] == 50.0
+    assert r["itens"][0]["dias"] == 3 and r["por_faixa"]["ate_30"] == 800.0
+
+
+# ── Títulos vencidos ────────────────────────────────────────────────────────
+
+def _checklist(db, linhas):
+    _exec(db, """CREATE TABLE kpi_checklist (codigo TEXT, id_erp TEXT, cliente TEXT, uf TEXT,
+                 regional TEXT, data_abertura TEXT, status_checklist TEXT, ativo INTEGER)""",
+          ("INSERT INTO kpi_checklist VALUES (?,?,?,?,?,?,?,1)", linhas))
+
+
+def test_titulos_vencidos_liga_por_codigo_e_depois_por_nome(db):
+    _checklist(db, [("1", "000016607", "SECR SAUDE CE", "CE", "NE - LUIZ", "2026-09-01", "Proposta"),
+                    ("2", "000016607", "SECR SAUDE CE", "CE", "NE - LUIZ", "2026-10-01", "Negado"),
+                    ("3", None, "MUNICIPIO DE CRATO", "CE", "NE - LUIZ", "2026-09-10", "Proposta"),
+                    ("4", "999", "OUTRO", "CE", "NE - LUIZ", "2026-09-10", "Proposta"),
+                    ("5", "000016607", "SECR SAUDE CE", "CE", "NE - LUIZ", "2026-05-01", "Proposta")])
+    _exec(db, """CREATE TABLE inadimplencia (cod TEXT, cliente TEXT, uf TEXT, valor REAL, dias_atraso INTEGER,
+                 ativo INTEGER, baixado INTEGER)""",
+          ("INSERT INTO inadimplencia VALUES (?,?,?,?,?,?,?)", [
+              ("16607", "SESA CE (nome diferente)", "CE", 1000.0, 90, 1, 0),
+              ("16607", "SESA CE", "CE", 500.0, 40, 1, 0),
+              ("", "Município de Crato", "CE", 70.0, 31, 1, 0),
+              ("999", "OUTRO", "CE", 9.0, 10, 1, 0),           # atraso curto: não conta
+              ("999", "OUTRO", "CE", 9.0, 400, 1, 1)]))        # baixado: não conta
+    r = P.titulos_vencidos(db, desde="2026-07-01", hoje="2026-10-26")
+    assert r["checklists"] == 3
+    c = {x["cliente"]: x for x in r["clientes"]}
+    assert c["SECR SAUDE CE"]["checklists"] == 2 and c["SECR SAUDE CE"]["valor_vencido"] == 1500.0
+    assert c["SECR SAUDE CE"]["ligado_por"] == "código" and c["MUNICIPIO DE CRATO"]["ligado_por"] == "nome"
+
+
+def test_titulos_vencidos_sem_tabela_nao_quebra(db):
+    _checklist(db, [("1", "1", "X", "CE", "R", "2026-09-01", "Proposta")])
+    assert P.titulos_vencidos(db, hoje="2026-10-26")["checklists"] == 0
+
+
+# ── Não captados ────────────────────────────────────────────────────────────
+
+def _pncp(**kw):
+    b = dict(nc="NC1", pa="PEMBROLIZUMABE", titulo="Pregão nº 10/2026", cnpj_orgao="07954571000104",
+             orgao="SECRETARIA DA SAUDE DO CEARA", unidade="", uasg="", uf="CE",
+             modalidade="Pregão - Eletrônico", pub="2026-09-01", enc="2026-09-20", link="")
+    b.update(kw)
+    return b
+
+
+def _k(**kw):
+    b = dict(codigo="100", uf="CE", cnpj_dig="07954571000104", cliente="SECR SAUDE DO ESTADO DO CEARA",
+             data_abertura="2026-09-22", observacoes_internas="", id_item_norm="1287")
+    b.update(kw)
+    return b
+
+
+MAPA = pd.DataFrame([{"i": "1287", "pa": "PEMBROLIZUMABE"}, {"i": "55", "pa": "CICLOSPORINA"}])
+VIN = pd.DataFrame(columns=["cnpj_alvo", "valor", "ancora_cnpj"])
+
+
+def _classes(pncp, cl, hoje="2026-10-26"):
+    out = NC.calcular(pd.DataFrame(pncp), pd.DataFrame(cl), MAPA, VIN, hoje=hoje)
+    return dict(zip(out.numero_controle, out.classe)), out
+
+
+def test_classes_de_casamento():
+    cl = [_k(), _k(codigo="200", id_item_norm="55", data_abertura="2026-06-01"),
+          _k(codigo="300", uf="PB", cnpj_dig="09284001000180", cliente="SES PB", id_item_norm="55",
+             data_abertura="2026-09-01")]
+    c, out = _classes([
+        _pncp(),                                                        # mesmo órgão, ±7d, molécula → captado
+        _pncp(nc="NC2", enc="2026-11-15"),                              # 54 dias → data remarcada
+        _pncp(nc="NC3", pa="CICLOSPORINA", enc="2026-06-03"),           # captado pelo checklist 200
+        _pncp(nc="NC4", pa="CICLOSPORINA"),                             # órgão e data casam, molécula não
+        _pncp(nc="NC5", cnpj_orgao="11111111000111", orgao="MUNICIPIO DE ITAREMA"),  # ninguém
+        _pncp(nc="NC6", pa="DIPIRONA"),                                 # molécula que nunca cotamos: fora
+        _pncp(nc="NC7", modalidade="Credenciamento"),                   # não é disputa: fora
+        _pncp(nc="NC8", uf="PB", cnpj_orgao="09284001000180", orgao="SES PB", pa="CICLOSPORINA",
+              enc="", pub="2026-08-20"),                                # sem fim de proposta: pub→abertura 12 dias
+    ], cl)
+    assert c == {"NC1": "captado", "NC2": "data_remarcada", "NC3": "captado", "NC4": "edital_sem_o_item",
+                 "NC5": "nao_captado", "NC8": "captado"}
+    o = out.set_index("numero_controle")
+    assert o.loc["NC5", "orgao_no_checklist"] == 0 and o.loc["NC4", "orgao_no_checklist"] == 1
+    assert o.loc["NC1", "casou_por"] == "cnpj"
+
+
+def test_orgao_por_nome_uasg_e_vinculo():
+    cl = [_k(cnpj_dig="00000000000001", cliente="HOSPITAL UNIVERSITARIO WALTER CANTIDIO",
+             observacoes_internas="pregão UASG: 155010 ...")]
+    c, out = _classes([
+        _pncp(nc="N1", cnpj_orgao="15126437000143", orgao="EBSERH WALTER CANTIDIO", unidade="HU UFC"),
+        _pncp(nc="N2", cnpj_orgao="99999999000199", orgao="QUALQUER", uasg="155010"),
+        _pncp(nc="N3", cnpj_orgao="88888888000188", orgao="QUALQUER"),
+    ], cl)
+    assert c["N1"] == "captado" and c["N2"] == "captado" and c["N3"] == "nao_captado"
+    vin = pd.DataFrame([{"cnpj_alvo": "00000000000001", "valor": "88888888000188", "ancora_cnpj": ""}])
+    out = NC.calcular(pd.DataFrame([_pncp(nc="N3", cnpj_orgao="88888888000188", orgao="QUALQUER")]),
+                      pd.DataFrame(cl), MAPA, vin, hoje="2026-10-26")
+    assert out.classe.iloc[0] == "captado" and out.casou_por.iloc[0] == "vinculo"
+
+
+def test_decisao_tira_da_lista_e_volta_ao_desfazer(db):
+    NC.garantir_tabelas(db)
+    _, out = _classes([_pncp(nc="X1", cnpj_orgao="1", orgao="ORGAO NOVO A", enc="2026-10-30"),
+                       _pncp(nc="X2", cnpj_orgao="2", orgao="ORGAO NOVO B", enc="2026-09-01")], [_k()])
+    c = sqlite3.connect(db.p)
+    cols = list(out.columns)
+    c.executemany(f"INSERT INTO kpi_nao_captados ({','.join(cols)}) VALUES ({','.join('?'*len(cols))})",
+                  out.astype(object).itertuples(index=False, name=None))
+    c.commit(); c.close()
+    r = NC.listar(db)
+    assert [i["numero_controle"] for i in r["itens"]] == ["X1", "X2"] and r["abertos"] == 1
+    NC.decidir(db, "X1", "nao_e_nosso", "luiz")
+    assert [i["numero_controle"] for i in NC.listar(db)["itens"]] == ["X2"]
+    assert NC.listar(db, incluir_decididos=True)["itens"][0]["decisao"] == "nao_e_nosso"
+    NC.decidir(db, "X1", None, "luiz")
+    assert NC.listar(db)["total"] == 2
+    with pytest.raises(ValueError):
+        NC.decidir(db, "X1", "talvez", "luiz")
+    assert NC.listar(db, ufs=["SP"])["total"] == 0
+
+
+def test_recalcular_em_banco_sem_pncp_nao_quebra(db):
+    assert NC.recalcular(db)["contratacoes"] == 0
+
+
+def test_rotas_das_abas_registradas():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.main import app
+    paths = app.openapi()["paths"]
+    for p in ("/api/kpi/painel", "/api/kpi/dispensas", "/api/kpi/motivo", "/api/kpi/motivo/{chave}",
+              "/api/kpi/nao_captados", "/api/kpi/nao_captados/decisao", "/api/kpi/saldo_a_vencer"):
+        assert p in paths, p

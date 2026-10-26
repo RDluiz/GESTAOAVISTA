@@ -13,3 +13,13 @@ export const enviarKpiPlanilha = (arquivo, forcar = false) => {
 // Fase 2 — ligação checklist ↔ contrato ↔ venda (services/kpi_ligacao.py).
 export const getKpiLigacao = () => api.get('/kpi/ligacao').then(r => r.data)
 export const getKpiFunil = (params = {}) => api.get('/kpi/funil', { params }).then(r => r.data)
+
+// Fases 3 e 4 — abas do painel (services/kpi_painel.py e services/kpi_nao_captados.py).
+export const getKpiPainel = (params = {}) => api.get('/kpi/painel', { params, timeout: 180000 }).then(r => r.data)
+export const getKpiDispensas = (params = {}) => api.get('/kpi/dispensas', { params }).then(r => r.data)
+export const salvarKpiMotivo = (chave, motivo, texto) => api.post('/kpi/motivo', { chave, motivo, texto }).then(r => r.data)
+export const apagarKpiMotivo = (chave) => api.delete(`/kpi/motivo/${encodeURIComponent(chave)}`).then(r => r.data)
+export const getKpiNaoCaptados = (params = {}) => api.get('/kpi/nao_captados', { params, timeout: 180000 }).then(r => r.data)
+export const decidirKpiNaoCaptado = (numero_controle, decisao) =>
+  api.post('/kpi/nao_captados/decisao', { numero_controle, decisao }).then(r => r.data)
+export const getKpiSaldo = (params = {}) => api.get('/kpi/saldo_a_vencer', { params }).then(r => r.data)

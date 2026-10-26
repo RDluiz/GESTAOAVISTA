@@ -8,6 +8,18 @@
 - GET  /api/kpi/ligacao           resumo da ligação checklist ↔ contrato ↔ venda (fase 2)
 - GET  /api/kpi/funil             funil checklist → cotado → ganho → vendeu
 - POST /api/kpi/religar           refaz a ligação agora (admin)
+- GET  /api/kpi/painel            aba Visão geral (cards, funil, modalidades, avisos)
+- GET  /api/kpi/dispensas         aba Dispensas (funil por UF + DL ganha sem venda)
+- POST /api/kpi/motivo            registra o motivo de uma DL ganha sem venda
+- DELETE /api/kpi/motivo/{chave}  apaga o motivo
+- GET  /api/kpi/nao_captados      aba Não captados (PNCP × checklist)
+- POST /api/kpi/nao_captados/decisao   "já captado" / "não é nosso" / desfazer
+- GET  /api/kpi/saldo_a_vencer    aba Saldo a vencer
+
+Setor: toda leitura passa pelas UFs do usuário (`get_user_ufs`). O filtro de
+REGIONAL (rótulo da planilha, ex. "NE - LUIZ") vale direto para o que vem do
+checklist; para contratos e PNCP, que não têm a regional da planilha, vira as
+UFs em que aquela regional tem a maioria dos itens do checklist.
 
 A carga em si mora em services/kpi_processos.py; aqui só há transporte.
 """
@@ -24,7 +36,11 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.deps import get_backend, get_current_user, get_user_ufs, require_admin
+from pydantic import BaseModel
+
 from services import kpi_ligacao as L
+from services import kpi_nao_captados as NC
+from services import kpi_painel as P
 from services import kpi_processos as K
 
 router = APIRouter(prefix="/api/kpi", tags=["kpi"])
@@ -149,10 +165,11 @@ def kpi_ligacao(current_user: dict = Depends(get_current_user), backend=Depends(
 
 
 @router.get("/funil")
-def kpi_funil(de: str = Query("2025-01-01"), ate: str = Query("2026-07-31"),
+def kpi_funil(de: str = Query("2025-01-01"), ate: str | None = Query(None),
               grupo: str | None = Query(None, description="Dispensa, Pregão, Bloqueio judicial, Adesão de ata, Outras"),
               por: str | None = Query("regional", pattern="^(regional|uf|grupo|modalidade|status_checklist)$"),
               current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    ate = _ate(ate)
     v = _vinculos(backend.db)
     if v.empty:
         return {"de": de, "ate": ate, "grupo": grupo, "total": None, "linhas": []}
@@ -162,3 +179,143 @@ def kpi_funil(de: str = Query("2025-01-01"), ate: str = Query("2026-07-31"),
 @router.post("/religar")
 async def kpi_religar(current_user: dict = Depends(require_admin), backend=Depends(get_backend)):
     return await run_in_threadpool(L.recalcular, backend.db)
+
+
+# ── Fase 3/4: abas do painel ────────────────────────────────────────────────
+
+#: Folga para o item virar nota: o funil só olha aberturas até hoje − 90 dias
+#: (o estudo de 23/10/2026 usou jul/26 pelo mesmo motivo).
+FOLGA_FATURAR_DIAS = 90
+
+
+def _ate(ate):
+    from datetime import timedelta
+    return ate or (date.today() - timedelta(days=FOLGA_FATURAR_DIAS)).isoformat()
+
+
+def _ufs_da_regional(v, regional):
+    """UFs em que `regional` tem a maioria dos itens do checklist."""
+    if not regional or v.empty:
+        return None
+    dom = (v.groupby(["uf", "regional"]).size().reset_index(name="n")
+             .sort_values("n", ascending=False).drop_duplicates("uf"))
+    return sorted(dom.loc[dom.regional.astype(str).str.upper() == regional.upper(), "uf"].astype(str))
+
+
+def _ufs(current_user, v, regional):
+    """Interseção do setor do usuário com as UFs da regional escolhida."""
+    do_user = get_user_ufs(current_user)
+    da_reg = _ufs_da_regional(v, regional)
+    if do_user is None:
+        return da_reg
+    if da_reg is None:
+        return do_user
+    return sorted(set(do_user) & set(da_reg))
+
+
+def _nc(db):
+    NC.recalcular_se_velho(db)
+    return db
+
+
+@router.get("/painel")
+def kpi_painel(regional: str | None = Query(None), de: str = Query("2025-01-01"), ate: str | None = Query(None),
+               current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db = backend.db
+    ate = _ate(ate)
+    v = _vinculos(db)
+    if v.empty:
+        return {"vazio": True}
+    ufs_user = get_user_ufs(current_user)
+    ufs = _ufs(current_user, v, regional)
+    vr = v if not regional else v[v.regional.astype(str).str.upper() == regional.upper()]
+    dl = L.funil(vr, de=de, ate=ate, grupo="Dispensa", por=None, ufs=ufs_user)
+    modal = L.funil(v, de=de, ate=ate, por="grupo", ufs=ufs_user)  # todas as regionais, como no estudo
+    sem_venda = P.dl_sem_venda(db, vr, ufs=ufs_user, de=de)
+    nc = NC.listar(_nc(db), ufs=ufs, limite=3, somente_abertos=True)
+    nc_todos = NC.listar(db, ufs=ufs, limite=0)
+    saldo = P.saldo_a_vencer(db, ufs=ufs, dias=90)
+    tit = P.titulos_vencidos(db, ufs=ufs_user, regional=regional)
+    regionais = sorted(r for r in v.regional.dropna().astype(str).unique() if r)
+    return {
+        "regional": regional, "regionais": regionais, "ufs": ufs, "de": de, "ate": ate,
+        "dl": dl["total"],
+        "dl_sem_venda": {"total": sem_venda["total"], "valor_total": sem_venda["valor_total"],
+                         "com_motivo": sem_venda["com_motivo"]},
+        "nao_captados": {"total": nc_todos["total"], "abertos": nc_todos["abertos"], "top_abertos": nc["itens"],
+                         "calculado_em": nc_todos.get("calculado_em")},
+        "saldo": {"total": saldo["total"], "saldo_total": saldo["saldo_total"],
+                  "saldo_sem_nota": saldo["saldo_sem_nota"]},
+        "titulos": tit,
+        "modalidades": [l for l in modal.get("linhas", []) if l["chave"] != "Outras"],
+        "ligacao": {**L.resumo(v), "calculado_em": L.calculado_em(db)},
+    }
+
+
+@router.get("/dispensas")
+def kpi_dispensas(regional: str | None = Query(None), de: str = Query("2025-01-01"), ate: str | None = Query(None),
+                  current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db = backend.db
+    ate = _ate(ate)
+    v = _vinculos(db)
+    if v.empty:
+        return {"vazio": True}
+    ufs_user = get_user_ufs(current_user)
+    vr = v if not regional else v[v.regional.astype(str).str.upper() == regional.upper()]
+    return {"por_uf": L.funil(vr, de=de, ate=ate, grupo="Dispensa", por="uf", ufs=ufs_user),
+            "sem_venda": P.dl_sem_venda(db, vr, ufs=ufs_user, de=de)}
+
+
+class MotivoIn(BaseModel):
+    chave: str
+    motivo: str
+    texto: str | None = None
+
+
+@router.post("/motivo")
+def kpi_motivo(body: MotivoIn, current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    try:
+        return P.registrar_motivo(backend.db, body.chave, body.motivo, body.texto,
+                                  current_user.get("username") or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/motivo/{chave:path}")
+def kpi_motivo_apagar(chave: str, current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    P.apagar_motivo(backend.db, chave)
+    return {"ok": True}
+
+
+@router.get("/nao_captados")
+def kpi_nao_captados(regional: str | None = Query(None), somente_abertos: bool = Query(False),
+                     classe: str = Query("nao_captado", pattern="^(nao_captado|edital_sem_o_item|data_remarcada|captado)$"),
+                     incluir_decididos: bool = Query(False), limite: int = Query(500, ge=1, le=5000),
+                     current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db = backend.db
+    v = _vinculos(db)
+    return NC.listar(_nc(db), ufs=_ufs(current_user, v, regional), somente_abertos=somente_abertos,
+                     classe=classe, incluir_decididos=incluir_decididos, limite=limite)
+
+
+class DecisaoIn(BaseModel):
+    numero_controle: str
+    decisao: str | None = None   # ja_captado | nao_e_nosso | None (desfaz)
+    obs: str | None = None
+
+
+@router.post("/nao_captados/decisao")
+def kpi_nc_decisao(body: DecisaoIn, current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    try:
+        return NC.decidir(backend.db, body.numero_controle, body.decisao,
+                          current_user.get("username") or "", body.obs)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/saldo_a_vencer")
+def kpi_saldo(regional: str | None = Query(None), dias: int = Query(90, ge=1, le=365),
+              current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db = backend.db
+    v = _vinculos(db)
+    return P.saldo_a_vencer(db, ufs=_ufs(current_user, v, regional), dias=dias)

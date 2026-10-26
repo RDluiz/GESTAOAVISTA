@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Mail, RefreshCw, Upload, XCircle } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiFunil, getKpiLigacao } from '../api/kpi'
+import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiPainel } from '../api/kpi'
+import { Dispensas, NaoCaptados, SaldoVencer, VisaoGeral } from '../components/KpiAbas'
 
 /**
  * Processos KPI — fase 1: importação diária da planilha "KPI DE PROCESSOS DIÁRIO".
@@ -17,52 +18,6 @@ import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiFunil, getKpiLigac
 const fmtDia = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '—')
 const fmtDiaHora = (s) => (s ? `${fmtDia(s)} ${s.slice(11, 16)}` : '—')
 const fmtInt = (n) => (n == null ? '—' : Number(n).toLocaleString('pt-BR'))
-const fmtPct = (n) => (n == null ? '—' : `${Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`)
-const fmtMi = (n) => (n == null ? '—' : `R$ ${(Number(n) / 1e6).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mi`)
-
-/** Funil da dispensa por regional — fase 2 (ligação checklist ↔ contrato ↔ venda). */
-function FunilDispensa({ ligacao, funil }) {
-  if (!funil?.total) return null
-  const a = ligacao?.aceitacao
-  const linhas = [...(funil.linhas || []), { chave: 'Total', ...funil.total, total: true }]
-  return (
-    <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-      <div className="px-4 pt-4 pb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold text-gray-900">Dispensa → venda, por regional (abertura {fmtDia(funil.de)} a {fmtDia(funil.ate)})</h2>
-        {a && (
-          <span className="text-xs text-gray-600">
-            Ligação com contratos: <b className={a.pct_ganhos_com_contrato >= a.meta_pct ? 'text-emerald-700' : 'text-red-700'}>{fmtPct(a.pct_ganhos_com_contrato)}</b> dos {fmtInt(a.ganhos)} itens ganhos até {fmtDia(a.corte)} (meta {fmtPct(a.meta_pct)})
-          </span>
-        )}
-      </div>
-      <p className="px-4 pb-2 text-xs text-gray-600">"Vendeu" = item com contrato (mesmo CNPJ, processo e item) e quantidade faturada maior que zero.</p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-xs text-gray-600">
-            <tr>
-              <th className="text-left px-4 py-2">Regional</th>
-              <th className="text-right px-3 py-2">Checklist</th><th className="text-right px-3 py-2">Cotados</th>
-              <th className="text-right px-3 py-2">Ganhos</th><th className="text-right px-3 py-2">Vendeu</th>
-              <th className="text-right px-3 py-2">% checklist → venda</th><th className="text-right px-3 py-2">% cotado → venda</th>
-              <th className="text-right px-3 py-2">% ganho → venda</th><th className="text-right px-4 py-2">Faturado</th>
-            </tr>
-          </thead>
-          <tbody>
-            {linhas.map(l => (
-              <tr key={l.chave} className={`border-t border-gray-100 ${l.total ? 'font-semibold bg-gray-50' : ''}`}>
-                <td className="px-4 py-2">{l.chave}</td>
-                <td className="text-right px-3 py-2">{fmtInt(l.checklist)}</td><td className="text-right px-3 py-2">{fmtInt(l.cotados)}</td>
-                <td className="text-right px-3 py-2">{fmtInt(l.ganhos)}</td><td className="text-right px-3 py-2">{fmtInt(l.vendeu)}</td>
-                <td className="text-right px-3 py-2">{fmtPct(l.pct_checklist_venda)}</td><td className="text-right px-3 py-2">{fmtPct(l.pct_cotado_venda)}</td>
-                <td className="text-right px-3 py-2">{fmtPct(l.pct_ganho_venda)}</td><td className="text-right px-4 py-2">{fmtMi(l.faturado)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  )
-}
 
 function StatusCarga({ status }) {
   const mapa = {
@@ -105,15 +60,24 @@ export default function KpiProcessosPage() {
 
   useEffect(() => { carregar() }, [carregar])
 
-  // Fase 2: carrega à parte — a ligação pode levar uns segundos no 1º acesso do dia.
-  const [ligacao, setLigacao] = useState(null)
-  const [funil, setFunil] = useState(null)
+  // Abas (fases 3 e 4). A regional começa vazia (= todas); a escolha fica no navegador.
+  const [aba, setAba] = useState('geral')
+  const [regional, setRegional] = useState(() => {
+    try { return localStorage.getItem('kpi_regional') || '' } catch { return '' }
+  })
+  const [painel, setPainel] = useState(null)
+  const [erroPainel, setErroPainel] = useState('')
+  useEffect(() => {
+    try { localStorage.setItem('kpi_regional', regional) } catch { /* sem storage: só não lembra */ }
+  }, [regional])
   useEffect(() => {
     if (!status?.ultima_carga_ok) return
-    Promise.all([getKpiLigacao(), getKpiFunil({ grupo: 'Dispensa' })])
-      .then(([l, f]) => { setLigacao(l); setFunil(f) })
-      .catch(() => { /* fase 2 indisponível não esconde a fase 1 */ })
-  }, [status?.ultima_carga_ok?.id])
+    setPainel(null); setErroPainel('')
+    getKpiPainel({ regional: regional || undefined })
+      .then(setPainel)
+      .catch(e => setErroPainel(e?.response?.data?.detail || e.message))
+  }, [status?.ultima_carga_ok?.id, regional])
+  const filtros = { regional: regional || undefined }
 
   function buscarOutlook() {
     const token = localStorage.getItem('oncoprod_token')
@@ -170,11 +134,17 @@ export default function KpiProcessosPage() {
             <FileSpreadsheet size={22} className="text-brand-600" /> Processos KPI
           </h1>
           <p className="text-sm text-gray-600">
-            Planilha "KPI DE PROCESSOS DIÁRIO" — importada todo dia do e-mail. Análises (funil, DL sem venda,
-            não captados) nas próximas fases.
+            Planilha "KPI DE PROCESSOS DIÁRIO"{ult ? ` de ${fmtDia(ult.data_planilha)}` : ''} — ligada a contratos, vendas, títulos e ao radar do PNCP.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 items-center">
+          {painel?.regionais?.length > 0 && (
+            <select value={regional} onChange={e => setRegional(e.target.value)} aria-label="Regional"
+              className="h-10 rounded-lg border border-gray-300 bg-white text-sm px-2">
+              <option value="">Todas as regionais</option>
+              {painel.regionais.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
+          )}
           <button type="button" onClick={carregar} className="inline-flex items-center gap-1.5 px-3 h-10 rounded-lg border border-gray-300 bg-white text-sm text-gray-700 hover:bg-gray-50">
             <RefreshCw size={15} /> Atualizar
           </button>
@@ -195,6 +165,36 @@ export default function KpiProcessosPage() {
       </div>
 
       {erro && <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erro}</div>}
+
+      <nav className="flex flex-wrap border-b border-gray-200 -mb-2" role="tablist">
+        {[
+          ['geral', 'Visão geral', null],
+          ['dl', 'Dispensas', painel?.dl_sem_venda?.total],
+          ['nc', 'Não captados', painel?.nao_captados?.total],
+          ['saldo', 'Saldo a vencer', painel?.saldo?.total],
+          ['importacao', 'Importação', null],
+        ].map(([id, rot, n]) => (
+          <button key={id} type="button" role="tab" aria-selected={aba === id} onClick={() => setAba(id)}
+            className={`px-3.5 min-h-[44px] flex items-center gap-2 text-sm border-b-[3px] ${aba === id ? 'border-brand-600 text-brand-900 font-semibold' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>
+            {rot}
+            {n != null && <span className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${aba === id ? 'bg-sky-100 text-brand-900' : 'bg-gray-100 text-gray-700'}`}>{Number(n).toLocaleString('pt-BR')}</span>}
+          </button>
+        ))}
+      </nav>
+
+      {aba !== 'importacao' && status && !ult && (
+        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">
+          Nenhuma carga ainda — veja a aba Importação.
+        </div>
+      )}
+      {aba === 'geral' && ult && (erroPainel
+        ? <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erroPainel}</div>
+        : <VisaoGeral dados={painel} irPara={setAba} />)}
+      {aba === 'dl' && ult && <Dispensas filtros={filtros} />}
+      {aba === 'nc' && ult && <NaoCaptados filtros={filtros} />}
+      {aba === 'saldo' && ult && <SaldoVencer filtros={filtros} />}
+
+      {aba === 'importacao' && (<>
 
       {(rodando || resultado) && (
         <div className="bg-white border border-gray-200 rounded-xl p-4 flex flex-col gap-2">
@@ -231,8 +231,6 @@ export default function KpiProcessosPage() {
             <Numero rotulo="Confere com a dinâmica" valor={conf ? `${confOk} de ${confTotal}` : '—'}
               detalhe={conf ? 'status do checklist: itens e editais' : 'dinâmica não encontrada'} />
           </div>
-
-          <FunilDispensa ligacao={ligacao} funil={funil} />
 
           {res?.avisos?.length > 0 && (
             <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900 flex gap-2">
@@ -304,6 +302,7 @@ export default function KpiProcessosPage() {
           </table>
         </div>
       </section>
+      </>)}
     </div>
   )
 }

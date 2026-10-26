@@ -160,8 +160,9 @@ def kpi_processos(b):
     ult = K.status(b.db).get("ultima_carga_ok")
     if ult and ult.get("data_planilha") == date.today().isoformat():
         # Planilha do dia já entrou; contratos/vendas podem ter mudado depois.
-        from services import kpi_ligacao
+        from services import kpi_ligacao, kpi_nao_captados
         kpi_ligacao.recalcular_se_velho(b.db)
+        kpi_nao_captados.recalcular_se_velho(b.db)  # PNCP muda com as varreduras
         return None
     from app.routers.kpi import pasta_anexos, limpar_anexos_antigos
     try:

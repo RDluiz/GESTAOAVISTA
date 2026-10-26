@@ -595,6 +595,12 @@ def importar_arquivo(db, caminho: str, origem: str = "upload", nome_arquivo: str
         ligacao = kpi_ligacao.recalcular(db)
     except Exception as e:  # noqa: BLE001
         logger.exception("KPI: ligação não recalculada após a carga %s: %s", carga_id, e)
+    # Fase 4: não captados (PNCP × checklist). Mesma regra: falha não desfaz a carga.
+    try:
+        from services import kpi_nao_captados
+        kpi_nao_captados.recalcular(db)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("KPI: não captados não recalculados após a carga %s: %s", carga_id, e)
     return {**base, "status": "ok", "carga_id": carga_id, "duracao_s": dur, **resumo,
             "ligacao": ligacao}
 

@@ -35,6 +35,13 @@ logger = logging.getLogger("oncoprod.kpi")
 
 TABELA = "kpi_vinculos"
 
+COLUNAS = ["chave", "codigo", "seq", "modalidade", "grupo", "regional", "uf", "cliente",
+           "status_checklist", "data_abertura", "valor_checklist", "cod_edital", "produto",
+           "id_erp", "cnpj", "resultado", "chave_proposta",
+           "tem_contrato", "contratos", "n_contratos", "processo_tem_contrato",
+           "qtd_contratada", "qtd_faturada", "saldo", "vl_contratado", "vigencia_contrato",
+           "vendeu", "valor_vendido", "primeira_nf", "dias_ate_1a_nf", "calculado_em"]
+
 #: Status de item da proposta que contam como vitória.
 GANHO = "Ganho"
 
@@ -81,16 +88,23 @@ def _prod(s) -> str:
 def garantir_tabela(db) -> None:
     conn = db.get_connection()
     try:
+        # Tabela DERIVADA: se o esquema mudou (coluna nova), recria — o próximo
+        # recálculo a enche de novo. Nada de origem se perde.
+        tem = {r[1] for r in conn.execute(f"PRAGMA main.table_info({TABELA})")}
+        if tem and not set(COLUNAS) <= tem:
+            conn.execute(f"DROP TABLE main.{TABELA}")
         conn.execute(f"""CREATE TABLE IF NOT EXISTS {TABELA} (
             chave TEXT PRIMARY KEY,          -- = kpi_checklist.chave
             codigo TEXT, seq TEXT,
             modalidade TEXT, grupo TEXT, regional TEXT, uf TEXT, cliente TEXT,
             status_checklist TEXT, data_abertura TEXT, valor_checklist REAL,
+            cod_edital TEXT, produto TEXT, id_erp TEXT, cnpj TEXT,
             resultado TEXT,                  -- status_item da proposta (NULL = sem proposta)
             chave_proposta TEXT,
             tem_contrato INTEGER, contratos TEXT, n_contratos INTEGER,
             processo_tem_contrato INTEGER,
             qtd_contratada REAL, qtd_faturada REAL, saldo REAL, vl_contratado REAL,
+            vigencia_contrato TEXT,          -- maior vigência entre os contratos do trio
             vendeu INTEGER,                  -- contratos.faturado > 0
             valor_vendido REAL, primeira_nf TEXT, dias_ate_1a_nf INTEGER,
             calculado_em TEXT)""")
@@ -104,10 +118,12 @@ def garantir_tabela(db) -> None:
 def _ler_se_existe(conn, tabela: str, colunas: list[str]) -> pd.DataFrame:
     """Lê a tabela; se ela não existe (vale também para banco anexado), vazio."""
     try:
-        conn.execute(f"SELECT 1 FROM {tabela} LIMIT 0")
+        cur = conn.execute(f"SELECT * FROM {tabela} LIMIT 0")
     except sqlite3.OperationalError:
         return pd.DataFrame(columns=colunas)
-    return pd.read_sql_query(f"SELECT {', '.join(colunas)} FROM {tabela}", conn)
+    tem = {d[0] for d in cur.description}
+    sel = [c if c in tem else f"NULL AS {c}" for c in colunas]  # coluna ausente = vazia
+    return pd.read_sql_query(f"SELECT {', '.join(sel)} FROM {tabela}", conn)
 
 
 def _ler(db):
@@ -116,7 +132,7 @@ def _ler(db):
         cl = pd.read_sql_query("""
             SELECT chave, codigo, seq_norm AS seq, cnpj_dig, processo_dig, id_item_norm,
                    modalidade, regional, uf, cliente, status_checklist, data_abertura,
-                   valor_total AS valor_checklist
+                   valor_total AS valor_checklist, cod_edital, produto, id_erp, cnpj
             FROM kpi_checklist WHERE ativo = 1""", conn)
         pr = pd.read_sql_query("""
             SELECT chave, checklist_origem, seq_norm, status_item
@@ -124,7 +140,7 @@ def _ler(db):
         # Sem a tabela (banco novo, testes do módulo KPI) = nada ligado, não erro.
         ct = _ler_se_existe(conn, "contratos", [
             "contrato", "cnpj", "processo", "item", "uf_cliente", "descricao",
-            "qtd_contratada", "faturado", "saldo", "vl_total"])
+            "qtd_contratada", "faturado", "saldo", "vl_total", "vigencia"])
         vd = _ler_se_existe(conn, "vendas", ["contrato", "uf", "produto", "data_emissao", "valor_total"])
     finally:
         conn.close()
@@ -168,7 +184,8 @@ def calcular(cl, pr, ct, vd, hoje: str | None = None) -> pd.DataFrame:
         contratos=("contrato", lambda s: " | ".join(sorted({str(v) for v in s if v})[:5])),
         qtd_contratada=("qtd_contratada", "sum"), qtd_faturada=("faturado", "sum"),
         saldo=("saldo", "sum"), vl_contratado=("vl_total", "sum"),
-        valor_vendido=("valor_vendido", "sum"), primeira_nf=("primeira_nf", "min"))
+        valor_vendido=("valor_vendido", "sum"), primeira_nf=("primeira_nf", "min"),
+        vigencia_contrato=("vigencia", lambda s: max((str(v)[:10] for v in s if v), default=None)))
     procs = set(ct.kp)
 
     x["k"] = list(zip(x.cnpj_dig.fillna("").map(_dig), x.processo_dig.fillna("").map(_proc), x.id_item_norm.fillna("").map(_item)))
@@ -185,12 +202,12 @@ def calcular(cl, pr, ct, vd, hoje: str | None = None) -> pd.DataFrame:
     x["primeira_nf"] = nf.dt.strftime("%Y-%m-%d").where(nf.notna(), None)
     x["grupo"] = x.modalidade.map(grupo_modalidade)
     x["calculado_em"] = datetime.now().isoformat(timespec="seconds")
-    cols = ["chave", "codigo", "seq", "modalidade", "grupo", "regional", "uf", "cliente",
-            "status_checklist", "data_abertura", "valor_checklist", "resultado", "chave_proposta",
-            "tem_contrato", "contratos", "n_contratos", "processo_tem_contrato",
-            "qtd_contratada", "qtd_faturada", "saldo", "vl_contratado", "vendeu",
-            "valor_vendido", "primeira_nf", "dias_ate_1a_nf", "calculado_em"]
-    out = x[cols].copy()
+    for c in ("cod_edital", "produto", "id_erp", "cnpj"):
+        if c not in x.columns:
+            x[c] = None
+    if "vigencia_contrato" not in x.columns:
+        x["vigencia_contrato"] = None
+    out = x[COLUNAS].copy()
     out["dias_ate_1a_nf"] = out.dias_ate_1a_nf.astype("Int64")
     return out
 

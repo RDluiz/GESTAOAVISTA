@@ -1,4 +1,4 @@
-# Processos KPI — importação diária (fase 1) e ligação interna (fase 2)
+# Processos KPI — importação (fase 1), ligação (fase 2) e painel (fases 3 e 4)
 
 Estudo e plano completos: doc "KPI de Processos × PNCP" (23/10/2026).
 
@@ -97,7 +97,66 @@ e o lado dos contratos não tirava — a ligação caiu para 64,2%. Normalizados
 - Outras modalidades (% ganho→venda / % checklist→venda): Pregão 62,1 / 17,7; Bloqueio judicial
   36,2 / 34,4; Adesão de ata 66,2 / 46,7 — iguais ao estudo.
 
+## Fases 3 e 4 — abas do painel (26/10/2026)
+A tela **Processos KPI** virou o painel simulado de 23/10, com dados reais. Abas:
+
+| Aba | O que mostra | Serviço / rota |
+|---|---|---|
+| Visão geral | 4 cards (dispensa→venda, DL ganha sem venda, não captados, saldo 90 dias), aviso de títulos vencidos, funil da dispensa, ganho→venda por modalidade, abertos hoje e não captados | `GET /api/kpi/painel` |
+| Dispensas | funil por UF + lista "DL ganha, com contrato, sem nenhuma nota" com **Registrar motivo** | `GET /api/kpi/dispensas`, `POST/DELETE /api/kpi/motivo` (`services/kpi_painel.py`) |
+| Não captados | contratações do PNCP × checklist, em 4 classes, com decisão **Já captado / Não é nosso** | `GET /api/kpi/nao_captados`, `POST /api/kpi/nao_captados/decisao` (`services/kpi_nao_captados.py`) |
+| Saldo a vencer | itens de contrato vigentes (assinados desde 2025) com saldo e vigência em 30/60/90/180 dias | `GET /api/kpi/saldo_a_vencer` |
+| Importação | o que era a tela da fase 1 (cargas, conferência com a dinâmica) | fase 1 |
+
+Todas as abas exportam CSV (`;`, com `linhaCSV` do sistema). Seletor de **regional** no topo
+(lembrado no navegador).
+
+### Regras
+- **Período do funil:** abertura de 01/01/2025 até hoje − 90 dias (folga para o item virar nota;
+  o estudo usou jul/26 pelo mesmo motivo). Ganho→venda por modalidade é sempre de todas as regionais.
+- **Setor:** toda rota passa pelas UFs do usuário (`get_user_ufs`; setor não cadastrado vê nada).
+  A regional vale direto para o que vem do checklist; para contratos e PNCP, vira as UFs em que
+  ela tem a maioria dos itens (NE - LUIZ = CE, MA, PB, PI, RN).
+- **DL ganha sem venda:** dispensa ganha, com contrato pelo trio, faturado zero. Motivos fixos
+  (`MOTIVOS` em `kpi_painel.py`); "Outro" exige texto. Fica em `kpi_motivos` (decisão do usuário,
+  nunca apagada por recálculo).
+- **Saldo a vencer:** saldo em R$ = saldo × valor unitário; menos dias primeiro.
+- **Títulos vencidos:** checklist aberto nos últimos ~3 meses de cliente com título vencido há
+  mais de 30 dias (ativo, não baixado). Liga pelo **código do cliente no ERP**
+  (`kpi_checklist.id_erp` = `inadimplencia.cod`, 257 de 411 devedores); o nome só entra quando
+  não há código.
+- **Não captados:** universo = radar do PNCP do sistema (Prospecção tipo Edital, Oportunidades,
+  Cruzamentos tipo Edital), publicadas desde 2025, com molécula que já cotamos alguma vez;
+  credenciamento/pré-qualificação/manifestação de interesse ficam fora. Casa com checklist na
+  mesma UF quando o órgão bate (CNPJ, raiz, vínculo aprovado, UASG nas observações, ou 2+ palavras
+  do nome), a abertura está a até 7 dias do fim da proposta e há molécula em comum. Classes:
+  captado / data remarcada (até 60 dias) / edital captado sem o item / não captado. Resultado em
+  `kpi_nao_captados` (derivada); decisões em `kpi_nc_decisoes` (nunca apagadas).
+  A conferência ao vivo pelo nº do processo no PNCP (feita no estudo) NÃO está no sistema: a
+  coluna "Conferência" diz se o órgão já foi cotado por nós, não que o PNCP confirmou.
+- **Recálculo:** ligação e não captados são refeitos após cada carga e 1×/dia (rotina e 1º
+  acesso do dia). Não captados leva ~3 s (era 98 s na primeira versão; a lentidão vinha de
+  `iloc` linha a linha — hoje são listas e conjuntos por UF).
+
+### Aceitação (planilha de 22/10/2026 × banco de 26/10/2026, NE - LUIZ)
+| Medida | Sistema | Estudo / painel simulado |
+|---|---|---|
+| Dispensa checklist→venda / ganho→venda | 23,8% / 46,0% (404 itens) | 23,8% / 46,0% (404) ✔ |
+| Dispensa por UF (PB) | 317 itens, 26,2% | 317, 26,2% ✔ |
+| DL ganha sem venda | 108 itens, R$ 92,2 mi | 108, R$ 91,9 mi ✔ |
+| Não captados (CE, PB, RN, PI, MA) | 284 | 284 ✔ |
+| Títulos vencidos | 13 checklists; SESAP-RN 5, R$ 5,67 mi, 512 dias | idem ✔ |
+| Saldo a vencer em 90 dias | R$ 5,37 mi (com a data de 23/10) | R$ 5,4 mi ✔ |
+
+Com a data de hoje o saldo em 90 dias vai a **R$ 26,0 mi**: o AmBisome da SESA-CE (contrato
+91182/2024, R$ 20,9 mi de saldo) entrou na janela — vence em 88 dias. "Abertos hoje" mudou de 18
+para 50 porque o radar do PNCP foi varrido de novo desde o estudo.
+
+Testes: `tests/test_kpi_painel.py` (lista e ordem da DL sem venda, motivo, janela do saldo,
+títulos por código e por nome, classes do casamento, órgão por nome/UASG/vínculo, decisão e
+desfazer, banco sem PNCP, rotas). Tela conferida renderizada (1440 px e 390 px) com as respostas
+reais das rotas.
+
 ## Próximas fases
-3. Telas: funil por modalidade/cliente/indústria, DL ganha sem venda, saldo a vencer, aviso de
-   inadimplência.
-4. PNCP: não captados, andamento da DL publicada só após homologação.
+5. Conferência ao vivo no PNCP pelo nº do processo (o estudo confirmou 96% da amostra) e
+   andamento da DL publicada só depois da homologação.
