@@ -3,7 +3,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useConsultor } from '../hooks/useConsultor'
 import {
   LayoutDashboard, FileText, BarChart3, ShoppingCart, LogOut, ChevronLeft, ChevronRight,
-  Users, Activity, Link2, Warehouse, AlertCircle, Search, Settings, UserCheck, Key, X, Menu
+  Users, Activity, Link2, Warehouse, AlertCircle, Search, Settings, UserCheck, Key, X, Menu, FileSpreadsheet
 } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { changePassword } from '../api/auth'
@@ -22,6 +22,7 @@ const NAV = [
   { to: '/titulos',   label: 'Títulos',          icon: AlertCircle },
   { to: '/cmm',       label: 'CMM',              icon: Activity },
   { to: '/dashboard-comparativo', label: 'Dash Vendas', icon: LayoutDashboard },
+  { to: '/processos-kpi', label: 'Processos KPI', icon: FileSpreadsheet },
 ]
 
 /** Hook simples de media query inline */

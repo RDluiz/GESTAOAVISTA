@@ -1,0 +1,779 @@
+"""
+kpi_processos.py — importação diária da planilha "KPI DE PROCESSOS DIÁRIO".
+
+A planilha chega todo dia por e-mail (assunto "KPI DE PROCESSOS DIÁRIO",
+anexo "KPI PROCESSOS dd.mm.aaaa.xlsx", ~24 MB). Ela é ACUMULADA: cada arquivo
+traz o retrato completo desde set/2024, não só o dia. Por isso a carga
+ATUALIZA PELA CHAVE e nunca soma linhas.
+
+Duas bases viram duas tabelas:
+- "1 - BASE CL"        -> kpi_checklist  (agenda checklist: tudo que foi captado)
+- "2 - BASE PROPOSTAS" -> kpi_proposta   (agenda proposta: o pós-sessão)
+
+Regras (estudo de 23/10/2026, doc "KPI de Processos x PNCP"):
+1. Contrato de cabeçalho. Falta coluna esperada -> a carga inteira aborta e
+   nada é gravado. Coluna nova é ignorada e avisada.
+2. Números convertidos COLUNA A COLUNA. A mesma planilha mistura "516.548,43"
+   (padrão brasileiro) e "1573351.64" (ponto decimal) em colunas diferentes.
+3. Código do item sem zeros à esquerda na chave ("01287" = "1287"): sem isso
+   a ligação com contratos cai de 92% para 53%.
+4. Ausência marca, nunca apaga. Linha que some do arquivo fica ativo=0 com a
+   carga em que sumiu. E só marca se a carga é confiável: arquivo lido inteiro
+   e com pelo menos METADE das linhas da última carga boa (o silêncio de uma
+   fonte só vale dentro do que ela de fato olhou — silencio_da_fonte).
+5. Carimbo de carga é identidade (microssegundos), não hora.
+6. O mesmo arquivo (sha256) não é processado duas vezes.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+import unicodedata
+from datetime import date, datetime
+
+logger = logging.getLogger("oncoprod.kpi")
+
+ABA_CL = "1 - BASE CL"
+ABA_PR = "2 - BASE PROPOSTAS"
+ABA_DINAMICA_CL = "1 - AGENDA CL"
+
+ASSUNTO_EMAIL = "KPI DE PROCESSOS"
+RE_ANEXO = re.compile(r"^KPI\s*PROCESSOS.*\.xlsx$", re.IGNORECASE)
+RE_DATA_ARQUIVO = re.compile(r"(\d{2})[.\-_](\d{2})[.\-_](\d{4})")
+
+#: Carga com menos que esta fração das linhas da última carga boa não marca
+#: ninguém como ausente (arquivo cortado, aba filtrada, exportação pela metade).
+FRACAO_MINIMA_PARA_AUSENCIA = 0.5
+
+
+def slug(nome) -> str:
+    s = unicodedata.normalize("NFKD", str(nome or "")).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^0-9a-zA-Z]+", "_", s.strip().lower()).strip("_")
+    return s
+
+
+# ── Contrato de cabeçalho (planilha de 22/10/2026) ──────────────────────────
+
+COLUNAS_CL = [
+    'Código', 'CNPJ', 'UF', 'REGIONAL', 'ICMS', 'Cliente', 'ID ERP', 'Modalidade', 'EQUIPE',
+    'Cod. Edital', 'Cod. Processo', 'Vigência', 'CAP', 'Porcent.CAP', 'Data Solicitação',
+    'Data Lançamento', 'LD TIME LANÇ', 'Data Abertura', 'LD TIME ABERTURA X RET LAB', 'MÊS', 'ANO',
+    'Hora Abertura', 'Data Limite', 'Hora Limite', 'Data Credenciamento', 'Validade Exigida',
+    'Status Checklist', 'Prazo Entrega', 'Observações Internas', 'Portal Pago',
+    'Responsavel Captação', 'Responsavel Captação2', 'Responsavel Processo', 'Seq.', 'ID Item',
+    'Produto', 'INDUSTRIA', 'Fabricante', 'Licit. Lab', 'Desc. CAP', 'Ação Judic.',
+    'Desc. Ação Judic.', 'Qtde/Caixa', 'Qtde Edital', 'Preço Fábrica', 'valor Unit. Desc',
+    'Valor Total', 'Me Epp', 'Regime', 'Valor Min. Lance', 'Loja', 'Autoriz.', 'Data Retorno Lab',
+    'LD TIME LAB',
+]
+COLUNAS_PR = [
+    'Cod. Proposta', 'Data Sessão', 'MÊS', 'ANO', 'PERIODO', 'Data Proposta', 'Data Retomada',
+    'Data Adjudicação', 'Data Homolog.', 'Data Liber. Contrato', 'LD TIME LIBERAÇÃO PROCESSOS',
+    'LD TIME LIBERAÇÃO CONTRATO', 'LD TIME SESSÃO', 'Status', 'EQUIPE RESPONSAVEL ', 'Modalidade',
+    'Checklist Origem', 'Analista Processo', 'Responsável Captação', 'Status Item', 'Cliente', 'UF',
+    'REGIONAL', 'Edital', 'Loja', 'Observações', 'Portal Pago', 'Sequenc. Edital', 'Processo',
+    'Id Item', 'Nome Item', 'Fabricante', 'Fabricante2', 'RMS', 'Principio Ativo', 'EAN',
+    'Unidade', 'Qtde/Embalag.', 'Qtde Edital', 'Valor Unit.', 'Preço Mínimo', 'Subtotal',
+    'Valor Inicial', 'Valor Final', 'Licit. Lab', 'Status Laboratório', 'Concorrente',
+    'Colocação Conc.', 'Valor Inicial Conc.', 'Valor Final Conc.', 'Marca Conc.', 'Obs Concorrente',
+]
+
+DATAS = {
+    "cl": {"data_solicitacao", "data_lancamento", "data_abertura", "data_limite",
+           "data_credenciamento", "data_retorno_lab"},
+    "pr": {"data_sessao", "data_proposta", "data_retomada", "data_adjudicacao",
+           "data_homolog", "data_liber_contrato"},
+}
+NUMEROS = {
+    "cl": {"icms", "porcent_cap", "ld_time_lanc", "ld_time_abertura_x_ret_lab", "ano",
+           "prazo_entrega", "desc_acao_judic", "qtde_caixa", "qtde_edital", "preco_fabrica",
+           "valor_unit_desc", "valor_total", "valor_min_lance", "ld_time_lab"},
+    "pr": {"ano", "ld_time_liberacao_processos", "ld_time_liberacao_contrato", "ld_time_sessao",
+           "qtde_embalag", "qtde_edital", "valor_unit", "preco_minimo", "subtotal",
+           "valor_inicial", "valor_final", "colocacao_conc", "valor_inicial_conc",
+           "valor_final_conc"},
+}
+#: Códigos: guardados como texto, sem ".0" de célula numérica.
+CODIGOS = {
+    "cl": {"codigo", "cnpj", "id_erp", "seq", "id_item", "licit_lab", "loja"},
+    "pr": {"cod_proposta", "checklist_origem", "sequenc_edital", "id_item", "rms", "ean",
+           "licit_lab"},
+}
+
+TABELA = {"cl": "kpi_checklist", "pr": "kpi_proposta"}
+COLUNAS = {"cl": [slug(c) for c in COLUNAS_CL], "pr": [slug(c) for c in COLUNAS_PR]}
+DERIVADAS = {
+    "cl": ["cnpj_dig", "processo_dig", "id_item_norm", "seq_norm"],
+    "pr": ["processo_dig", "id_item_norm", "seq_norm"],
+}
+
+
+# ── Conversões ──────────────────────────────────────────────────────────────
+
+def _vazio(v) -> bool:
+    if v is None:
+        return True
+    if isinstance(v, str):
+        s = v.strip()
+        return s == "" or s.lower() in ("nan", "none", "null") or s.startswith("#")
+    return False
+
+
+def texto(v):
+    if _vazio(v):
+        return None
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, datetime):
+        return v.isoformat(sep=" ")
+    return str(v).strip()
+
+
+def codigo(v):
+    """'000123' fica '000123'; 123.0 vira '123'. Não tira zero à esquerda aqui
+    (CNPJ precisa deles) — a forma sem zeros vai para as colunas *_norm."""
+    if _vazio(v):
+        return None
+    if isinstance(v, float):
+        if v.is_integer():
+            return str(int(v))
+        return repr(v)
+    return str(v).strip()
+
+
+def sem_zeros(v):
+    s = codigo(v)
+    if s is None:
+        return None
+    t = s.lstrip("0")
+    return t or "0"
+
+
+def digitos(v):
+    s = re.sub(r"\D", "", str(v or ""))
+    return s or None
+
+
+def data_iso(v):
+    if _vazio(v):
+        return None
+    if isinstance(v, datetime):
+        if v.hour or v.minute or v.second:
+            return v.strftime("%Y-%m-%d %H:%M:%S")
+        return v.strftime("%Y-%m-%d")
+    if isinstance(v, date):
+        return v.strftime("%Y-%m-%d")
+    s = str(v).strip()
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d", "%d/%m/%y"):
+        try:
+            d = datetime.strptime(s, fmt)
+            return data_iso(d)
+        except ValueError:
+            continue
+    return None
+
+
+_RE_MILHAR_BR = re.compile(r"^-?\d{1,3}(\.\d{3})+$")
+
+
+def numero(v, coluna_br: bool = False):
+    """Converte um valor numérico. `coluna_br`: a coluna usa o padrão brasileiro
+    neste arquivo (algum valor dela tem vírgula) — então '1.234' é milhar."""
+    if _vazio(v) or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().replace("R$", "").replace(" ", "").replace(" ", "")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif coluna_br and _RE_MILHAR_BR.match(s):
+        s = s.replace(".", "")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def data_do_arquivo(nome: str):
+    m = RE_DATA_ARQUIVO.search(nome or "")
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+    except ValueError:
+        return None
+
+
+# ── Esquema ─────────────────────────────────────────────────────────────────
+
+def garantir_tabelas(db) -> None:
+    conn = db.get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS kpi_cargas (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                carimbo          TEXT NOT NULL UNIQUE,
+                arquivo          TEXT,
+                sha256           TEXT,
+                data_planilha    TEXT,
+                origem           TEXT,
+                email_recebido_em TEXT,
+                status           TEXT,
+                mensagem         TEXT,
+                resumo           TEXT,
+                duracao_s        REAL
+            )""")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_cargas_sha ON kpi_cargas(sha256, status)")
+        for aba in ("cl", "pr"):
+            t = TABELA[aba]
+            cols = COLUNAS[aba] + DERIVADAS[aba]
+            tipos = []
+            for c in cols:
+                tipo = "REAL" if c in NUMEROS[aba] else "TEXT"
+                tipos.append(f"{c} {tipo}")
+            cur.execute(f"""
+                CREATE TABLE IF NOT EXISTS {t} (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chave TEXT NOT NULL UNIQUE,
+                    {", ".join(tipos)},
+                    row_hash TEXT,
+                    ativo INTEGER NOT NULL DEFAULT 1,
+                    primeira_carga INTEGER,
+                    ultima_carga INTEGER,
+                    alterado_na_carga INTEGER,
+                    ausente_desde_carga INTEGER
+                )""")
+            existentes = {r[1] for r in cur.execute(f"PRAGMA table_info({t})")}
+            for c in cols:
+                if c not in existentes:
+                    tipo = "REAL" if c in NUMEROS[aba] else "TEXT"
+                    cur.execute(f"ALTER TABLE {t} ADD COLUMN {c} {tipo}")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_cl_codigo ON kpi_checklist(codigo)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_cl_proc ON kpi_checklist(cnpj_dig, processo_dig)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_pr_origem ON kpi_proposta(checklist_origem)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_pr_proc ON kpi_proposta(processo_dig)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ── Leitura ─────────────────────────────────────────────────────────────────
+
+class ErroCarga(Exception):
+    """Carga recusada: nada é gravado nas tabelas de dados."""
+
+
+def _ler_aba(wb, nome_aba: str, esperadas: list[str]):
+    if nome_aba not in wb.sheetnames:
+        raise ErroCarga(f"Aba '{nome_aba}' não encontrada (abas: {', '.join(wb.sheetnames)}).")
+    ws = wb[nome_aba]
+    linhas = ws.iter_rows(values_only=True)
+    cab = next(linhas, None)
+    if not cab:
+        raise ErroCarga(f"Aba '{nome_aba}' sem cabeçalho.")
+    pos = {}
+    for i, h in enumerate(cab):
+        s = slug(h)
+        if s and s not in pos:
+            pos[s] = i
+    esperadas_s = [slug(c) for c in esperadas]
+    faltando = [c for c, s in zip(esperadas, esperadas_s) if s not in pos]
+    if faltando:
+        raise ErroCarga(f"Aba '{nome_aba}': faltam as colunas {faltando}. Carga recusada.")
+    extras = [str(h) for h in cab if slug(h) and slug(h) not in set(esperadas_s)]
+    dados = []
+    for row in linhas:
+        if row is None or all(_vazio(v) for v in row):
+            continue
+        dados.append({s: (row[pos[s]] if pos[s] < len(row) else None) for s in esperadas_s})
+    return dados, extras
+
+
+def _colunas_br(linhas, colunas_num) -> set:
+    br = set()
+    for c in colunas_num:
+        for r in linhas:
+            v = r.get(c)
+            if isinstance(v, str) and "," in v:
+                br.add(c)
+                break
+    return br
+
+
+def _normalizar(aba: str, linhas: list[dict]):
+    """Devolve (registros por chave, duplicadas, falhas de conversão por coluna)."""
+    nums, datas, cods = NUMEROS[aba], DATAS[aba], CODIGOS[aba]
+    br = _colunas_br(linhas, nums)
+    falhas: dict[str, int] = {}
+    saida: dict[str, dict] = {}
+    duplicadas = 0
+    for r in linhas:
+        reg = {}
+        for c, v in r.items():
+            if c in nums:
+                n = numero(v, c in br)
+                if n is None and not _vazio(v):
+                    falhas[c] = falhas.get(c, 0) + 1
+                reg[c] = n
+            elif c in datas:
+                d = data_iso(v)
+                if d is None and not _vazio(v):
+                    falhas[c] = falhas.get(c, 0) + 1
+                reg[c] = d
+            elif c in cods:
+                reg[c] = codigo(v)
+            else:
+                reg[c] = texto(v)
+        if aba == "cl":
+            cnpj = digitos(reg.get("cnpj"))
+            reg["cnpj"] = cnpj.zfill(14) if cnpj else None
+            reg["cnpj_dig"] = reg["cnpj"]
+            reg["processo_dig"] = (digitos(reg.get("cod_processo")) or "").lstrip("0") or None
+            k1 = sem_zeros(reg.get("codigo"))
+        else:
+            reg["processo_dig"] = (digitos(reg.get("processo")) or "").lstrip("0") or None
+            reg["checklist_origem"] = sem_zeros(reg.get("checklist_origem"))
+            k1 = sem_zeros(reg.get("cod_proposta"))
+        seq_col = "seq" if aba == "cl" else "sequenc_edital"
+        reg["seq_norm"] = sem_zeros(reg.get(seq_col))
+        reg["id_item_norm"] = sem_zeros(reg.get("id_item"))
+        if not k1:
+            falhas["(sem chave)"] = falhas.get("(sem chave)", 0) + 1
+            continue
+        chave = f"{k1}|{reg['seq_norm'] or ''}|{reg['id_item_norm'] or ''}"
+        if chave in saida:
+            duplicadas += 1
+        saida[chave] = reg
+    return saida, duplicadas, falhas
+
+
+def _hash(reg: dict, cols: list[str]) -> str:
+    return hashlib.sha1(json.dumps([reg.get(c) for c in cols], default=str,
+                                   ensure_ascii=False).encode()).hexdigest()[:20]
+
+
+def _ler_dinamica_cl(wb):
+    """Lê a tabela STATUS | QTD ITENS | QTD EDITAIS da aba '1 - AGENDA CL'
+    (valores calculados pelo Excel). Melhor esforço: layout mudou -> None."""
+    if ABA_DINAMICA_CL not in wb.sheetnames:
+        return None
+    ws = wb[ABA_DINAMICA_CL]
+    try:
+        rows = list(ws.iter_rows(min_row=1, max_row=40, max_col=12, values_only=True))
+    except Exception:
+        return None
+    for i, row in enumerate(rows):
+        row = list(row or [])
+        for j, v in enumerate(row):
+            if slug(v) == "status" and j + 2 < len(row) and slug(row[j + 1]) == "qtd_itens" \
+                    and slug(row[j + 2]) == "qtd_editais":
+                out = {}
+                for r2 in rows[i + 1:]:
+                    r2 = list(r2 or [])
+                    st = r2[j] if j < len(r2) else None
+                    if _vazio(st):
+                        break
+                    if slug(st) in ("total", "total_geral"):
+                        continue
+                    try:
+                        out[str(st).strip()] = [int(r2[j + 1] or 0), int(r2[j + 2] or 0)]
+                    except (TypeError, ValueError):
+                        return None
+                return out or None
+    return None
+
+
+def ler_planilha(caminho: str) -> dict:
+    """Lê e normaliza o arquivo. Levanta ErroCarga se o contrato não fecha."""
+    import openpyxl
+    wb = openpyxl.load_workbook(caminho, read_only=True, data_only=True)
+    try:
+        cl_bruto, extras_cl = _ler_aba(wb, ABA_CL, COLUNAS_CL)
+        pr_bruto, extras_pr = _ler_aba(wb, ABA_PR, COLUNAS_PR)
+        dinamica = _ler_dinamica_cl(wb)
+    finally:
+        wb.close()
+    cl, dup_cl, falhas_cl = _normalizar("cl", cl_bruto)
+    pr, dup_pr, falhas_pr = _normalizar("pr", pr_bruto)
+    if not cl or not pr:
+        raise ErroCarga("Uma das bases veio vazia — carga recusada.")
+    conferencia = None
+    if dinamica:
+        base = {}
+        cods = {}
+        for r in cl_bruto:  # a dinâmica conta as linhas da base, antes de deduplicar
+            st = texto(r.get("status_checklist")) or "(vazio)"
+            base[st] = base.get(st, 0) + 1
+            cods.setdefault(st, set()).add(sem_zeros(r.get("codigo")))
+        conferencia = {st: {"planilha": v, "base": [base.get(st, 0), len(cods.get(st, ()))]}
+                       for st, v in dinamica.items()}
+    return {
+        "cl": cl, "pr": pr,
+        "linhas_arquivo": {"cl": len(cl_bruto), "pr": len(pr_bruto)},
+        "duplicadas": {"cl": dup_cl, "pr": dup_pr},
+        "falhas_conversao": {"cl": falhas_cl, "pr": falhas_pr},
+        "colunas_novas": {"cl": extras_cl, "pr": extras_pr},
+        "conferencia_dinamica": conferencia,
+    }
+
+
+# ── Gravação ────────────────────────────────────────────────────────────────
+
+def _ultima_carga_ok(conn):
+    return conn.execute(
+        "SELECT id, resumo FROM kpi_cargas WHERE status='ok' ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool) -> dict:
+    t = TABELA[aba]
+    cols = COLUNAS[aba] + DERIVADAS[aba]
+    atuais = {k: (h, a) for k, h, a in conn.execute(f"SELECT chave, row_hash, ativo FROM {t}")}
+    novos, alterados, reativados, iguais = [], [], [], []
+    for chave, reg in regs.items():
+        h = _hash(reg, cols)
+        if chave not in atuais:
+            novos.append((chave, reg, h))
+        else:
+            h0, ativo = atuais[chave]
+            if h0 != h:
+                alterados.append((chave, reg, h))
+            elif not ativo:
+                reativados.append(chave)
+            else:
+                iguais.append(chave)
+    ph = ", ".join("?" for _ in cols)
+    conn.executemany(
+        f"INSERT INTO {t} (chave, {', '.join(cols)}, row_hash, ativo, primeira_carga, ultima_carga) "
+        f"VALUES (?, {ph}, ?, 1, ?, ?)",
+        [(k, *[r.get(c) for c in cols], h, carga_id, carga_id) for k, r, h in novos])
+    sets = ", ".join(f"{c}=?" for c in cols)
+    conn.executemany(
+        f"UPDATE {t} SET {sets}, row_hash=?, ativo=1, ausente_desde_carga=NULL, "
+        f"ultima_carga=?, alterado_na_carga=? WHERE chave=?",
+        [(*[r.get(c) for c in cols], h, carga_id, carga_id, k) for k, r, h in alterados])
+    conn.executemany(
+        f"UPDATE {t} SET ativo=1, ausente_desde_carga=NULL, ultima_carga=? WHERE chave=?",
+        [(carga_id, k) for k in reativados])
+    conn.executemany(f"UPDATE {t} SET ultima_carga=? WHERE chave=?",
+                     [(carga_id, k) for k in iguais])
+    ausentes = [k for k, (h, a) in atuais.items() if a and k not in regs]
+    if marcar_ausentes and ausentes:
+        conn.executemany(f"UPDATE {t} SET ativo=0, ausente_desde_carga=? WHERE chave=?",
+                         [(carga_id, k) for k in ausentes])
+    return {"novos": len(novos), "alterados": len(alterados), "reativados": len(reativados),
+            "iguais": len(iguais), "ausentes": len(ausentes) if marcar_ausentes else 0,
+            "ausentes_nao_marcados": 0 if marcar_ausentes else len(ausentes)}
+
+
+def _sha256(caminho: str) -> str:
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def importar_arquivo(db, caminho: str, origem: str = "upload", nome_arquivo: str | None = None,
+                     email_recebido_em: str | None = None, forcar: bool = False) -> dict:
+    """Importa um arquivo KPI. Devolve o resumo da carga (também gravado em
+    kpi_cargas). status: 'ok' | 'ja_importado' | 'erro'."""
+    t0 = time.time()
+    garantir_tabelas(db)
+    nome = nome_arquivo or os.path.basename(caminho)
+    carimbo = datetime.now().isoformat(timespec="microseconds")
+    sha = _sha256(caminho)
+    base = {"carimbo": carimbo, "arquivo": nome, "sha256": sha, "origem": origem,
+            "data_planilha": data_do_arquivo(nome), "email_recebido_em": email_recebido_em}
+
+    conn = db.get_connection()
+    try:
+        if not forcar:
+            # Só a ÚLTIMA carga boa conta: um arquivo igual a um de dias atrás,
+            # depois de outro diferente no meio, precisa ser processado — é ele
+            # que reativa as linhas que tinham sumido.
+            ja = conn.execute("SELECT id, carimbo, sha256 FROM kpi_cargas WHERE status='ok' "
+                              "ORDER BY id DESC LIMIT 1").fetchone()
+            if ja and ja[2] == sha:
+                return {**base, "status": "ja_importado", "carga_id": ja[0],
+                        "mensagem": f"Este arquivo já foi importado na carga {ja[0]} ({ja[1][:16]})."}
+    finally:
+        conn.close()
+
+    # Planilha MAIS ANTIGA que a última importada nunca entra sozinha: ela é
+    # acumulada, então tudo que foi lançado depois dela seria marcado como
+    # "saiu da planilha". Só com forcar=True (decisão humana).
+    if not forcar and base["data_planilha"]:
+        conn = db.get_connection()
+        try:
+            ult = conn.execute("SELECT data_planilha FROM kpi_cargas WHERE status='ok' "
+                               "AND data_planilha IS NOT NULL ORDER BY data_planilha DESC LIMIT 1").fetchone()
+        finally:
+            conn.close()
+        if ult and ult[0] and base["data_planilha"] < ult[0]:
+            return _registrar_falha(
+                db, base, f"Planilha de {base['data_planilha']} é mais antiga que a última importada "
+                          f"({ult[0]}). Recusada para não marcar como ausentes as linhas mais novas.", t0)
+
+    try:
+        lido = ler_planilha(caminho)
+    except ErroCarga as e:
+        return _registrar_falha(db, base, str(e), t0)
+    except Exception as e:  # arquivo corrompido, não é xlsx etc.
+        logger.exception("KPI: falha ao ler %s", nome)
+        return _registrar_falha(db, base, f"Não consegui ler o arquivo: {e}", t0)
+
+    lock = getattr(db, "_write_lock", None) or contextlib.nullcontext()
+    with lock:
+        conn = db.get_connection()
+        try:
+            with conn:
+                cur = conn.execute(
+                    "INSERT INTO kpi_cargas (carimbo, arquivo, sha256, data_planilha, origem, "
+                    "email_recebido_em, status) VALUES (?,?,?,?,?,?, 'processando')",
+                    (carimbo, nome, sha, base["data_planilha"], origem, email_recebido_em))
+                carga_id = cur.lastrowid
+                anterior = _ultima_carga_ok(conn)
+                avisos = []
+                marcar = {}
+                for aba in ("cl", "pr"):
+                    n_novo = len(lido[aba])
+                    n_ant = None
+                    if anterior and anterior[1]:
+                        try:
+                            n_ant = json.loads(anterior[1])["registros"][aba]
+                        except Exception:
+                            n_ant = None
+                    ok = not n_ant or n_novo >= FRACAO_MINIMA_PARA_AUSENCIA * n_ant
+                    marcar[aba] = ok
+                    if not ok:
+                        avisos.append(f"{TABELA[aba]}: {n_novo} registros contra {n_ant} da carga "
+                                      f"anterior — ausências NÃO marcadas.")
+                resultado = {aba: _gravar_aba(conn, aba, lido[aba], carga_id, marcar[aba])
+                             for aba in ("cl", "pr")}
+                for aba, cols in lido["colunas_novas"].items():
+                    if cols:
+                        avisos.append(f"{TABELA[aba]}: colunas novas ignoradas {cols}.")
+                conf = lido["conferencia_dinamica"]
+                if conf:
+                    diverg = {k: v for k, v in conf.items() if v["planilha"] != v["base"]}
+                    if diverg:
+                        avisos.append(f"Dinâmica do checklist diverge da base em {list(diverg)}.")
+                resumo = {
+                    "registros": {aba: len(lido[aba]) for aba in ("cl", "pr")},
+                    "linhas_arquivo": lido["linhas_arquivo"],
+                    "duplicadas": lido["duplicadas"],
+                    "falhas_conversao": lido["falhas_conversao"],
+                    "resultado": resultado,
+                    "conferencia_dinamica": conf,
+                    "avisos": avisos,
+                }
+                dur = round(time.time() - t0, 1)
+                conn.execute("UPDATE kpi_cargas SET status='ok', mensagem=?, resumo=?, duracao_s=? "
+                             "WHERE id=?", ("; ".join(avisos) or None,
+                                            json.dumps(resumo, ensure_ascii=False), dur, carga_id))
+        finally:
+            conn.close()
+    try:
+        db.set_meta("kpi_ultima_importacao", datetime.now().isoformat(timespec="minutes"))
+    except Exception:
+        pass
+    logger.info("KPI: carga %s ok (%s) — checklist %s, proposta %s, %.1fs", carga_id, nome,
+                resultado["cl"], resultado["pr"], dur)
+    return {**base, "status": "ok", "carga_id": carga_id, "duracao_s": dur, **resumo}
+
+
+def _registrar_falha(db, base: dict, msg: str, t0: float) -> dict:
+    logger.error("KPI: carga recusada (%s): %s", base.get("arquivo"), msg)
+    dur = round(time.time() - t0, 1)
+    conn = db.get_connection()
+    try:
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO kpi_cargas (carimbo, arquivo, sha256, data_planilha, origem, "
+                "email_recebido_em, status, mensagem, duracao_s) VALUES (?,?,?,?,?,?,'erro',?,?)",
+                (base["carimbo"], base["arquivo"], base["sha256"], base["data_planilha"],
+                 base["origem"], base["email_recebido_em"], msg, dur))
+            cid = cur.lastrowid
+    finally:
+        conn.close()
+    return {**base, "status": "erro", "carga_id": cid, "mensagem": msg, "duracao_s": dur}
+
+
+# ── Consulta ────────────────────────────────────────────────────────────────
+
+def listar_cargas(db, limite: int = 30) -> list[dict]:
+    garantir_tabelas(db)
+    conn = db.get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT id, carimbo, arquivo, data_planilha, origem, email_recebido_em, status, "
+            "mensagem, resumo, duracao_s FROM kpi_cargas ORDER BY id DESC LIMIT ?",
+            (int(limite),)).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        d = dict(zip(("id", "carimbo", "arquivo", "data_planilha", "origem", "email_recebido_em",
+                      "status", "mensagem", "resumo", "duracao_s"), r))
+        try:
+            d["resumo"] = json.loads(d["resumo"]) if d["resumo"] else None
+        except Exception:
+            d["resumo"] = None
+        out.append(d)
+    return out
+
+
+def status(db) -> dict:
+    garantir_tabelas(db)
+    conn = db.get_connection()
+    try:
+        tot = {}
+        for aba, t in TABELA.items():
+            a, i = conn.execute(f"SELECT SUM(ativo=1), SUM(ativo=0) FROM {t}").fetchone()
+            tot[t] = {"ativos": a or 0, "ausentes": i or 0}
+        por_status = dict(conn.execute(
+            "SELECT COALESCE(status_checklist,'(vazio)'), COUNT(*) FROM kpi_checklist "
+            "WHERE ativo=1 GROUP BY 1 ORDER BY 2 DESC").fetchall())
+    finally:
+        conn.close()
+    cargas = listar_cargas(db, 1)
+    ok = [c for c in listar_cargas(db, 30) if c["status"] == "ok"]
+    return {"totais": tot, "checklist_por_status": por_status,
+            "ultima_carga": cargas[0] if cargas else None,
+            "ultima_carga_ok": ok[0] if ok else None}
+
+
+# ── Outlook ─────────────────────────────────────────────────────────────────
+
+#: Teto de e-mails olhados por pasta (a lista é ordenada, o do dia está no topo).
+LIMITE_ITENS_POR_PASTA = 3000
+
+
+def _sem_fuso(rt) -> datetime:
+    """Datas do COM vêm como pywintypes com fuso; compara-se sem fuso."""
+    return datetime(rt.year, rt.month, rt.day, rt.hour, rt.minute, rt.second)
+
+
+def outlook_disponivel() -> bool:
+    try:
+        import win32com.client  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def buscar_anexo_outlook(destino_dir: str, desde: datetime | None = None, callback=None):
+    """Procura o e-mail mais recente com o anexo 'KPI PROCESSOS dd.mm.aaaa.xlsx'
+    na Caixa de Entrada (e subpastas de 1º nível) da conta configurada.
+    Devolve (caminho, recebido_em: datetime, nome_anexo) ou levanta ErroCarga."""
+    from services.outlook_service import com_apartment
+
+    @com_apartment
+    def _buscar():
+        def cb(m):
+            logger.info("KPI Outlook: %s", m)
+            if callback:
+                try:
+                    callback(m)
+                except Exception:
+                    pass
+        try:
+            import win32com.client
+            ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+        except Exception as e:
+            raise ErroCarga(f"Não foi possível conectar ao Outlook: {e}")
+        try:
+            from config import EMAIL_ALVO
+        except Exception:
+            EMAIL_ALVO = ""
+        inbox = None
+        if EMAIL_ALVO:
+            for f in ns.Folders:
+                if str(f.Name).lower() == EMAIL_ALVO.lower():
+                    for sub in f.Folders:
+                        if slug(sub.Name) in ("caixa_de_entrada", "inbox"):
+                            inbox = sub
+                            break
+                    break
+        if inbox is None:
+            inbox = ns.GetDefaultFolder(6)
+        pastas = [inbox]
+        try:
+            for sub in inbox.Folders:
+                pastas.append(sub)
+        except Exception:
+            pass
+        cb(f"Procurando em {len(pastas)} pasta(s) da Caixa de Entrada...")
+        # NÃO usar Restrict com data: o formato aceito depende do idioma do
+        # Windows e, quando falha, a busca cai numa lista SEM ordem — em
+        # 26/10/2026 isso fez a rotina pegar um e-mail de 17/11/2025. Aqui a
+        # lista é ordenada pela data de recebimento (mais novo primeiro) e a
+        # varredura para no corte `desde`; o primeiro anexo que casa em cada
+        # pasta é o mais recente dela.
+        melhor = None  # (recebido, att)
+        for pasta in pastas:
+            try:
+                itens = pasta.Items
+                itens.Sort("[ReceivedTime]", True)
+            except Exception as e:
+                cb(f"Pasta ignorada ({e})")
+                continue
+            vistos = 0
+            try:
+                it = itens.GetFirst()
+            except Exception:
+                it = None
+            while it is not None and vistos < LIMITE_ITENS_POR_PASTA:
+                vistos += 1
+                try:
+                    rt = _sem_fuso(it.ReceivedTime)
+                except Exception:
+                    rt = None
+                if desde and rt and rt < desde:
+                    break
+                try:
+                    if getattr(it, "Class", None) == 43 and rt and \
+                            ASSUNTO_EMAIL.lower() in str(getattr(it, "Subject", "")).lower():
+                        achou = None
+                        for i in range(1, int(it.Attachments.Count) + 1):
+                            att = it.Attachments.Item(i)
+                            if RE_ANEXO.match(str(att.FileName).strip()):
+                                achou = att
+                                break
+                        if achou is not None:
+                            if melhor is None or rt > melhor[0]:
+                                melhor = (rt, achou)
+                            break  # lista ordenada: o primeiro desta pasta é o mais novo
+                except Exception:
+                    pass
+                try:
+                    it = itens.GetNext()
+                except Exception:
+                    break
+        if melhor is None:
+            raise ErroCarga("Nenhum e-mail 'KPI DE PROCESSOS' com o anexo 'KPI PROCESSOS "
+                            "dd.mm.aaaa.xlsx' encontrado" + (f" desde {desde:%d/%m/%Y}" if desde else "") + ".")
+        rt, att = melhor
+        nome = str(att.FileName).strip()
+        os.makedirs(destino_dir, exist_ok=True)
+        caminho = os.path.join(destino_dir, nome)
+        cb(f"Encontrado: {nome} (recebido {rt:%d/%m/%Y %H:%M}). Salvando...")
+        att.SaveAsFile(caminho)
+        return caminho, rt, nome
+
+    return _buscar()
+
+
+def importar_do_outlook(db, destino_dir: str, desde: datetime | None = None, callback=None) -> dict:
+    caminho, recebido, nome = buscar_anexo_outlook(destino_dir, desde, callback)
+    if callback:
+        callback("Lendo a planilha (pode levar 1 a 2 minutos)...")
+    return importar_arquivo(db, caminho, origem="outlook", nome_arquivo=nome,
+                            email_recebido_em=recebido.isoformat(timespec="minutes"))

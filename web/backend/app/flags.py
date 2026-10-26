@@ -42,6 +42,7 @@ MODULOS = {
     "prospeccao": _ligado("MODULO_PROSPECCAO"),
     "reme": _ligado("MODULO_REME"),
     "auditoria": _ligado("MODULO_AUDITORIA"),
+    "kpi": _ligado("MODULO_KPI"),
 }
 
 

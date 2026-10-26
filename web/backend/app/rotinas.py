@@ -145,6 +145,36 @@ def capag(b):
     return True
 
 
+def kpi_processos(b):
+    """Importa a planilha "KPI DE PROCESSOS DIÁRIO" do e-mail do dia.
+
+    O e-mail chega de manhã (~8h30), depois da hora das rotinas. Por isso
+    "ainda não chegou" devolve None (pulada, sem espera de falha): o agendador
+    confere de novo a cada 10 minutos até achar. Já importado hoje -> None.
+    Só falha de verdade (planilha com coluna faltando, arquivo ilegível)
+    devolve False e entra na espera de 1 h."""
+    from datetime import date, time as dtime
+    from services import kpi_processos as K
+    if not K.outlook_disponivel():
+        return None
+    ult = K.status(b.db).get("ultima_carga_ok")
+    if ult and ult.get("data_planilha") == date.today().isoformat():
+        return None
+    from app.routers.kpi import pasta_anexos, limpar_anexos_antigos
+    try:
+        r = K.importar_do_outlook(b.db, pasta_anexos(),
+                                  desde=datetime.combine(date.today(), dtime.min))
+    except K.ErroCarga as e:
+        if "Nenhum e-mail" in str(e):
+            return None
+        raise
+    limpar_anexos_antigos(pasta_anexos())
+    if r["status"] == "erro":
+        logger.error("KPI: %s", r.get("mensagem"))
+        return False
+    return None if r["status"] == "ja_importado" else True
+
+
 #: (nome da trava, função, prazo da trava em s, módulo exigido ou None)
 #: O prazo cobre a rotina mais lenta com folga; se o processo morrer, a trava
 #: expira e a próxima rodada assume.
@@ -154,6 +184,7 @@ ROTINAS = [
     ("pncp", varredura_pncp, 6 * 3600, "pncp"),
     ("oportunidades", varredura_oportunidades, 6 * 3600, "oportunidades"),
     ("capag", capag, 1 * 3600, "prospeccao"),
+    ("kpi_processos", kpi_processos, 1 * 3600, "kpi"),
 ]
 
 

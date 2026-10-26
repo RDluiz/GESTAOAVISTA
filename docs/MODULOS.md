@@ -25,6 +25,7 @@
 | **prospeccao** | prospeccao | `MODULO_PROSPECCAO` | 1 |
 | **reme** | reme, pca | `MODULO_REME` | 1 |
 | **auditoria** | auditoria | `MODULO_AUDITORIA` | 1 |
+| **kpi** | kpi (planilha KPI DE PROCESSOS DIÁRIO + rotina `kpi_processos`) | `MODULO_KPI` | 1 |
 | **erros** | erros | — (nunca desliga) | sempre |
 
 ## Como desligar um módulo

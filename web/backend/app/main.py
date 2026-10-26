@@ -18,7 +18,7 @@ from app.etag import ETagMiddleware
 from app.middleware_aviso_escopo import AvisoEscopoMiddleware
 from app.limiter import limiter
 from app.flags import modulo_ativo as MODULO
-from app.routers import auth, contratos, relatorio, vendas, importar, cmm, reservas, clientes_unificados, ajustes, titulos, auditoria, config, meta, pncp, reme, oportunidades, prospeccao, erros, capag, badges
+from app.routers import auth, contratos, relatorio, vendas, importar, cmm, reservas, clientes_unificados, ajustes, titulos, auditoria, config, meta, pncp, reme, oportunidades, prospeccao, erros, capag, badges, kpi
 
 
 class SecurityHeadersMiddleware:
@@ -202,6 +202,8 @@ if MODULO("prospeccao"):
     app.include_router(capag.router)
 if MODULO("auditoria"):
     app.include_router(auditoria.router)
+if MODULO("kpi"):
+    app.include_router(kpi.router)
 
 
 @app.get("/api/health")

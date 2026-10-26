@@ -17,6 +17,7 @@ const CmmPage = lazy(() => import('./pages/CmmPage'))
 const ReservasPage = lazy(() => import('./pages/ReservasPage'))
 const ClientesUnificadosPage = lazy(() => import('./pages/ClientesUnificadosPage'))
 const VinculosOrgaoPage = lazy(() => import('./pages/VinculosOrgaoPage'))
+const KpiProcessosPage = lazy(() => import('./pages/KpiProcessosPage'))
 const AjustesPage = lazy(() => import('./pages/AjustesPage'))
 const TitulosPage = lazy(() => import('./pages/TitulosPage'))
 const AuditoriaPage = lazy(() => import('./pages/AuditoriaPage'))
@@ -54,6 +55,7 @@ export default function App() {
                   <Route path="/reservas" element={<ReservasPage />} />
                   <Route path="/clientes-unificados" element={<ClientesUnificadosPage />} />
                   <Route path="/vinculos-orgao" element={<VinculosOrgaoPage />} />
+                  <Route path="/processos-kpi" element={<KpiProcessosPage />} />
                   <Route path="/ajustes" element={<AjustesPage />} />
                   <Route path="/titulos" element={<TitulosPage />} />
                   <Route path="/auditoria" element={<AuditoriaPage />} />
