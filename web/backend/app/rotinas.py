@@ -234,15 +234,40 @@ def executar_com_trava(nome, fn, b, ttl_s, origem="", **kw):
     return "pulada" if r is None else "ok"
 
 
+#: Rotinas que, no modo padrão (sem agendador), a API continua tentando ao
+#: longo do dia, com este intervalo em segundos. O KPI chega por e-mail ~8h30,
+#: DEPOIS do boot: sem isto, a planilha do dia só entrava no próximo reinício
+#: da API (medido em 26/10/2026 — a API subiu 08:24 e ninguém tentou de novo).
+#: A rotina sai na hora quando a planilha de hoje já entrou, e a espera de
+#: 1 h após falha continua valendo (`executar_com_trava`).
+REPETIR_NO_BOOT = {"kpi_processos": 10 * 60}
+
+
+def _vigia(nome, fn, b, ttl, intervalo, _dormir=time.sleep, _voltas=None):
+    """Roda a rotina agora e de novo a cada `intervalo` s, enquanto a API viver."""
+    n = 0
+    while _voltas is None or n < _voltas:
+        try:
+            executar_com_trava(nome, fn, b, ttl, "api-vigia")
+        except Exception:  # noqa: BLE001 — a vigia não pode morrer
+            logger.exception("Vigia da rotina '%s' falhou; tenta de novo.", nome)
+        n += 1
+        _dormir(intervalo)
+
+
 def iniciar_no_boot(b) -> list[str]:
     """Modo padrão (sem agendador): cada rotina na sua thread, como antes.
+    As de `REPETIR_NO_BOOT` ficam numa vigia que repete ao longo do dia.
     Devolve os nomes disparados (para o log do boot)."""
     disparadas = []
     for nome, fn, ttl, modulo in ROTINAS:
         if modulo and not modulo_ativo(modulo):
             continue
-        threading.Thread(target=executar_com_trava, args=(nome, fn, b, ttl, "api-boot"),
-                         daemon=True, name=f"rotina-{nome}").start()
+        if nome in REPETIR_NO_BOOT:
+            alvo, args = _vigia, (nome, fn, b, ttl, REPETIR_NO_BOOT[nome])
+        else:
+            alvo, args = executar_com_trava, (nome, fn, b, ttl, "api-boot")
+        threading.Thread(target=alvo, args=args, daemon=True, name=f"rotina-{nome}").start()
         disparadas.append(nome)
     return disparadas
 

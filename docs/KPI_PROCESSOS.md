@@ -16,7 +16,9 @@ arquivo é o retrato completo, então a carga atualiza pela chave e nunca soma.
 ## Como chega no banco
 - **Rotina `kpi_processos`** (`web/backend/app/rotinas.py`): procura o e-mail do dia na Caixa de
   Entrada (e subpastas de 1º nível). E-mail ainda não chegou = rotina pulada, tenta de novo na
-  próxima rodada do agendador (10 min). Já importou a planilha de hoje = pulada.
+  próxima rodada (10 min). Já importou a planilha de hoje = pulada. **No modo padrão** (sem
+  `AGENDADOR_EXTERNO`) a API roda as rotinas só no boot; para o KPI há uma vigia
+  (`REPETIR_NO_BOOT` em `rotinas.py`) que repete a cada 10 min enquanto a API estiver de pé.
   **Só aceita a planilha de HOJE** (data no nome do anexo): e-mail de hoje com anexo de outro
   dia também conta como "ainda não chegou" — pulada, sem registrar falha e sem a espera de 1 h.
 - **Botão "Buscar no Outlook"** na tela Processos KPI (admin): pega o e-mail mais recente.
@@ -44,10 +46,12 @@ arquivo é o retrato completo, então a carga atualiza pela chave e nunca soma.
 a carga foi recusada (correto) e a rotina entrou na espera de 1 h — atrasando a planilha do dia.
 **Correções:** (a) busca no Outlook trocada por `Sort` + corte por data (regra 8);
 (b) recusa de planilha mais antiga (regra 5); (c) rotina só aceita a planilha de hoje e trata
-anexo de outro dia como "não chegou" (regra 9). Testes:
+anexo de outro dia como "não chegou" (regra 9); (d) no modo padrão a API só tentava no boot
+(08:24, antes do e-mail) — criada a vigia de 10 em 10 min. Testes:
 `test_outlook_pega_o_mais_recente_mesmo_com_caixa_desordenada`,
 `test_outlook_respeita_o_corte_de_data`, `test_planilha_mais_antiga_que_a_ultima_e_recusada`,
-`test_rotina_ignora_anexo_que_nao_e_de_hoje`, `test_botao_manual_aceita_anexo_de_outro_dia`.
+`test_rotina_ignora_anexo_que_nao_e_de_hoje`, `test_botao_manual_aceita_anexo_de_outro_dia`,
+`test_vigia_repete_a_rotina_no_modo_padrao`, `test_vigia_sobrevive_a_excecao`.
 
 **Achado colateral:** `tests/test_item_mudo_objeto.py` "quebrou" no mesmo dia sem mudança de
 código — usava vigência fixa 08/10/2026; vencido o contrato, a referência de sucessão vira o fim

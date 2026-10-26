@@ -345,3 +345,24 @@ def test_botao_manual_aceita_anexo_de_outro_dia(monkeypatch, db, tmp_path):
     monkeypatch.setattr(_Att, "SaveAsFile", lambda self, p: __import__("shutil").copy(real, p))
     r = K.importar_do_outlook(db, str(tmp_path / "anexos"))
     assert r["status"] == "ok"
+
+
+def test_vigia_repete_a_rotina_no_modo_padrao(monkeypatch):
+    """Modo padrão: a API só rodava as rotinas no boot (08:24), e o e-mail chega
+    ~8h30 — a planilha do dia esperava o próximo reinício. A vigia repete."""
+    from app import rotinas as R
+    chamadas, sonos = [], []
+    monkeypatch.setattr(R, "executar_com_trava", lambda *a, **k: chamadas.append(a[0]) or "pulada")
+    R._vigia("kpi_processos", None, None, 3600, 600, _dormir=sonos.append, _voltas=3)
+    assert chamadas == ["kpi_processos"] * 3 and sonos == [600] * 3
+    assert R.REPETIR_NO_BOOT["kpi_processos"] == 600
+
+
+def test_vigia_sobrevive_a_excecao(monkeypatch):
+    from app import rotinas as R
+    n = []
+    def explode(*a, **k):
+        n.append(1); raise RuntimeError("x")
+    monkeypatch.setattr(R, "executar_com_trava", explode)
+    R._vigia("kpi_processos", None, None, 3600, 1, _dormir=lambda s: None, _voltas=2)
+    assert len(n) == 2
