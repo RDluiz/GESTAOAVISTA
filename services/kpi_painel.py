@@ -46,7 +46,12 @@ def _cod(s) -> str:
     return re.sub(r"\D", "", str(s or "")).lstrip("0")
 
 
-def _filtra(df: pd.DataFrame, ufs, regional=None, col_uf="uf", col_reg="regional") -> pd.DataFrame:
+def _filtra(df: pd.DataFrame, ufs, regional=None, col_uf="uf", col_reg="regional",
+            filtrar=None, col_cliente="cliente") -> pd.DataFrame:
+    """Setor (`ufs`), regional e, por fim, os filtros da tela (`filtrar`, montado
+    no router: consultor, UF, cliente — ver routers/kpi.py::_filtro)."""
+    if filtrar is not None:
+        df = filtrar(df, col_uf, col_cliente, col_reg if col_reg in df.columns else None)
     if ufs is not None:
         df = df[df[col_uf].astype(str).str.upper().isin({u.upper() for u in ufs})]
     if regional and col_reg in df.columns:
@@ -116,12 +121,12 @@ def _motivos(db) -> dict:
 # ── DL ganha sem venda ─────────────────────────────────────────────────────
 
 def dl_sem_venda(db, v: pd.DataFrame, ufs=None, regional=None, de="2025-01-01", ate=None,
-                 hoje: str | None = None) -> dict:
+                 hoje: str | None = None, filtrar=None) -> dict:
     hoje = hoje or date.today().isoformat()
     ate = ate or hoje
     p = v[(v.grupo == "Dispensa") & (v.resultado == "Ganho") & (v.tem_contrato == 1) & (v.vendeu == 0)
           & (v.data_abertura >= de) & (v.data_abertura <= ate)]
-    p = _filtra(p, ufs, regional).sort_values("vl_contratado", ascending=False)
+    p = _filtra(p, ufs, regional, filtrar=filtrar).sort_values("vl_contratado", ascending=False)
     mot = _motivos(db)
     itens = []
     for r in p.to_dict(orient="records"):
@@ -142,7 +147,7 @@ def dl_sem_venda(db, v: pd.DataFrame, ufs=None, regional=None, de="2025-01-01", 
 # ── Saldo a vencer ─────────────────────────────────────────────────────────
 
 def saldo_a_vencer(db, ufs=None, dias: int = 90, assinados_desde: str = "2025-01-01",
-                   hoje: str | None = None) -> dict:
+                   hoje: str | None = None, filtrar=None) -> dict:
     hoje = hoje or date.today().isoformat()
     limite = (date.fromisoformat(hoje) + timedelta(days=dias)).isoformat()
     conn = db.get_connection()
@@ -157,7 +162,7 @@ def saldo_a_vencer(db, ufs=None, dias: int = 90, assinados_desde: str = "2025-01
             conn, params=(hoje, limite, assinados_desde))
     finally:
         conn.close()
-    df = _filtra(df, ufs)
+    df = _filtra(df, ufs, filtrar=filtrar, col_cliente="orgao", col_reg="_sem_regional")
     for c in ("qtd_contratada", "faturado", "saldo", "valor_unt"):
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0)
     df["saldo_rs"] = df.saldo * df.valor_unt
@@ -179,7 +184,7 @@ def saldo_a_vencer(db, ufs=None, dias: int = 90, assinados_desde: str = "2025-01
 # ── Checklist de cliente com título vencido ────────────────────────────────
 
 def titulos_vencidos(db, ufs=None, regional=None, desde: str | None = None,
-                     hoje: str | None = None) -> dict:
+                     hoje: str | None = None, filtrar=None) -> dict:
     """Checklists abertos desde `desde` (padrão: 1º dia de 3 meses atrás) de
     clientes com título vencido há mais de ATRASO_MINIMO dias."""
     hoje_d = date.fromisoformat(hoje) if hoje else date.today()
@@ -202,7 +207,7 @@ def titulos_vencidos(db, ufs=None, regional=None, desde: str | None = None,
             GROUP BY codigo""", conn, params=(desde,))
     finally:
         conn.close()
-    cl = _filtra(cl, ufs, regional)
+    cl = _filtra(cl, ufs, regional, filtrar=filtrar)
     if ina.empty or cl.empty:
         return {"desde": desde, "checklists": 0, "clientes": [], "valor_vencido": 0.0}
     ina["valor"] = pd.to_numeric(ina.valor, errors="coerce").fillna(0.0)

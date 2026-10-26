@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Mail, RefreshCw, Upload, XCircle } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
-import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiPainel } from '../api/kpi'
-import { Dispensas, NaoCaptados, SaldoVencer, VisaoGeral } from '../components/KpiAbas'
+import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiOpcoes, getKpiPainel } from '../api/kpi'
+import { BarraFiltros, Dispensas, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
+import { useConsultor } from '../hooks/useConsultor'
 
 /**
  * Processos KPI — fase 1: importação diária da planilha "KPI DE PROCESSOS DIÁRIO".
@@ -60,24 +61,36 @@ export default function KpiProcessosPage() {
 
   useEffect(() => { carregar() }, [carregar])
 
-  // Abas (fases 3 e 4). A regional começa vazia (= todas); a escolha fica no navegador.
+  // Abas (fases 3 e 4) e filtros. Os filtros ficam no navegador; o consultor
+  // começa no escolhido no menu lateral (useConsultor).
+  const { consultor: consultorGlobal, setorFixo } = useConsultor()
   const [aba, setAba] = useState('geral')
-  const [regional, setRegional] = useState(() => {
-    try { return localStorage.getItem('kpi_regional') || '' } catch { return '' }
+  const [filtros, setFiltros] = useState(() => {
+    let salvo = null
+    try { salvo = JSON.parse(localStorage.getItem('kpi_filtros') || 'null') } catch { /* sem storage */ }
+    const base = { ...FILTROS_VAZIOS, ...(salvo || {}) }
+    if (setorFixo) base.consultor = setorFixo
+    else if (!salvo && consultorGlobal) base.consultor = consultorGlobal
+    return base
   })
+  const [opcoes, setOpcoes] = useState(null)
   const [painel, setPainel] = useState(null)
   const [erroPainel, setErroPainel] = useState('')
   useEffect(() => {
-    try { localStorage.setItem('kpi_regional', regional) } catch { /* sem storage: só não lembra */ }
-  }, [regional])
+    try { localStorage.setItem('kpi_filtros', JSON.stringify(filtros)) } catch { /* sem storage: só não lembra */ }
+  }, [filtros])
+  useEffect(() => {
+    if (!status?.ultima_carga_ok) return
+    getKpiOpcoes().then(setOpcoes).catch(() => { /* seletores vazios: filtros digitados ainda valem */ })
+  }, [status?.ultima_carga_ok?.id])
+  const chaveFiltros = JSON.stringify(filtros)
   useEffect(() => {
     if (!status?.ultima_carga_ok) return
     setPainel(null); setErroPainel('')
-    getKpiPainel({ regional: regional || undefined })
+    getKpiPainel(paramsDe(filtros))
       .then(setPainel)
       .catch(e => setErroPainel(e?.response?.data?.detail || e.message))
-  }, [status?.ultima_carga_ok?.id, regional])
-  const filtros = { regional: regional || undefined }
+  }, [status?.ultima_carga_ok?.id, chaveFiltros]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function buscarOutlook() {
     const token = localStorage.getItem('oncoprod_token')
@@ -138,13 +151,6 @@ export default function KpiProcessosPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 items-center">
-          {painel?.regionais?.length > 0 && (
-            <select value={regional} onChange={e => setRegional(e.target.value)} aria-label="Regional"
-              className="h-10 rounded-lg border border-gray-300 bg-white text-sm px-2">
-              <option value="">Todas as regionais</option>
-              {painel.regionais.map(r => <option key={r} value={r}>{r}</option>)}
-            </select>
-          )}
           <button type="button" onClick={carregar} className="inline-flex items-center gap-1.5 px-3 h-10 rounded-lg border border-gray-300 bg-white text-sm text-gray-700 hover:bg-gray-50">
             <RefreshCw size={15} /> Atualizar
           </button>
@@ -165,6 +171,10 @@ export default function KpiProcessosPage() {
       </div>
 
       {erro && <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erro}</div>}
+
+      {ult && aba !== 'importacao' && (
+        <BarraFiltros opcoes={opcoes} filtros={filtros} mudar={setFiltros} setorFixo={setorFixo} />
+      )}
 
       <nav className="flex flex-wrap border-b border-gray-200 -mb-2" role="tablist">
         {[

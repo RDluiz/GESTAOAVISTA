@@ -23,3 +23,4 @@ export const getKpiNaoCaptados = (params = {}) => api.get('/kpi/nao_captados', {
 export const decidirKpiNaoCaptado = (numero_controle, decisao) =>
   api.post('/kpi/nao_captados/decisao', { numero_controle, decisao }).then(r => r.data)
 export const getKpiSaldo = (params = {}) => api.get('/kpi/saldo_a_vencer', { params }).then(r => r.data)
+export const getKpiOpcoes = () => api.get('/kpi/opcoes').then(r => r.data)

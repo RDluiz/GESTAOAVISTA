@@ -271,7 +271,7 @@ def _pct(a, b):
 
 def funil(v: pd.DataFrame, de: str = "2025-01-01", ate: str = "2026-07-31",
           grupo: str | None = None, por: str | None = "regional",
-          ufs: list[str] | None = None) -> dict:
+          ufs: list[str] | None = None, por_limite: int | None = None) -> dict:
     """Funil checklist → cotado → ganho → vendeu.
 
     "Cotado" = status do checklist 'Proposta'. Percentuais como no estudo:
@@ -302,6 +302,9 @@ def funil(v: pd.DataFrame, de: str = "2025-01-01", ate: str = "2026-07-31",
         out["por"] = por
         out["linhas"] = sorted(({"chave": k, **linha(g)} for k, g in p.groupby(p[por].fillna("(vazio)"))),
                                key=lambda r: -r["checklist"])
+        if por_limite and len(out["linhas"]) > por_limite:   # ex.: por cliente, milhares de linhas
+            out["linhas_total"] = len(out["linhas"])
+            out["linhas"] = out["linhas"][:por_limite]
     return out
 
 

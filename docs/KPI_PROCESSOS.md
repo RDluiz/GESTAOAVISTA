@@ -157,6 +157,30 @@ títulos por código e por nome, classes do casamento, órgão por nome/UASG/ví
 desfazer, banco sem PNCP, rotas). Tela conferida renderizada (1440 px e 390 px) com as respostas
 reais das rotas.
 
+## Filtros (26/10/2026)
+Pedido do Luiz: "consultores, UFs, clientes — preciso para ter controle". Barra única acima das
+abas, vale para todas (e para a exportação):
+
+| Filtro | Como aplica |
+|---|---|
+| Consultor | `app.filtros.aplicar_filtro_consultor` — a MESMA regra das outras telas: UFs do consultor, sem os clientes exclusivos de outro consultor, mais os clientes exclusivos dele em qualquer UF. Começa no consultor do menu lateral; quem tem setor fixo não troca. |
+| Regional da planilha | direto no checklist; em contratos e PNCP vira as UFs da regional |
+| UF | várias de uma vez |
+| Cliente / órgão | parte do nome, sem acento nem caixa ("paraiba", "ebserh"); sugestões dos clientes do checklist |
+| Abertura do checklist | período do funil e da DL sem venda (padrão: 2025 até hoje − 90 dias) |
+
+Na aba Dispensas a tabela agrupa por UF, regional, cliente (300 maiores) ou modalidade.
+O setor do usuário é aplicado sempre e antes: filtro de tela só estreita. Implementação:
+`routers/kpi.py::_filtro` monta `filtrar(df, col_uf, col_cliente, col_reg)` e os serviços o
+recebem; `GET /api/kpi/opcoes` dá os valores dos seletores.
+
+Conferência: consultor LUIZ = regional NE - LUIZ (404 itens, 23,8%); ROBERTA (só clientes
+exclusivos, sem UF) = DLOG do estudo (389 itens, 25,4%) — os 577 itens do checklist e 762
+contratos casam pelo nome exato do cliente. **Limite:** no PNCP o órgão publica com outro nome
+("Ministério da Saúde"), então consultor só-de-clientes fica com 0 não captados.
+Testes: `test_filtro_consultor_usa_a_regra_do_sistema`, `test_filtro_regional_uf_cliente_e_setor`,
+`test_filtro_regional_sem_coluna_vira_ufs`, `test_rota_opcoes_registrada`.
+
 ## Próximas fases
 5. Conferência ao vivo no PNCP pelo nº do processo (o estudo confirmou 96% da amostra) e
    andamento da DL publicada só depois da homologação.

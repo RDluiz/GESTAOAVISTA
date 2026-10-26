@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, Download, ExternalLink } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Download, ExternalLink, Filter, X } from 'lucide-react'
 import {
   apagarKpiMotivo, decidirKpiNaoCaptado, getKpiDispensas, getKpiNaoCaptados, getKpiSaldo, salvarKpiMotivo,
 } from '../api/kpi'
@@ -90,6 +90,118 @@ function Barra({ rotulo, valor, pct, largura, cor = '#0284c7' }) {
 
 const pctDe = (a, b) => (b ? (a * 100) / b : 0)
 
+// ═══ Filtros (consultor, regional, UF, cliente, período) ═══════════════════
+
+export const FILTROS_VAZIOS = { consultor: '', regional: '', ufs: [], cliente: '', de: '', ate: '' }
+
+/** Filtros da tela → parâmetros da API (vazios ficam de fora). */
+export function paramsDe(f) {
+  const p = {}
+  if (f.consultor) p.consultor = f.consultor
+  if (f.regional) p.regional = f.regional
+  if (f.ufs?.length) p.ufs = f.ufs.join(',')
+  if (f.cliente?.trim()) p.cliente = f.cliente.trim()
+  if (f.de) p.de = f.de
+  if (f.ate) p.ate = f.ate
+  return p
+}
+
+function SeletorUfs({ opcoes, valor, mudar }) {
+  const [aberto, setAberto] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    const fora = (e) => { if (ref.current && !ref.current.contains(e.target)) setAberto(false) }
+    document.addEventListener('mousedown', fora)
+    return () => document.removeEventListener('mousedown', fora)
+  }, [])
+  const alterna = (uf) => mudar(valor.includes(uf) ? valor.filter(u => u !== uf) : [...valor, uf].sort())
+  return (
+    <div className="relative" ref={ref}>
+      <button type="button" onClick={() => setAberto(a => !a)} aria-expanded={aberto}
+        className="h-10 min-w-[120px] px-3 rounded-lg border border-gray-300 bg-white text-sm flex items-center justify-between gap-2">
+        <span className="truncate">{valor.length ? valor.join(', ') : 'Todas as UFs'}</span><ChevronDown size={14} />
+      </button>
+      {aberto && (
+        <div className="absolute z-30 mt-1 w-64 bg-white border border-gray-200 rounded-xl shadow-lg p-3">
+          <div className="grid grid-cols-4 gap-1.5">
+            {opcoes.map(uf => (
+              <button key={uf} type="button" onClick={() => alterna(uf)}
+                className={`h-8 rounded-md text-xs font-semibold border ${valor.includes(uf) ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`}>{uf}</button>
+            ))}
+          </div>
+          {valor.length > 0 && <button type="button" onClick={() => mudar([])} className="mt-2 text-xs text-gray-600 underline">Limpar UFs</button>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Barra de filtros comum a todas as abas. O consultor começa no consultor
+ * escolhido no menu lateral; quem tem setor fixo não troca (o backend aplica o
+ * setor de qualquer jeito — filtro de tela só estreita).
+ */
+export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
+  const [cliente, setCliente] = useState(filtros.cliente || '')
+  useEffect(() => { setCliente(filtros.cliente || '') }, [filtros.cliente])
+  useEffect(() => {
+    const t = setTimeout(() => { if ((cliente || '') !== (filtros.cliente || '')) mudar({ ...filtros, cliente }) }, 600)
+    return () => clearTimeout(t)
+  }, [cliente]) // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k) => (e) => mudar({ ...filtros, [k]: e.target.value })
+  const consultorSel = opcoes?.consultores?.find(c => c.nome === filtros.consultor)
+  const clientesSug = useMemo(() => (opcoes?.clientes || [])
+    .filter(c => !filtros.ufs.length || filtros.ufs.includes(c.uf)).slice(0, 400), [opcoes, filtros.ufs])
+  const ativos = ['consultor', 'regional', 'cliente', 'de', 'ate'].filter(k => filtros[k]).length + (filtros.ufs.length ? 1 : 0)
+  const campo = 'h-10 rounded-lg border border-gray-300 bg-white text-sm px-2'
+  const rotulo = 'flex flex-col gap-1 text-xs font-semibold text-gray-600'
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-col gap-2">
+      <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-800"><Filter size={15} /> Filtros — valem para todas as abas</span>
+      <div className="flex flex-wrap items-end gap-3">
+                <label className={rotulo}>Consultor
+          <select value={filtros.consultor} onChange={set('consultor')} disabled={!!setorFixo} className={`${campo} min-w-[150px] disabled:bg-gray-50`}>
+            {!setorFixo && <option value="">Todos</option>}
+            {(opcoes?.consultores || []).map(c => <option key={c.nome} value={c.nome}>{c.nome}</option>)}
+            {setorFixo && !opcoes?.consultores?.some(c => c.nome === setorFixo) && <option value={setorFixo}>{setorFixo}</option>}
+          </select>
+        </label>
+        <label className={rotulo}>Regional da planilha
+          <select value={filtros.regional} onChange={set('regional')} className={`${campo} min-w-[160px]`}>
+            <option value="">Todas</option>
+            {(opcoes?.regionais || []).map(r => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </label>
+        <div className={rotulo}>UF<SeletorUfs opcoes={opcoes?.ufs || []} valor={filtros.ufs} mudar={(ufs) => mudar({ ...filtros, ufs })} /></div>
+        <label className={rotulo}>Cliente / órgão
+          <input list="kpi-clientes" value={cliente} onChange={e => setCliente(e.target.value)} placeholder="parte do nome"
+            className={`${campo} w-52`} />
+          <datalist id="kpi-clientes">{clientesSug.map(c => <option key={`${c.cliente}|${c.uf}`} value={c.cliente}>{c.uf}</option>)}</datalist>
+        </label>
+        <div className={rotulo}>Abertura do checklist
+          <span className="flex items-center gap-1.5">
+            <input type="date" aria-label="Abertura de" value={filtros.de} onChange={set('de')} className={`${campo} w-[150px]`} />
+            <span className="text-gray-500 font-normal">a</span>
+            <input type="date" aria-label="Abertura até" value={filtros.ate} onChange={set('ate')} className={`${campo} w-[150px]`} />
+          </span>
+        </div>
+        {ativos > 0 && (
+          <button type="button" onClick={() => { setCliente(''); mudar({ ...FILTROS_VAZIOS, consultor: setorFixo || '' }) }}
+            className="h-10 px-3 rounded-lg text-sm text-gray-700 hover:bg-gray-100 inline-flex items-center gap-1"><X size={14} /> Limpar</button>
+        )}
+      </div>
+      {consultorSel && (
+        <p className="text-xs text-gray-600">
+          {consultorSel.nome}: {consultorSel.ufs.length ? consultorSel.ufs.join(', ') : 'sem UF'}
+          {consultorSel.clientes_exclusivos ? ` · ${consultorSel.clientes_exclusivos} clientes exclusivos` : ''}
+          {' '}— mesma regra de consultor das outras telas (clientes exclusivos de outro consultor saem; os dele entram em qualquer UF).
+        </p>
+      )}
+      {!filtros.de && !filtros.ate && <p className="text-xs text-gray-500">Período padrão do funil: abertura desde 01/01/2025 até 90 dias atrás (folga para o item virar nota).</p>}
+    </div>
+  )
+}
+
 // ═══ Visão geral ═══════════════════════════════════════════════════════════
 
 export function VisaoGeral({ dados, irPara }) {
@@ -129,7 +241,7 @@ export function VisaoGeral({ dados, irPara }) {
       )}
 
       <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))' }}>
-        <Secao titulo="Funil da dispensa" sub={`Abertura de ${fmtDia(dados.de)} a ${fmtDia(dados.ate)}${dados.regional ? ` · ${dados.regional}` : ' · todas as regionais'}`}>
+        <Secao titulo="Funil da dispensa" sub={`Abertura de ${fmtDia(dados.de)} a ${fmtDia(dados.ate)} · com os filtros acima`}>
           <div className="px-4 pb-4 flex flex-col gap-2.5">
             {passos.map(([r, v], i) => (
               <Barra key={r} rotulo={r} valor={fmtInt(v)} pct={i ? fmtPct(pctDe(v, dl.checklist)) : ''}
@@ -138,7 +250,7 @@ export function VisaoGeral({ dados, irPara }) {
             <p className="text-xs text-gray-500">Vendeu = item com contrato (mesmo CNPJ, processo e item) e quantidade faturada maior que zero.</p>
           </div>
         </Secao>
-        <Secao titulo="Ganho → venda por modalidade" sub="Todas as regionais · mesma regra e período">
+        <Secao titulo="Ganho → venda por modalidade" sub="Referência: todas as regionais e clientes · mesma regra e período">
           <div className="px-4 pb-4 flex flex-col gap-2.5">
             {modalidades.map(m => (
               <Barra key={m.chave} rotulo={m.chave} valor={fmtPct(m.pct_ganho_venda)} largura={(m.pct_ganho_venda || 0) * 100 / maior}
@@ -167,29 +279,38 @@ export function VisaoGeral({ dados, irPara }) {
 
 // ═══ Dispensas ═════════════════════════════════════════════════════════════
 
+const ROTULO_POR = { uf: 'UF', regional: 'Regional', cliente: 'Cliente', modalidade: 'Modalidade' }
+
 export function Dispensas({ filtros }) {
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
   const [editando, setEditando] = useState(null)
-  const carregar = () => getKpiDispensas(filtros).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
-  useEffect(() => { setD(null); carregar() }, [filtros.regional]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [por, setPor] = useState('uf')
+  const chave = JSON.stringify(filtros) + por
+  const carregar = () => getKpiDispensas({ ...paramsDe(filtros), por }).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  useEffect(() => { setD(null); setErro(''); carregar() }, [chave]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return <Carregando erro={erro} />
   if (d.vazio) return <div className="text-sm text-gray-600">Ainda não há carga da planilha.</div>
   const f = d.por_uf, sv = d.sem_venda
   const linhas = [...(f.linhas || []), { chave: 'Total', ...f.total, total: true }]
-  const exportarUf = () => baixarCsv('dispensa_por_uf.csv',
-    ['UF', 'Checklist', 'Cotados', 'Ganhos', 'Vendeu', '% checklist→venda', '% cotado→venda', '% ganho→venda', 'Faturado'],
+  const exportarUf = () => baixarCsv(`dispensa_por_${por}.csv`,
+    [ROTULO_POR[por], 'Checklist', 'Cotados', 'Ganhos', 'Vendeu', '% checklist→venda', '% cotado→venda', '% ganho→venda', 'Faturado'],
     linhas.map(l => [l.chave, l.checklist, l.cotados, l.ganhos, l.vendeu, l.pct_checklist_venda, l.pct_cotado_venda, l.pct_ganho_venda, l.faturado]))
   const exportarSv = () => baixarCsv('dl_ganha_sem_venda.csv',
     ['Cliente', 'UF', 'Edital', 'Produto', 'Contrato', 'Valor contratado', 'Vigência', 'Motivo', 'Detalhe', 'Registrado por'],
     sv.itens.map(i => [i.cliente, i.uf, i.edital, i.produto, i.contrato, i.valor_contratado, i.vigencia, i.motivo?.motivo, i.motivo?.texto, i.motivo?.usuario]))
   return (
     <div className="flex flex-col gap-4">
-      <Secao titulo="Dispensa por UF" sub={`Checklist → cotado → ganho → vendeu · abertura de ${fmtDia(f.de)} a ${fmtDia(f.ate)}`} acao={<BotaoCsv onClick={exportarUf} />}>
+      <Secao titulo={`Dispensa por ${ROTULO_POR[por].toLowerCase()}`}
+        sub={`Checklist → cotado → ganho → vendeu · abertura de ${fmtDia(f.de)} a ${fmtDia(f.ate)}${f.linhas_total ? ` · mostrando os ${fmtInt(f.linhas.length)} maiores de ${fmtInt(f.linhas_total)}` : ''}`}
+        acao={<div className="flex gap-2 items-center">
+          <select value={por} onChange={e => setPor(e.target.value)} aria-label="Agrupar por" className="h-9 rounded-lg border border-gray-300 text-sm px-2">
+            {Object.entries(ROTULO_POR).map(([k, r]) => <option key={k} value={k}>Agrupar por {r.toLowerCase()}</option>)}
+          </select><BotaoCsv onClick={exportarUf} /></div>}>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-xs text-gray-600"><tr>
-              <th className="text-left px-4 py-2">UF</th><th className="text-right px-3 py-2">Checklist</th><th className="text-right px-3 py-2">Cotados</th>
+              <th className="text-left px-4 py-2">{ROTULO_POR[por]}</th><th className="text-right px-3 py-2">Checklist</th><th className="text-right px-3 py-2">Cotados</th>
               <th className="text-right px-3 py-2">Ganhos</th><th className="text-right px-3 py-2">Vendeu</th>
               <th className="text-right px-3 py-2">% checklist → venda</th><th className="text-right px-3 py-2">% ganho → venda</th>
               <th className="text-right px-4 py-2">Faturado</th></tr></thead>
@@ -321,9 +442,9 @@ export function NaoCaptados({ filtros }) {
   const [decididos, setDecididos] = useState(false)
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
-  const params = { regional: filtros.regional, classe, somente_abertos: abertos, incluir_decididos: decididos, limite: 2000 }
+  const params = { ...paramsDe(filtros), classe, somente_abertos: abertos, incluir_decididos: decididos, limite: 2000 }
   const carregar = () => getKpiNaoCaptados(params).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
-  useEffect(() => { setD(null); carregar() }, [filtros.regional, classe, abertos, decididos]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setD(null); setErro(''); carregar() }, [JSON.stringify(filtros), classe, abertos, decididos]) // eslint-disable-line react-hooks/exhaustive-deps
   const decidir = (r, decisao) => decidirKpiNaoCaptado(r.numero_controle, decisao).then(carregar)
     .catch(e => setErro(e?.response?.data?.detail || e.message))
   const c = d?.contagem || {}
@@ -364,8 +485,9 @@ export function SaldoVencer({ filtros }) {
   const [erro, setErro] = useState('')
   useEffect(() => {
     setD(null)
-    getKpiSaldo({ regional: filtros.regional, dias }).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
-  }, [filtros.regional, dias])
+    setErro('')
+    getKpiSaldo({ ...paramsDe(filtros), dias }).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  }, [JSON.stringify(filtros), dias]) // eslint-disable-line react-hooks/exhaustive-deps
   const exportar = () => baixarCsv(`saldo_vence_${dias}d.csv`,
     ['Órgão', 'UF', 'Contrato', 'Produto', 'Vigência', 'Dias', 'Qtd contratada', 'Qtd faturada', 'Saldo (qtd)', 'Saldo R$'],
     (d?.itens || []).map(r => [r.orgao, r.uf, r.contrato, r.produto, r.vigencia, r.dias, r.qtd_contratada, r.faturado, r.saldo, r.saldo_rs]))

@@ -221,3 +221,68 @@ def test_rotas_das_abas_registradas():
     for p in ("/api/kpi/painel", "/api/kpi/dispensas", "/api/kpi/motivo", "/api/kpi/motivo/{chave}",
               "/api/kpi/nao_captados", "/api/kpi/nao_captados/decisao", "/api/kpi/saldo_a_vencer"):
         assert p in paths, p
+
+
+# ── Filtros da tela: consultor, regional, UF, cliente ───────────────────────
+
+def _rotas_kpi(monkeypatch, mapa, clientes):
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.routers import kpi as R
+    from app import filtros as F
+    monkeypatch.setattr(F, "get_mapa_consultores", lambda: mapa)
+    monkeypatch.setattr(F, "get_consultor_clientes", lambda: clientes)
+    monkeypatch.setattr(F, "get_todos_clientes_alocados", lambda: [c for l in clientes.values() for c in l])
+    return R
+
+
+V_FILTRO = pd.DataFrame([
+    {"uf": "PB", "regional": "NE - LUIZ", "cliente": "SECRDE ESTADO DA SAUDE DA PARAIBA"},
+    {"uf": "PB", "regional": "NE - LUIZ", "cliente": "COMANDO DO EXERCITO"},
+    {"uf": "CE", "regional": "NE - LUIZ", "cliente": "SECR DE SAUDE DO ESTADO DO CEARA"},
+    {"uf": "BA", "regional": "NE - UILMA", "cliente": "SESAB"},
+    {"uf": "SP", "regional": "SP - ALYNE", "cliente": "COMANDO DO EXERCITO"},
+])
+
+
+def _f(R, user=None, **kw):
+    f = R._filtro(user or {"role": "admin"}, V_FILTRO, **kw)
+    df = f(V_FILTRO, "uf", "cliente", "regional")
+    return sorted(f"{u}|{c[:12]}" for u, c in zip(df.uf, df.cliente))
+
+
+def test_filtro_consultor_usa_a_regra_do_sistema(monkeypatch):
+    """LUIZ cobre PB e CE; ROBERTA tem o Comando do Exército como cliente
+    exclusivo — sai do LUIZ e aparece na ROBERTA em qualquer UF."""
+    R = _rotas_kpi(monkeypatch, {"LUIZ": ["PB", "CE"], "ROBERTA": []},
+                   {"ROBERTA": ["COMANDO DO EXERCITO"]})
+    assert _f(R, consultor="luiz") == ["CE|SECR DE SAUD", "PB|SECRDE ESTAD"]
+    assert _f(R, consultor="ROBERTA") == ["PB|COMANDO DO E", "SP|COMANDO DO E"]
+    assert len(_f(R, consultor="TODOS")) == 5
+
+
+def test_filtro_regional_uf_cliente_e_setor(monkeypatch):
+    R = _rotas_kpi(monkeypatch, {}, {})
+    assert _f(R, regional="ne - luiz") == ["CE|SECR DE SAUD", "PB|COMANDO DO E", "PB|SECRDE ESTAD"]
+    assert _f(R, ufs="pb, ce", cliente="paraíba") == ["PB|SECRDE ESTAD"]
+    assert _f(R, cliente="exercito") == ["PB|COMANDO DO E", "SP|COMANDO DO E"]
+    # setor do usuário vale sempre, mesmo pedindo outra UF
+    monkeypatch.setattr(R, "get_user_ufs", lambda u: ["SP"])
+    assert _f(R, ufs="PB") == []
+    assert _f(R) == ["SP|COMANDO DO E"]
+
+
+def test_filtro_regional_sem_coluna_vira_ufs(monkeypatch):
+    """Contrato e PNCP não têm a regional da planilha: usa as UFs dela."""
+    R = _rotas_kpi(monkeypatch, {}, {})
+    f = R._filtro({"role": "admin"}, V_FILTRO, regional="NE - LUIZ")
+    df = pd.DataFrame({"uf": ["PB", "BA", "CE"], "orgao": ["A", "B", "C"]})
+    assert list(f(df, "uf", "orgao", None).uf) == ["PB", "CE"]
+    assert f.descricao["ufs_da_regional"] == ["CE", "PB"]
+
+
+def test_rota_opcoes_registrada():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.main import app
+    assert "/api/kpi/opcoes" in app.openapi()["paths"]

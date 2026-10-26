@@ -329,7 +329,9 @@ def decidir(db, numero_controle: str, decisao: str | None, usuario: str, obs: st
 
 
 def listar(db, ufs=None, somente_abertos=False, classe="nao_captado", incluir_decididos=False,
-           limite: int = 500) -> dict:
+           limite: int = 500, filtrar=None) -> dict:
+    """`filtrar(df, col_uf, col_cliente, col_reg)` vem do router (consultor, UF,
+    cliente). Aqui o "cliente" é o órgão publicador do PNCP."""
     garantir_tabelas(db)
     conn = db.get_connection()
     try:
@@ -342,6 +344,10 @@ def listar(db, ufs=None, somente_abertos=False, classe="nao_captado", incluir_de
         return {"itens": [], "total": 0, "abertos": 0, "contagem": {}, "calculado_em": None}
     if ufs is not None:
         df = df[df.uf.astype(str).str.upper().isin({u.upper() for u in ufs})]
+    if filtrar is not None:
+        df = filtrar(df, "uf", "orgao", None)
+    if df.empty:
+        return {"itens": [], "total": 0, "abertos": 0, "contagem": {}, "decididos": 0, "calculado_em": None}
     contagem = df.classe.value_counts().to_dict()
     sel = df[df.classe == classe] if classe else df
     if not incluir_decididos:
