@@ -155,6 +155,14 @@ def kpi_processos(b):
     devolve False e entra na espera de 1 h."""
     from datetime import date, time as dtime
     from services import kpi_processos as K
+    # Pedidos por arquivo (baixar anexos antigos / reconstruir o histórico) —
+    # ver services/kpi_historico.py. Nunca derruba a rotina.
+    try:
+        from services import kpi_historico
+        if kpi_historico.atender_pedidos(b.db):
+            logger.info("KPI: pedidos de histórico atendidos.")
+    except Exception:  # noqa: BLE001
+        logger.exception("KPI: falha ao atender pedidos de histórico.")
     if not K.outlook_disponivel():
         return None
     ult = K.status(b.db).get("ultima_carga_ok")

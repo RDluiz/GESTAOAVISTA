@@ -34,7 +34,7 @@ import os
 import re
 import time
 import unicodedata
-from datetime import date, datetime
+from datetime import timedelta, date, datetime
 
 logger = logging.getLogger("oncoprod.kpi")
 
@@ -545,7 +545,8 @@ def _sha256(caminho: str) -> str:
 
 
 def importar_arquivo(db, caminho: str, origem: str = "upload", nome_arquivo: str | None = None,
-                     email_recebido_em: str | None = None, forcar: bool = False) -> dict:
+                     email_recebido_em: str | None = None, forcar: bool = False,
+                     derivadas: bool = True) -> dict:
     """Importa um arquivo KPI. Devolve o resumo da carga (também gravado em
     kpi_cargas). status: 'ok' | 'ja_importado' | 'erro'."""
     t0 = time.time()
@@ -654,6 +655,8 @@ def importar_arquivo(db, caminho: str, origem: str = "upload", nome_arquivo: str
     # desfaz a carga — os dados de origem já estão gravados; o funil só fica
     # com a ligação anterior até o próximo recálculo.
     ligacao = None
+    if not derivadas:   # reimportação em lote: as derivadas são refeitas uma vez, no fim
+        return {**base, "status": "ok", "carga_id": carga_id, "duracao_s": dur, **resumo, "ligacao": None}
     try:
         from services import kpi_ligacao
         ligacao = kpi_ligacao.recalcular(db)
@@ -879,3 +882,103 @@ def importar_do_outlook(db, destino_dir: str, desde: datetime | None = None, cal
         callback("Lendo a planilha (pode levar 1 a 2 minutos)...")
     return importar_arquivo(db, caminho, origem="outlook", nome_arquivo=nome,
                             email_recebido_em=recebido.isoformat(timespec="minutes"))
+
+
+def baixar_anexos_periodo(destino_dir: str, desde: date, ate: date | None = None, callback=None) -> list[dict]:
+    """Baixa TODOS os anexos 'KPI PROCESSOS dd.mm.aaaa.xlsx' cuja data do nome
+    está em [desde, ate], um por dia (o e-mail mais recente daquele dia).
+
+    Para reconstruir o histórico (`services/kpi_historico.py`). Mesma busca de
+    `buscar_anexo_outlook` (lista ordenada, sem Restrict), só que não para no
+    primeiro: percorre até o e-mail ficar mais velho que `desde` (com 3 dias de
+    folga, para e-mail recebido depois da data do arquivo).
+    Devolve [{"data", "arquivo", "caminho", "recebido_em"}] em ordem de data.
+    """
+    from services.outlook_service import com_apartment
+    ate = ate or date.today()
+    os.makedirs(destino_dir, exist_ok=True)
+    corte = datetime.combine(desde, datetime.min.time()) - timedelta(days=3)
+
+    @com_apartment
+    def _baixar():
+        def cb(m):
+            logger.info("KPI histórico Outlook: %s", m)
+            if callback:
+                try:
+                    callback(m)
+                except Exception:
+                    pass
+        try:
+            import win32com.client
+            ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+        except Exception as e:
+            raise ErroCarga(f"Não foi possível conectar ao Outlook: {e}")
+        try:
+            from config import EMAIL_ALVO
+        except Exception:
+            EMAIL_ALVO = ""
+        inbox = None
+        if EMAIL_ALVO:
+            for f in ns.Folders:
+                if str(f.Name).lower() == EMAIL_ALVO.lower():
+                    for sub in f.Folders:
+                        if slug(sub.Name) in ("caixa_de_entrada", "inbox"):
+                            inbox = sub
+                            break
+                    break
+        if inbox is None:
+            inbox = ns.GetDefaultFolder(6)
+        pastas = [inbox]
+        try:
+            for sub in inbox.Folders:
+                pastas.append(sub)
+        except Exception:
+            pass
+        por_dia = {}   # data_planilha -> (recebido, att, nome)
+        for pasta in pastas:
+            try:
+                itens = pasta.Items
+                itens.Sort("[ReceivedTime]", True)
+                it = itens.GetFirst()
+            except Exception as e:
+                cb(f"Pasta ignorada ({e})")
+                continue
+            vistos = 0
+            while it is not None and vistos < LIMITE_ITENS_POR_PASTA * 3:
+                vistos += 1
+                try:
+                    rt = _sem_fuso(it.ReceivedTime)
+                except Exception:
+                    rt = None
+                if rt and rt < corte:
+                    break
+                try:
+                    if getattr(it, "Class", None) == 43 and rt and \
+                            ASSUNTO_EMAIL.lower() in str(getattr(it, "Subject", "")).lower():
+                        for i in range(1, int(it.Attachments.Count) + 1):
+                            att = it.Attachments.Item(i)
+                            nome = str(att.FileName).strip()
+                            dp = data_do_arquivo(nome) if RE_ANEXO.match(nome) else None
+                            if dp and desde.isoformat() <= dp <= ate.isoformat():
+                                if dp not in por_dia or rt > por_dia[dp][0]:
+                                    por_dia[dp] = (rt, att, nome)
+                except Exception:
+                    pass
+                try:
+                    it = itens.GetNext()
+                except Exception:
+                    break
+        cb(f"{len(por_dia)} planilha(s) no período. Salvando...")
+        out = []
+        for dp in sorted(por_dia):
+            rt, att, nome = por_dia[dp]
+            caminho = os.path.join(destino_dir, nome)
+            try:
+                att.SaveAsFile(caminho)
+                out.append({"data": dp, "arquivo": nome, "caminho": caminho,
+                            "recebido_em": rt.isoformat(timespec="minutes")})
+            except Exception as e:
+                out.append({"data": dp, "arquivo": nome, "erro": str(e)})
+        return out
+
+    return _baixar()
