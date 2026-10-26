@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Mail, RefreshCw, Upload, XCircle } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiOpcoes, getKpiPainel } from '../api/kpi'
-import { AndamentoDl, BarraFiltros, Dispensas, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
+import { AndamentoDl, BarraFiltros, Dispensas, Mudancas, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
 import { useConsultor } from '../hooks/useConsultor'
 
 /**
@@ -181,6 +181,7 @@ export default function KpiProcessosPage() {
       <nav className="flex flex-wrap border-b border-gray-200 -mb-2" role="tablist">
         {[
           ['geral', 'Visão geral', null],
+          ['mudou', 'O que mudou', null],
           ['dl', 'Dispensas', painel?.dl_sem_venda?.total],
           ['andamento', 'Andamento DL', null],
           ['nc', 'Não captados', painel?.nao_captados?.total],
@@ -203,6 +204,7 @@ export default function KpiProcessosPage() {
       {aba === 'geral' && ult && (erroPainel
         ? <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erroPainel}</div>
         : <VisaoGeral dados={painel} irPara={setAba} />)}
+      {aba === 'mudou' && ult && <Mudancas filtros={filtros} />}
       {aba === 'dl' && ult && <Dispensas filtros={filtros} />}
       {aba === 'andamento' && ult && <AndamentoDl filtros={filtros} />}
       {aba === 'nc' && ult && <NaoCaptados filtros={filtros} />}

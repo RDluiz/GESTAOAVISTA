@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, Download, ExternalLink, Filter, X } from 'lucide-react'
 import {
-  apagarKpiMotivo, conferirKpiDl, decidirKpiNaoCaptado, getKpiDlAndamento, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
+  apagarKpiMotivo, conferirKpiDl, decidirKpiNaoCaptado, getKpiDlAndamento, getKpiMudancas, getKpiMudancasCargas,
+  getKpiMudancasItem, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
   salvarKpiMotivo, salvarKpiProdutoMolecula,
 } from '../api/kpi'
 import { linhaCSV } from '../utils/format'
@@ -772,6 +773,129 @@ export function AndamentoDl({ filtros }) {
                 {d.itens.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">Nada neste filtro.</td></tr>}
               </tbody>
             </table>
+          </div>
+        )}
+      </Secao>
+    </div>
+  )
+}
+
+
+// ═══ O que mudou (histórico de mudanças) ═══════════════════════════════════
+
+const ROTULO_TIPO = { novo: 'Entrou', saiu: 'Saiu da planilha', voltou: 'Voltou', alterado: 'Mudou' }
+const ROTULO_ABA = { cl: 'Checklist', pr: 'Proposta' }
+
+function LinhaDoTempo({ aba, chave }) {
+  const [l, setL] = useState(null)
+  useEffect(() => { getKpiMudancasItem(aba, chave).then(setL).catch(() => setL([])) }, [aba, chave])
+  if (!l) return <div className="text-xs text-gray-500">Carregando...</div>
+  if (!l.length) return <div className="text-xs text-gray-500">Sem histórico.</div>
+  return (
+    <ol className="text-xs text-gray-700 flex flex-col gap-0.5">
+      {l.map((x, i) => (
+        <li key={i}><b>{fmtDia(x.data_planilha)}</b> · {x.tipo === 'alterado' ? <>{x.rotulo_campo}: {x.de ?? '(vazio)'} → <b>{x.para ?? '(vazio)'}</b></> : ROTULO_TIPO[x.tipo]}</li>
+      ))}
+    </ol>
+  )
+}
+
+export function Mudancas({ filtros }) {
+  const [cargas, setCargas] = useState(null)
+  const [carga, setCarga] = useState('')
+  const [sel, setSel] = useState({})          // {aba, tipo, campo, de_valor, para_valor}
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const [aberto, setAberto] = useState(null)
+  useEffect(() => { getKpiMudancasCargas().then(setCargas).catch(() => setCargas([])) }, [])
+  useEffect(() => {
+    setD(null); setErro('')
+    getKpiMudancas({ ...paramsDe(filtros), ...(carga ? { carga_id: carga } : {}), ...sel })
+      .then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  }, [JSON.stringify(filtros), carga, JSON.stringify(sel)]) // eslint-disable-line react-hooks/exhaustive-deps
+  const pt = d?.por_tipo || {}
+  const n = (k) => pt[k] || 0
+  const ativo = Object.keys(sel).length > 0
+  const exportar = () => baixarCsv(`kpi_mudancas_${d?.carga?.data_planilha || ''}.csv`,
+    ['Planilha', 'O quê', 'Campo', 'De', 'Para', 'Checklist', 'Cliente', 'UF', 'Edital', 'Produto', 'Modalidade'],
+    (d?.itens || []).map(x => [ROTULO_ABA[x.aba], ROTULO_TIPO[x.tipo], x.rotulo_campo, x.de, x.para, x.codigo, x.cliente, x.uf, x.cod_edital, x.produto, x.modalidade]))
+  const semHistorico = cargas && cargas.every(c => !c.mudancas)
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-xs font-semibold text-gray-600">Planilha
+          <select value={carga} onChange={e => { setCarga(e.target.value); setSel({}) }} className="h-10 rounded-lg border border-gray-300 bg-white text-sm px-2 min-w-[230px]">
+            <option value="">Última com mudanças</option>
+            {(cargas || []).map(c => <option key={c.id} value={c.id}>{fmtDia(c.data_planilha)} · {fmtInt(c.mudancas)} mudanças</option>)}
+          </select>
+        </label>
+        {d?.carga?.data_planilha && <p className="text-sm text-gray-700 pb-2">Planilha de <b>{fmtDia(d.carga.data_planilha)}</b> comparada com a de <b>{fmtDia(d.comparada_com)}</b>.</p>}
+      </div>
+
+      {semHistorico && (
+        <div className="px-4 py-3 rounded-lg bg-sky-50 border border-sky-200 text-sm text-sky-900">
+          O histórico começou a ser gravado em 26/10/2026. A próxima planilha importada já aparece aqui, comparada com a anterior: o que entrou, o que saiu e cada mudança de status, valor e data.
+        </div>
+      )}
+
+      {d && d.total + Object.keys(pt).length > 0 && (
+        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+          <Card rotulo="Checklist: entraram" valor={fmtInt(n('cl|novo'))} detalhe={`${fmtInt(n('cl|voltou'))} voltaram`} />
+          <Card rotulo="Checklist: mudanças" valor={fmtInt(n('cl|alterado'))} detalhe="status, datas, valores" />
+          <Card rotulo="Checklist: saíram" valor={fmtInt(n('cl|saiu'))} tom={n('cl|saiu') ? 'alerta' : undefined} detalhe="continuam no sistema, marcados como fora" />
+          <Card rotulo="Proposta: entraram / mudanças" valor={`${fmtInt(n('pr|novo'))} / ${fmtInt(n('pr|alterado'))}`} detalhe={`${fmtInt(n('pr|saiu'))} saíram`} />
+        </div>
+      )}
+
+      {d?.transicoes?.length > 0 && (
+        <Secao titulo="Mudanças de status" sub="Clique para ver os itens.">
+          <div className="px-4 pb-4 flex flex-wrap gap-2">
+            {d.transicoes.map((t, i) => {
+              const on = sel.campo === t.campo && sel.de_valor === (t.de ?? '') && sel.para_valor === (t.para ?? '')
+              return (
+                <button key={i} type="button" onClick={() => setSel(on ? {} : { aba: t.aba, tipo: 'alterado', campo: t.campo, de_valor: t.de ?? '', para_valor: t.para ?? '' })}
+                  className={`px-3 py-1.5 rounded-lg border text-left text-xs ${on ? 'bg-brand-700 text-white border-brand-700' : 'bg-white border-gray-300 hover:bg-gray-50'}`}>
+                  <span className={on ? 'text-sky-100' : 'text-gray-500'}>{t.rotulo}</span><br />
+                  <span className="font-semibold">{t.de ?? '(vazio)'} → {t.para ?? '(vazio)'}</span> <span className={`ml-1 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-gray-100'}`}>{fmtInt(t.n)}</span>
+                </button>)
+            })}
+          </div>
+        </Secao>
+      )}
+
+      <Secao titulo={ativo ? 'Itens da mudança selecionada' : 'Todas as mudanças'}
+        sub={d ? `${fmtInt(d.total)} registros${d.campos && Object.keys(d.campos).length ? ' · ' + Object.entries(d.campos).slice(0, 6).map(([k, v]) => `${k} ${fmtInt(v)}`).join(' · ') : ''}` : ''}
+        acao={<div className="flex gap-2 items-center">
+          <select value={sel.tipo && !sel.campo ? `${sel.aba}|${sel.tipo}` : ''} onChange={e => { const [a, t] = e.target.value.split('|'); setSel(e.target.value ? { aba: a, tipo: t } : {}) }}
+            aria-label="Tipo de mudança" className="h-9 rounded-lg border border-gray-300 text-sm px-2">
+            <option value="">Tudo</option>
+            {['cl', 'pr'].flatMap(a => ['novo', 'alterado', 'saiu', 'voltou'].map(t => <option key={`${a}|${t}`} value={`${a}|${t}`}>{ROTULO_ABA[a]}: {ROTULO_TIPO[t].toLowerCase()} ({fmtInt(n(`${a}|${t}`))})</option>))}
+          </select>
+          {ativo && <button type="button" onClick={() => setSel({})} className="h-9 px-2 text-sm text-gray-600 underline">limpar</button>}
+          <BotaoCsv onClick={exportar} /></div>}>
+        {!d ? <Carregando erro={erro} /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+                <th className="text-left px-4 py-2">Cliente</th><th className="text-left px-3 py-2">Checklist / edital</th>
+                <th className="text-left px-3 py-2">Produto</th><th className="text-left px-3 py-2">O que mudou</th>
+                <th className="text-left px-4 py-2">Histórico</th></tr></thead>
+              <tbody>{d.itens.map((x, i) => (
+                <tr key={`${x.chave}|${x.campo}|${i}`} className="border-t border-gray-100 align-top">
+                  <td className="px-4 py-2 min-w-[190px]">{x.cliente || '—'}<div className="text-xs text-gray-500">{x.uf} · {ROTULO_ABA[x.aba]}</div></td>
+                  <td className="px-3 py-2 whitespace-nowrap">{x.codigo || '—'}<div className="text-xs text-gray-500">{x.cod_edital || ''}</div></td>
+                  <td className="px-3 py-2 min-w-[180px]">{x.produto || '—'}<div className="text-xs text-gray-500">{x.modalidade || ''}</div></td>
+                  <td className="px-3 py-2 min-w-[220px]">{x.tipo === 'alterado'
+                    ? <><span className="text-xs text-gray-500">{x.rotulo_campo}</span><div>{x.de ?? '(vazio)'} → <b>{x.para ?? '(vazio)'}</b></div></>
+                    : <Pill tom={x.tipo === 'saiu' ? 'alerta' : x.tipo === 'novo' ? 'ok' : 'info'}>{ROTULO_TIPO[x.tipo]}</Pill>}</td>
+                  <td className="px-4 py-2 min-w-[220px]">{aberto === `${x.aba}|${x.chave}`
+                    ? <LinhaDoTempo aba={x.aba} chave={x.chave} />
+                    : <button type="button" onClick={() => setAberto(`${x.aba}|${x.chave}`)} className="text-xs text-brand-700 underline">ver linha do tempo</button>}</td>
+                </tr>))}
+                {d.itens.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-500">Nenhuma mudança neste filtro.</td></tr>}
+              </tbody>
+            </table>
+            {d.total > d.itens.length && <p className="px-4 py-2 text-xs text-gray-500">Mostrando {fmtInt(d.itens.length)} de {fmtInt(d.total)}. Use Exportar ou filtre.</p>}
           </div>
         )}
       </Secao>

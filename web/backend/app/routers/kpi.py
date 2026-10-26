@@ -20,6 +20,9 @@
 - POST /api/kpi/produto_molecula  grava/desfaz o de-para manual e refaz os não captados
 - GET  /api/kpi/dl_andamento      andamento das dispensas no PNCP (aviso, resultado, contrato)
 - POST /api/kpi/dl_andamento/conferir  confere a publicação pelo nº do processo no PNCP
+- GET  /api/kpi/mudancas          o que mudou numa carga (entrou, saiu, voltou, de → para)
+- GET  /api/kpi/mudancas/cargas   cargas com histórico
+- GET  /api/kpi/mudancas/item     linha do tempo de um item
 
 Setor: toda leitura passa pelas UFs do usuário (`get_user_ufs`). O filtro de
 REGIONAL (rótulo da planilha, ex. "NE - LUIZ") vale direto para o que vem do
@@ -47,6 +50,7 @@ from services import kpi_ligacao as L
 from services import kpi_nao_captados as NC
 from services import kpi_produtos as KP
 from services import kpi_dl_andamento as DLA
+from services import kpi_mudancas as MUD
 from services import kpi_painel as P
 from services import kpi_processos as K
 
@@ -590,3 +594,29 @@ async def kpi_dl_conferir(body: ConferirIn, current_user: dict = Depends(get_cur
         return await run_in_threadpool(DLA.conferir, backend.db, body.codigo, current_user.get("username") or "")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ── Histórico de mudanças ───────────────────────────────────────────────────
+
+@router.get("/mudancas/cargas")
+def kpi_mudancas_cargas(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    return MUD.cargas(backend.db)
+
+
+@router.get("/mudancas")
+def kpi_mudancas(carga_id: int | None = Query(None), aba: str | None = Query(None, pattern="^(cl|pr)$"),
+                 tipo: str | None = Query(None, pattern="^(novo|saiu|voltou|alterado)$"),
+                 campo: str | None = Query(None), de_valor: str | None = Query(None), para_valor: str | None = Query(None),
+                 regional: str | None = Query(None), consultor: str | None = Query(None),
+                 ufs: str | None = Query(None), cliente: str | None = Query(None), clientes: str | None = Query(None),
+                 limite: int = Query(2000, ge=1, le=20000),
+                 current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    return MUD.resumo(db, carga_id=carga_id, filtrar=f, aba=aba, tipo=tipo, campo=campo,
+                      de=de_valor, para=para_valor, limite=limite)
+
+
+@router.get("/mudancas/item")
+def kpi_mudancas_item(aba: str = Query(..., pattern="^(cl|pr)$"), chave: str = Query(...),
+                      current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    return MUD.linha_do_tempo(backend.db, aba, chave)

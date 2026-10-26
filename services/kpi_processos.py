@@ -259,6 +259,20 @@ def garantir_tabelas(db) -> None:
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_cl_proc ON kpi_checklist(cnpj_dig, processo_dig)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_pr_origem ON kpi_proposta(checklist_origem)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_pr_proc ON kpi_proposta(processo_dig)")
+        # Histórico (26/10/2026, pedido do Luiz): antes, a linha era ATUALIZADA
+        # e o valor anterior se perdia — "Solicitado" virava "Negado" sem
+        # rastro. Agora cada carga grava o que entrou, saiu, voltou e cada
+        # campo monitorado que mudou (de → para). Nunca é apagado.
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS kpi_mudancas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                carga_id INTEGER NOT NULL,
+                aba TEXT NOT NULL,            -- cl | pr
+                chave TEXT NOT NULL,
+                tipo TEXT NOT NULL,           -- novo | saiu | voltou | alterado
+                campo TEXT, de TEXT, para TEXT)""")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_carga ON kpi_mudancas(carga_id, aba, campo)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_chave ON kpi_mudancas(aba, chave)")
         conn.commit()
     finally:
         conn.close()
@@ -431,10 +445,38 @@ def _ultima_carga_ok(conn):
         "SELECT id, resumo FROM kpi_cargas WHERE status='ok' ORDER BY id DESC LIMIT 1").fetchone()
 
 
+#: Campos cuja mudança vai para o histórico (`kpi_mudancas`). Os demais
+#: também são atualizados, só não ganham linha de histórico — observação
+#: interna e afins mudariam todo dia e afogariam o que importa.
+CAMPOS_HISTORICO = {
+    "cl": ["status_checklist", "data_abertura", "data_limite", "valor_total", "preco_fabrica",
+           "valor_unit_desc", "qtde_edital", "data_retorno_lab", "responsavel_processo"],
+    "pr": ["status", "status_item", "valor_final", "valor_unit", "data_sessao", "data_adjudicacao",
+           "data_homolog", "data_liber_contrato", "concorrente", "colocacao_conc", "valor_final_conc"],
+}
+
+
+def _txt(v) -> str | None:
+    """Valor para o histórico: número sem casas inúteis, vazio = None."""
+    if v is None:
+        return None
+    if isinstance(v, float):
+        if v != v:            # NaN
+            return None
+        return str(int(v)) if v.is_integer() else repr(round(v, 4))
+    s = str(v).strip()
+    return s or None
+
+
 def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool) -> dict:
     t = TABELA[aba]
     cols = COLUNAS[aba] + DERIVADAS[aba]
+    mon = [c for c in CAMPOS_HISTORICO.get(aba, []) if c in cols]
     atuais = {k: (h, a) for k, h, a in conn.execute(f"SELECT chave, row_hash, ativo FROM {t}")}
+    antes = {}
+    if mon:
+        antes = {r[0]: r[1:] for r in conn.execute(f"SELECT chave, {', '.join(mon)} FROM {t}")}
+    historico = []
     novos, alterados, reativados, iguais = [], [], [], []
     for chave, reg in regs.items():
         h = _hash(reg, cols)
@@ -467,9 +509,31 @@ def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool
     if marcar_ausentes and ausentes:
         conn.executemany(f"UPDATE {t} SET ativo=0, ausente_desde_carga=? WHERE chave=?",
                          [(carga_id, k) for k in ausentes])
+
+    # ── histórico ──
+    # Primeira carga da tabela: 25 mil "novo" não informam nada — não grava.
+    if atuais:
+        historico += [(carga_id, aba, k, "novo", None, None, None) for k, _, _ in novos]
+        historico += [(carga_id, aba, k, "voltou", None, None, None) for k in reativados]
+        if marcar_ausentes:
+            historico += [(carga_id, aba, k, "saiu", None, None, None) for k in ausentes]
+        for k, r, _ in alterados:
+            velho = antes.get(k)
+            if velho is None:
+                continue
+            for c, v0 in zip(mon, velho):
+                a, b = _txt(v0), _txt(r.get(c))
+                if a != b:
+                    historico.append((carga_id, aba, k, "alterado", c, a, b))
+            if not atuais[k][1]:            # estava ausente e voltou já mudado
+                historico.append((carga_id, aba, k, "voltou", None, None, None))
+    if historico:
+        conn.executemany("INSERT INTO kpi_mudancas (carga_id, aba, chave, tipo, campo, de, para) "
+                         "VALUES (?,?,?,?,?,?,?)", historico)
     return {"novos": len(novos), "alterados": len(alterados), "reativados": len(reativados),
             "iguais": len(iguais), "ausentes": len(ausentes) if marcar_ausentes else 0,
-            "ausentes_nao_marcados": 0 if marcar_ausentes else len(ausentes)}
+            "ausentes_nao_marcados": 0 if marcar_ausentes else len(ausentes),
+            "historico": len(historico)}
 
 
 def _sha256(caminho: str) -> str:

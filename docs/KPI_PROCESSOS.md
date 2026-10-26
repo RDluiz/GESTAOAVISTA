@@ -29,7 +29,8 @@ arquivo é o retrato completo, então a carga atualiza pela chave e nunca soma.
 1. Falta coluna esperada → carga inteira recusada, nada gravado. Coluna nova → ignorada com aviso.
 2. Números convertidos coluna a coluna (a planilha mistura `516.548,43` e `1573351.64`).
 3. Linha que some do arquivo fica `ativo=0` com `ausente_desde_carga`; nunca é apagada; volta
-   sozinha se reaparecer.
+   sozinha se reaparecer. Toda entrada, saída, volta e mudança de campo monitorado vai para o
+   histórico `kpi_mudancas` (seção "Histórico de mudanças").
 4. Arquivo com menos da metade dos registros da última carga boa não marca ausência.
 5. Planilha mais antiga que a última importada é recusada (marcaria as linhas novas como
    ausentes). Só entra com `forcar=True`.
@@ -271,6 +272,34 @@ subir a cobertura.
 Testes: `test_etapas_e_vencedor_por_molecula`, `test_uma_publicacao_vai_para_um_checklist_so_o_mais_proximo`,
 `test_conferencia_nao_confere_veta_o_par_e_confere_marca`, `test_conferir_pelo_processo_no_pncp`,
 `test_listar_resumo_e_divergencia`, `test_rotas_andamento_registradas`.
+
+## Histórico de mudanças (26/10/2026)
+Pergunta do Luiz: "um dia pode estar como solicitado, e no outro aparecer como negado, como isso
+é feito?". Antes, a carga ATUALIZAVA a linha (a chave — Código+Seq+ID Item / Cod. Proposta+
+Sequência+Id Item — não muda quando o conteúdo muda) e só marcava `alterado_na_carga`: o valor
+anterior se perdia.
+
+Agora `_gravar_aba` grava em `kpi_mudancas`, **na mesma transação da carga**:
+- `novo` (entrou), `saiu` (sumiu da planilha — só quando a trava dos 50% permite marcar
+  ausência), `voltou`, e `alterado` com `campo`, `de`, `para` para os campos de
+  `CAMPOS_HISTORICO` (status do checklist e da proposta, resultado do item, datas de abertura,
+  limite, sessão, adjudicação, homologação, liberação, valores, quantidade, concorrente,
+  retorno do laboratório, responsável). Observações e afins não entram (mudariam todo dia).
+- A primeira carga de uma tabela vazia não grava "novo" (seriam 25 mil linhas sem informação).
+- Nunca é apagado.
+
+Tela: aba **O que mudou** — planilha × anterior, cards (entraram, mudaram, saíram), transições de
+status clicáveis ("Solicitado → Negado: 8"), lista com exportação e **linha do tempo** de cada
+item. Filtros da barra valem. Rotas `/api/kpi/mudancas`, `/mudancas/cargas`, `/mudancas/item`
+(`services/kpi_mudancas.py`).
+
+Prova com os dados reais (base de 22/10 + planilha de 26/10): 705 mudanças — checklist 85
+entraram, 6 saíram, 145 campos mudaram; proposta 66 entraram, 403 campos mudaram. Exemplos:
+Pendente de Resultado → Homologado 40, Em Sessão → Adjudicado 38, Liberado → Proposta 30,
+Solicitado → Liberado 21, Solicitado → Negado 8, Perdido → Ganho 5, Homologado → Em Sessão 13.
+**Em produção o histórico começa na carga de 27/10/2026** (a de 26/10 foi a primeira do sistema).
+Testes: `tests/test_kpi_mudancas.py` (três dias de planilha, transições e filtro, arquivo cortado
+não grava "saiu", rotas).
 
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a

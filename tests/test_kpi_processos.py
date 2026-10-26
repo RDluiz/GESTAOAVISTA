@@ -100,7 +100,7 @@ def test_mesmo_arquivo_nao_e_processado_duas_vezes(db, tmp_path):
     assert r["status"] == "ja_importado"
     r = K.importar_arquivo(db, f, forcar=True)
     assert r["resultado"]["cl"] == {"novos": 0, "alterados": 0, "reativados": 0, "iguais": 1,
-                                    "ausentes": 0, "ausentes_nao_marcados": 0}
+                                    "ausentes": 0, "ausentes_nao_marcados": 0, "historico": 0}
 
 
 def test_alteracao_e_detectada(db, tmp_path):
