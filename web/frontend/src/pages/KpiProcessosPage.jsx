@@ -69,6 +69,8 @@ export default function KpiProcessosPage() {
     let salvo = null
     try { salvo = JSON.parse(localStorage.getItem('kpi_filtros') || 'null') } catch { /* sem storage */ }
     const base = { ...FILTROS_VAZIOS, ...(salvo || {}) }
+    if (!Array.isArray(base.clientes)) base.clientes = []
+    if (!Array.isArray(base.ufs)) base.ufs = []
     if (setorFixo) base.consultor = setorFixo
     else if (!salvo && consultorGlobal) base.consultor = consultorGlobal
     return base

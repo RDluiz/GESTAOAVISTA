@@ -196,6 +196,10 @@ async def kpi_religar(current_user: dict = Depends(require_admin), backend=Depen
 #              em contratos e PNCP vira as UFs em que a regional tem a maioria
 #              dos itens.
 #   ufs        lista separada por vírgula ("PB,CE").
+#   clientes   CNPJs ("00394544000851,07954571000104") — o filtro de cliente
+#              que funciona nas três fontes: CNPJ no checklist e nos contratos;
+#              no PNCP, CNPJ ou vínculo aprovado (orgao_vinculos), porque quem
+#              publica nem sempre é quem compra.
 #   cliente    parte do nome, sem acento/caixa ("paraiba", "ebserh").
 #   de / ate   período de ABERTURA do checklist (funil e DL sem venda).
 #
@@ -205,6 +209,7 @@ async def kpi_religar(current_user: dict = Depends(require_admin), backend=Depen
 from app.filtros import aplicar_filtro_consultor  # noqa: E402
 from app.mapa import get_consultor_clientes, get_mapa_consultores  # noqa: E402
 from app.utils.normalize import norm, norm_series  # noqa: E402
+import pandas as pd  # noqa: E402
 
 #: Folga para o item virar nota: o funil só olha aberturas até hoje − 90 dias
 #: (o estudo de 23/10/2026 usou jul/26 pelo mesmo motivo).
@@ -229,24 +234,120 @@ def _lista(txt):
     return [x.strip().upper() for x in str(txt or "").split(",") if x.strip()] or None
 
 
-def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=None):
-    """Monta `filtrar(df, col_uf, col_cliente, col_reg)` para os serviços."""
+def _dig(x) -> str:
+    return "".join(ch for ch in str(x or "") if ch.isdigit())
+
+
+def _vinculos_orgao(db):
+    """Vínculos APROVADOS cliente → publicador (ver memória "cegueira do CNPJ
+    publicador"): {cnpj_cliente: {"cnpjs": {...}, "uasgs": {(ancora, uasg), ...}}}."""
+    out: dict[str, dict] = {}
+    conn = db.get_connection()
+    try:
+        try:
+            linhas = conn.execute("""SELECT cnpj_alvo, tipo, valor, ancora_cnpj FROM orgao_vinculos
+                                     WHERE status='aprovado' AND ativo=1""").fetchall()
+        except Exception:  # noqa: BLE001 — banco sem a tabela
+            linhas = []
+    finally:
+        conn.close()
+    for alvo, tipo, valor, ancora in linhas:
+        d = out.setdefault(_dig(alvo), {"cnpjs": set(), "uasgs": set()})
+        if tipo == "cnpj":
+            d["cnpjs"].add(_dig(valor))
+        elif tipo == "uasg":
+            d["uasgs"].add((_dig(ancora), _dig(valor).lstrip("0")))
+    return out
+
+
+def _cnpjs_por_nome(db, v) -> dict:
+    """nome normalizado → CNPJs, do checklist e dos contratos. Serve para levar
+    os clientes exclusivos de um consultor (cadastrados por NOME) ao CNPJ — e daí
+    ao PNCP, onde o órgão publica com outro nome."""
+    mapa: dict[str, set] = {}
+    if not v.empty and "cnpj" in v.columns:
+        for nome, cn in v[["cliente", "cnpj"]].drop_duplicates().itertuples(index=False):
+            if _dig(cn):
+                mapa.setdefault(norm(nome), set()).add(_dig(cn))
+    conn = db.get_connection()
+    try:
+        try:
+            for nome, cn in conn.execute("SELECT DISTINCT orgao, cnpj FROM contratos"):
+                if _dig(cn):
+                    mapa.setdefault(norm(nome), set()).add(_dig(cn))
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        conn.close()
+    return mapa
+
+
+def _casa_clientes(df, col_cnpj, col_uasg, cnpjs: set, vinculos: dict):
+    """Máscara: a linha é de um dos `cnpjs` — pelo próprio CNPJ ou por um
+    vínculo aprovado (CNPJ publicador, ou UASG + CNPJ âncora)."""
+    if not cnpjs or col_cnpj is None or col_cnpj not in df.columns:
+        return pd.Series(False, index=df.index)
+    cn = df[col_cnpj].map(_dig)
+    pub_cnpjs, pares, uasgs_soltas = set(cnpjs), set(), set()
+    for c in cnpjs:
+        vv = vinculos.get(c)
+        if vv:
+            pub_cnpjs |= vv["cnpjs"]
+            for anc, u in vv["uasgs"]:
+                (pares.add((anc, u)) if anc else uasgs_soltas.add(u))
+    m = cn.isin(pub_cnpjs)
+    if (pares or uasgs_soltas) and col_uasg and col_uasg in df.columns:
+        ua = df[col_uasg].map(lambda x: _dig(x).lstrip("0"))
+        m = m | ua.isin(uasgs_soltas) | pd.Series([(a, b) in pares for a, b in zip(cn, ua)], index=df.index)
+    return m
+
+
+def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=None, clientes=None, db=None):
+    """Monta `filtrar(df, col_uf, col_cliente, col_reg, col_cnpj, col_uasg)`.
+
+    `clientes` = CNPJs (lista "a,b") — o filtro de cliente que funciona nas três
+    fontes: checklist e contratos pelo CNPJ; PNCP pelo CNPJ ou pelo vínculo
+    aprovado (caso da ROBERTA: o DLOG compra, o Ministério publica pela UASG
+    250005). `cliente` (texto) continua valendo como "nome contém".
+    """
     ufs_user = get_user_ufs(current_user)
     ufs_sel = _lista(ufs)
     ufs_reg = _ufs_da_regional(v, regional)
-    consultor = (consultor or "").strip()
-    if consultor.upper() == "TODOS":
+    consultor = (consultor or "").strip().upper()
+    if consultor == "TODOS":
         consultor = ""
     alvo_cli = norm(cliente) if cliente and str(cliente).strip() else ""
+    cnpjs_sel = {_dig(c) for c in str(clientes or "").split(",") if _dig(c)}
+    precisa_cnpj = bool(cnpjs_sel) or bool(consultor)
+    vinculos = _vinculos_orgao(db) if (db is not None and precisa_cnpj) else {}
+    # Clientes exclusivos (por nome no cadastro) → CNPJ
+    cnpjs_cons, cnpjs_outros = set(), set()
+    if consultor and db is not None:
+        excl = get_consultor_clientes()
+        if any(excl.values()):
+            por_nome = _cnpjs_por_nome(db, v)
+            for nome_cons, lst in excl.items():
+                alvo = set().union(*[por_nome.get(norm(x), set()) for x in lst]) if lst else set()
+                (cnpjs_cons.update(alvo) if nome_cons.upper() == consultor else cnpjs_outros.update(alvo))
+            cnpjs_outros -= cnpjs_cons
 
-    def filtrar(df, col_uf, col_cliente, col_reg=None):
+    def filtrar(df, col_uf, col_cliente, col_reg=None, col_cnpj=None, col_uasg=None):
         if df is None or df.empty:
             return df
         uf = df[col_uf].astype(str).str.upper().str.strip()
         if ufs_user is not None:
             df, uf = df[uf.isin(set(ufs_user))], uf[uf.isin(set(ufs_user))]
         if consultor:
-            df = aplicar_filtro_consultor(df, consultor, col_uf=col_uf, col_cliente=col_cliente)
+            pelo_nome = aplicar_filtro_consultor(df, consultor, col_uf=col_uf, col_cliente=col_cliente)
+            if col_cnpj and (cnpjs_cons or cnpjs_outros):
+                # Mesma regra, também pelo CNPJ: o cliente exclusivo entra em
+                # qualquer UF; o de outro consultor sai, mesmo com outro nome.
+                m_cons = _casa_clientes(df, col_cnpj, col_uasg, cnpjs_cons, vinculos)
+                m_out = _casa_clientes(df, col_cnpj, col_uasg, cnpjs_outros, vinculos)
+                keep = (df.index.isin(pelo_nome.index) & ~(m_out & ~m_cons)) | m_cons
+                df = df[keep]
+            else:
+                df = pelo_nome
             uf = df[col_uf].astype(str).str.upper().str.strip()
         if regional:
             if col_reg and col_reg in df.columns:
@@ -255,14 +356,17 @@ def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=No
                 m = uf.isin(set(ufs_reg or []))
             df, uf = df[m], uf[m]
         if ufs_sel:
-            m = uf.isin(set(ufs_sel))
-            df = df[m]
+            df = df[uf.isin(set(ufs_sel))]
+        if cnpjs_sel:
+            if not col_cnpj or col_cnpj not in df.columns:
+                return df.iloc[:0]   # sem como identificar o cliente: fail-closed
+            df = df[_casa_clientes(df, col_cnpj, col_uasg, cnpjs_sel, vinculos)]
         if alvo_cli and not df.empty:
             df = df[norm_series(df[col_cliente]).str.contains(alvo_cli, regex=False)]
         return df
 
     filtrar.descricao = {"consultor": consultor or None, "regional": regional or None,
-                         "ufs": ufs_sel, "cliente": cliente or None,
+                         "ufs": ufs_sel, "cliente": cliente or None, "clientes": sorted(cnpjs_sel) or None,
                          "ufs_da_regional": ufs_reg, "setor_do_usuario": ufs_user}
     return filtrar
 
@@ -278,40 +382,50 @@ def kpi_opcoes(current_user: dict = Depends(get_current_user), backend=Depends(g
     v = _vinculos(backend.db)
     if v.empty:
         return {"consultores": [], "regionais": [], "ufs": [], "clientes": []}
-    f = _filtro(current_user, v)
-    vv = f(v, "uf", "cliente", "regional")
+    f = _filtro(current_user, v, db=backend.db)
+    vv = f(v, "uf", "cliente", "regional", col_cnpj="cnpj")
     mapa = get_mapa_consultores()
     clientes_exclusivos = get_consultor_clientes()
     ufs_vis = set(vv.uf.dropna().astype(str).str.upper())
     consultores = [{"nome": n, "ufs": sorted(u), "clientes_exclusivos": len(clientes_exclusivos.get(n, []))}
                    for n, u in sorted(mapa.items())
                    if (set(u) & ufs_vis) or clientes_exclusivos.get(n)]
-    cli = (vv.groupby(["cliente", "uf"]).size().reset_index(name="n")
-             .sort_values("n", ascending=False).head(3000))
+    # Clientes identificados pelo CNPJ (o nome varia entre fontes): o nome mais
+    # usado no checklist, as UFs e quantos itens.
+    vv = vv.assign(cnpj=vv.cnpj.map(_dig))
+    vv = vv[vv.cnpj != ""]
+    g = vv.groupby("cnpj")
+    clientes = (pd.DataFrame({
+        "nome": g.cliente.agg(lambda s: s.value_counts().index[0]),
+        "nomes": g.cliente.agg(lambda s: sorted(set(s))[:4]),
+        "uf": g.uf.agg(lambda s: ", ".join(sorted(set(s)))),
+        "itens": g.size()}).reset_index().sort_values("itens", ascending=False))
     return {
         "consultores": consultores,
         "regionais": sorted(r for r in vv.regional.dropna().astype(str).unique() if r),
         "ufs": sorted(ufs_vis),
-        "clientes": [{"cliente": c, "uf": u, "itens": int(n)} for c, u, n in cli.itertuples(index=False)],
+        "clientes": [{"cnpj": r.cnpj, "nome": r.nome, "nomes": r.nomes, "uf": r.uf, "itens": int(r.itens)}
+                     for r in clientes.itertuples(index=False)],
     }
 
 
-def _base(backend, current_user, regional, consultor, ufs, cliente):
+def _base(backend, current_user, regional, consultor, ufs, cliente, clientes=None):
     db = backend.db
     v = _vinculos(db)
-    return db, v, _filtro(current_user, v, regional, consultor, ufs, cliente)
+    return db, v, _filtro(current_user, v, regional, consultor, ufs, cliente, clientes, db=db)
 
 
 @router.get("/painel")
 def kpi_painel(regional: str | None = Query(None), consultor: str | None = Query(None),
                ufs: str | None = Query(None), cliente: str | None = Query(None),
+               clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
                de: str = Query("2025-01-01"), ate: str | None = Query(None),
                current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     ate = _ate(ate)
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
     if v.empty:
         return {"vazio": True}
-    vf = f(v, "uf", "cliente", "regional")
+    vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj")
     dl = L.funil(vf, de=de, ate=ate, grupo="Dispensa", por=None)
     # Ganho→venda por modalidade: referência de TODAS as regionais (só o setor do usuário).
     modal = L.funil(v, de=de, ate=ate, por="grupo", ufs=get_user_ufs(current_user))
@@ -326,6 +440,7 @@ def kpi_painel(regional: str | None = Query(None), consultor: str | None = Query
         "dl_sem_venda": {"total": sem_venda["total"], "valor_total": sem_venda["valor_total"],
                          "com_motivo": sem_venda["com_motivo"]},
         "nao_captados": {"total": nc_todos["total"], "abertos": nc_todos["abertos"], "top_abertos": nc["itens"],
+                         "edital_sem_o_item": int((nc_todos.get("contagem") or {}).get("edital_sem_o_item", 0)),
                          "calculado_em": nc_todos.get("calculado_em")},
         "saldo": {"total": saldo["total"], "saldo_total": saldo["saldo_total"],
                   "saldo_sem_nota": saldo["saldo_sem_nota"]},
@@ -339,14 +454,15 @@ def kpi_painel(regional: str | None = Query(None), consultor: str | None = Query
 @router.get("/dispensas")
 def kpi_dispensas(regional: str | None = Query(None), consultor: str | None = Query(None),
                   ufs: str | None = Query(None), cliente: str | None = Query(None),
+               clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
                   de: str = Query("2025-01-01"), ate: str | None = Query(None),
                   por: str = Query("uf", pattern="^(uf|regional|cliente|modalidade|status_checklist)$"),
                   current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     ate = _ate(ate)
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
     if v.empty:
         return {"vazio": True}
-    vf = f(v, "uf", "cliente", "regional")
+    vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj")
     return {"por_uf": L.funil(vf, de=de, ate=ate, grupo="Dispensa", por=por, por_limite=300),
             "sem_venda": P.dl_sem_venda(db, v, de=de, filtrar=f), "filtros": f.descricao}
 
@@ -375,11 +491,12 @@ def kpi_motivo_apagar(chave: str, current_user: dict = Depends(get_current_user)
 @router.get("/nao_captados")
 def kpi_nao_captados(regional: str | None = Query(None), consultor: str | None = Query(None),
                      ufs: str | None = Query(None), cliente: str | None = Query(None),
+               clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
                      somente_abertos: bool = Query(False),
                      classe: str = Query("nao_captado", pattern="^(nao_captado|edital_sem_o_item|data_remarcada|captado)$"),
                      incluir_decididos: bool = Query(False), limite: int = Query(500, ge=1, le=5000),
                      current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
     return NC.listar(_nc(db), somente_abertos=somente_abertos, classe=classe,
                      incluir_decididos=incluir_decididos, limite=limite, filtrar=f)
 
@@ -402,7 +519,8 @@ def kpi_nc_decisao(body: DecisaoIn, current_user: dict = Depends(get_current_use
 @router.get("/saldo_a_vencer")
 def kpi_saldo(regional: str | None = Query(None), consultor: str | None = Query(None),
               ufs: str | None = Query(None), cliente: str | None = Query(None),
+               clientes: str | None = Query(None, description="CNPJs separados por vírgula"),
               dias: int = Query(90, ge=1, le=365),
               current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente)
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
     return P.saldo_a_vencer(db, dias=dias, filtrar=f)

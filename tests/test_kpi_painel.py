@@ -74,10 +74,11 @@ def test_motivo_valida_e_sobrescreve(db):
 def test_saldo_a_vencer_janela_e_valor(db):
     hoje = date(2026, 10, 26)
     d = lambda n: (hoje + timedelta(days=n)).isoformat() + " 00:00:00"
-    _exec(db, """CREATE TABLE contratos (id INTEGER PRIMARY KEY, contrato TEXT, orgao TEXT, uf_cliente TEXT,
+    _exec(db, """CREATE TABLE contratos (id INTEGER PRIMARY KEY, contrato TEXT, cnpj TEXT, orgao TEXT, uf_cliente TEXT,
                  regional TEXT, descricao TEXT, laboratorio TEXT, modalidade TEXT, vigencia TEXT,
                  data_contrato TEXT, qtd_contratada REAL, faturado REAL, saldo REAL, valor_unt REAL)""",
-          ("INSERT INTO contratos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+          ("INSERT INTO contratos (id, contrato, orgao, uf_cliente, regional, descricao, laboratorio, modalidade, "
+           "vigencia, data_contrato, qtd_contratada, faturado, saldo, valor_unt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
               (1, "A", "SES", "PB", "", "X", "", "", d(3), "2025-05-01", 10, 2, 8, 100.0),
               (2, "B", "SES", "PB", "", "Y", "", "", d(40), "2026-01-01", 5, 0, 5, 10.0),
               (3, "C", "SES", "PB", "", "Z", "", "", d(120), "2026-01-01", 5, 0, 5, 10.0),   # fora da janela
@@ -95,8 +96,9 @@ def test_saldo_a_vencer_janela_e_valor(db):
 
 def _checklist(db, linhas):
     _exec(db, """CREATE TABLE kpi_checklist (codigo TEXT, id_erp TEXT, cliente TEXT, uf TEXT,
-                 regional TEXT, data_abertura TEXT, status_checklist TEXT, ativo INTEGER)""",
-          ("INSERT INTO kpi_checklist VALUES (?,?,?,?,?,?,?,1)", linhas))
+                 regional TEXT, data_abertura TEXT, status_checklist TEXT, ativo INTEGER, cnpj_dig TEXT)""",
+          ("INSERT INTO kpi_checklist (codigo, id_erp, cliente, uf, regional, data_abertura, status_checklist, ativo) "
+           "VALUES (?,?,?,?,?,?,?,1)", linhas))
 
 
 def test_titulos_vencidos_liga_por_codigo_e_depois_por_nome(db):
@@ -286,3 +288,66 @@ def test_rota_opcoes_registrada():
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
     from app.main import app
     assert "/api/kpi/opcoes" in app.openapi()["paths"]
+
+
+
+# ── Cliente por CNPJ (caso ROBERTA, 26/10/2026) ─────────────────────────────
+
+DLOG = "00394544000851"          # Departamento de Logística — quem COMPRA
+MINISTERIO = "00394544000185"    # Ministério da Saúde — quem PUBLICA no PNCP
+
+
+def _db_vinculo(db):
+    _exec(db, """CREATE TABLE orgao_vinculos (cnpj_alvo TEXT, tipo TEXT, valor TEXT, ancora_cnpj TEXT,
+                 status TEXT, ativo INTEGER)""",
+          ("INSERT INTO orgao_vinculos VALUES (?,?,?,?,?,?)", [
+              (DLOG, "uasg", "250005", MINISTERIO, "aprovado", 1),
+              (DLOG, "uasg", "999999", MINISTERIO, "rejeitado", 1)]),
+          "CREATE TABLE contratos (orgao TEXT, cnpj TEXT)",
+          ("INSERT INTO contratos VALUES (?,?)", [("DEPART DE LOGIS ESPLANADA DO MINIST", "00.394.544/0008-51")]))
+
+
+PNCP_DF = pd.DataFrame([
+    {"uf": "DF", "orgao": "MINISTERIO DA SAUDE", "cnpj_orgao": MINISTERIO, "uasg": "250005"},   # DLOG pelo vínculo
+    {"uf": "DF", "orgao": "MINISTERIO DA SAUDE", "cnpj_orgao": MINISTERIO, "uasg": "999999"},   # vínculo rejeitado
+    {"uf": "DF", "orgao": "MINISTERIO DA SAUDE", "cnpj_orgao": MINISTERIO, "uasg": "250110"},   # outra UASG
+    {"uf": "PB", "orgao": "DLOG DIRETO", "cnpj_orgao": "00.394.544/0008-51", "uasg": ""},       # o próprio CNPJ
+    {"uf": "PB", "orgao": "SES PB", "cnpj_orgao": "08778268000160", "uasg": "925001"},
+])
+V_CNPJ = pd.DataFrame([
+    {"uf": "DF", "regional": "DLOG - ROBERTA", "cliente": "DEPART DE LOGIS ESPLANADA DO MINIST", "cnpj": DLOG},
+    {"uf": "PB", "regional": "NE - LUIZ", "cliente": "SES PB", "cnpj": "08778268000160"},
+])
+
+
+def test_cliente_por_cnpj_chega_ao_pncp_pelo_vinculo(db, monkeypatch):
+    R = _rotas_kpi(monkeypatch, {}, {})
+    _db_vinculo(db)
+    f = R._filtro({"role": "admin"}, V_CNPJ, clientes="00.394.544/0008-51", db=db)
+    assert list(f(PNCP_DF, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg").uasg) == ["250005", ""]
+    assert list(f(V_CNPJ, "uf", "cliente", "regional", col_cnpj="cnpj").cnpj) == [DLOG]
+    # sem coluna de CNPJ não dá para afirmar o cliente: vazio, não "tudo"
+    assert f(PNCP_DF.drop(columns=["cnpj_orgao"]), "uf", "orgao", None).empty
+
+
+def test_consultor_de_clientes_exclusivos_chega_ao_pncp(db, monkeypatch):
+    """ROBERTA não tem UF, só o DLOG (por nome). No PNCP o publicador é o
+    Ministério — o nome não casa; o CNPJ + vínculo casa. E o DLOG sai do LUIZ."""
+    R = _rotas_kpi(monkeypatch, {"LUIZ": ["PB", "DF"], "ROBERTA": []},
+                   {"ROBERTA": ["DEPART DE LOGIS ESPLANADA DO MINIST"]})
+    monkeypatch.setattr(R, "get_consultor_clientes", lambda: {"ROBERTA": ["DEPART DE LOGIS ESPLANADA DO MINIST"]})
+    _db_vinculo(db)
+    rob = R._filtro({"role": "admin"}, V_CNPJ, consultor="roberta", db=db)
+    assert sorted(rob(PNCP_DF, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg").uasg) == ["", "250005"]
+    luiz = R._filtro({"role": "admin"}, V_CNPJ, consultor="LUIZ", db=db)
+    assert sorted(luiz(PNCP_DF, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg").uasg) == ["250110", "925001", "999999"]
+
+
+def test_opcoes_lista_clientes_por_cnpj(db, monkeypatch):
+    R = _rotas_kpi(monkeypatch, {}, {})
+    monkeypatch.setattr(R, "_vinculos", lambda _db: pd.concat([V_CNPJ, V_CNPJ.iloc[[0]]], ignore_index=True))
+    class B: pass
+    b = B(); b.db = db
+    o = R.kpi_opcoes(current_user={"role": "admin"}, backend=b)
+    assert o["clientes"][0] == {"cnpj": DLOG, "nome": "DEPART DE LOGIS ESPLANADA DO MINIST",
+                                "nomes": ["DEPART DE LOGIS ESPLANADA DO MINIST"], "uf": "DF", "itens": 2}

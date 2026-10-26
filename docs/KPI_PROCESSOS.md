@@ -176,10 +176,35 @@ recebem; `GET /api/kpi/opcoes` dá os valores dos seletores.
 
 Conferência: consultor LUIZ = regional NE - LUIZ (404 itens, 23,8%); ROBERTA (só clientes
 exclusivos, sem UF) = DLOG do estudo (389 itens, 25,4%) — os 577 itens do checklist e 762
-contratos casam pelo nome exato do cliente. **Limite:** no PNCP o órgão publica com outro nome
-("Ministério da Saúde"), então consultor só-de-clientes fica com 0 não captados.
+contratos casam pelo nome exato do cliente. (O limite do PNCP — órgão publica com outro nome —
+foi resolvido pelo cliente via CNPJ, seção abaixo.)
 Testes: `test_filtro_consultor_usa_a_regra_do_sistema`, `test_filtro_regional_uf_cliente_e_setor`,
 `test_filtro_regional_sem_coluna_vira_ufs`, `test_rota_opcoes_registrada`.
+
+## Cliente pelo CNPJ (26/10/2026)
+Pedido do Luiz depois do caso ROBERTA: "precisamos ter filtro por cliente". O nome do mesmo
+cliente muda entre fontes — ERP "DEPART DE LOGIS ESPLANADA DO MINIST", PNCP "MINISTERIO DA
+SAUDE" — então o filtro de cliente é pelo **CNPJ** (`clientes=` na API, vários de uma vez):
+
+- checklist e contratos: CNPJ do cliente;
+- PNCP: CNPJ do órgão publicador **ou** vínculo aprovado em `orgao_vinculos` (tipo `cnpj`, ou
+  tipo `uasg` com o CNPJ âncora). O DLOG (00.394.544/0008-51) chega ao PNCP pela UASG 250005 do
+  Ministério (00.394.544/0001-85). Vínculo rejeitado ou sugerido não conta;
+- sem coluna de CNPJ na fonte → vazio (fail-closed), nunca "tudo".
+
+O **consultor** de clientes exclusivos também passou a usar o CNPJ: os nomes do cadastro viram
+CNPJs (pelos nomes do checklist e dos contratos) e daí seguem a mesma regra no PNCP — o cliente
+exclusivo entra para o dono e sai dos outros, mesmo com outro nome.
+
+Tela: o campo **Cliente** busca por nome ou CNPJ; escolher vira etiqueta (CNPJ); Enter sem
+escolher = "nome contém" (o filtro de texto continua). `GET /api/kpi/opcoes` lista os 970
+clientes do checklist por CNPJ (nome mais usado, UFs, itens).
+
+Conferência (dados de 26/10): DLOG tem 65 contratações no PNCP pelo CNPJ/vínculo — 34
+captadas, 1 com data remarcada, **30 editais captados sem o item**, 0 não captadas. O zero é
+real; o sinal útil para a ROBERTA é o "sem o item", que agora aparece no card da Visão geral.
+Testes: `test_cliente_por_cnpj_chega_ao_pncp_pelo_vinculo`,
+`test_consultor_de_clientes_exclusivos_chega_ao_pncp`, `test_opcoes_lista_clientes_por_cnpj`.
 
 ## Próximas fases
 5. Conferência ao vivo no PNCP pelo nº do processo (o estudo confirmou 96% da amostra) e

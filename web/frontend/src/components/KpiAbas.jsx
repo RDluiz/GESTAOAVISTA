@@ -80,7 +80,7 @@ function Card({ rotulo, valor, detalhe, tom }) {
 
 function Barra({ rotulo, valor, pct, largura, cor = '#0284c7' }) {
   return (
-    <div className="grid items-center gap-3" style={{ gridTemplateColumns: 'minmax(120px, 160px) 1fr 90px' }}>
+    <div className="grid items-center gap-3" style={{ gridTemplateColumns: 'minmax(120px, 160px) 1fr 120px' }}>
       <span className="text-sm text-gray-700">{rotulo}</span>
       <div className="h-3.5 bg-gray-100 rounded"><div className="h-3.5 rounded" style={{ width: `${Math.max(0, Math.min(100, largura))}%`, background: cor }} /></div>
       <span className="text-sm text-right tabular-nums"><b>{valor}</b>{pct ? <span className="text-gray-500"> · {pct}</span> : null}</span>
@@ -92,7 +92,7 @@ const pctDe = (a, b) => (b ? (a * 100) / b : 0)
 
 // ═══ Filtros (consultor, regional, UF, cliente, período) ═══════════════════
 
-export const FILTROS_VAZIOS = { consultor: '', regional: '', ufs: [], cliente: '', de: '', ate: '' }
+export const FILTROS_VAZIOS = { consultor: '', regional: '', ufs: [], clientes: [], cliente: '', de: '', ate: '' }
 
 /** Filtros da tela → parâmetros da API (vazios ficam de fora). */
 export function paramsDe(f) {
@@ -100,6 +100,7 @@ export function paramsDe(f) {
   if (f.consultor) p.consultor = f.consultor
   if (f.regional) p.regional = f.regional
   if (f.ufs?.length) p.ufs = f.ufs.join(',')
+  if (f.clientes?.length) p.clientes = f.clientes.join(',')
   if (f.cliente?.trim()) p.cliente = f.cliente.trim()
   if (f.de) p.de = f.de
   if (f.ate) p.ate = f.ate
@@ -136,23 +137,92 @@ function SeletorUfs({ opcoes, valor, mudar }) {
   )
 }
 
+const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const fmtCnpj = (c) => (c && c.length === 14 ? `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}` : c || '')
+
+/**
+ * Cliente pelo CNPJ. O nome do mesmo cliente muda entre o ERP, o checklist e o
+ * PNCP ("DEPART DE LOGIS ESPLANADA DO MINIST" × "MINISTERIO DA SAUDE"); o CNPJ
+ * não — e no PNCP o backend ainda segue os vínculos aprovados (UASG/CNPJ
+ * publicador). Enter sem escolher da lista = "nome contém" (texto livre).
+ */
+function SeletorClientes({ opcoes, filtros, mudar }) {
+  const [txt, setTxt] = useState('')
+  const [aberto, setAberto] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    const fora = (e) => { if (ref.current && !ref.current.contains(e.target)) setAberto(false) }
+    document.addEventListener('mousedown', fora)
+    return () => document.removeEventListener('mousedown', fora)
+  }, [])
+  const sugestoes = useMemo(() => {
+    const q = semAcento(txt).trim(), qd = txt.replace(/\D/g, '')
+    let l = (opcoes?.clientes || []).filter(c => !filtros.clientes.includes(c.cnpj))
+    if (filtros.ufs.length) l = l.filter(c => c.uf.split(', ').some(u => filtros.ufs.includes(u)))
+    if (q) l = l.filter(c => [c.nome, ...(c.nomes || [])].some(n => semAcento(n).includes(q)) || (qd.length >= 3 && c.cnpj.includes(qd)))
+    return l.slice(0, 40)
+  }, [txt, opcoes, filtros.clientes, filtros.ufs])
+  const add = (cnpj) => { mudar({ ...filtros, clientes: [...filtros.clientes, cnpj] }); setTxt(''); setAberto(false) }
+  const texto = () => { if (txt.trim()) { mudar({ ...filtros, cliente: txt.trim() }); setTxt(''); setAberto(false) } }
+  return (
+    <div className="relative" ref={ref}>
+      <input value={txt} onChange={e => { setTxt(e.target.value); setAberto(true) }} onFocus={() => setAberto(true)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); texto() } if (e.key === 'Escape') setAberto(false) }}
+        placeholder="nome ou CNPJ" aria-label="Cliente" className="h-10 w-60 rounded-lg border border-gray-300 bg-white text-sm px-2" />
+      {aberto && (
+        <div className="absolute z-30 mt-1 w-[420px] max-w-[90vw] max-h-80 overflow-auto bg-white border border-gray-200 rounded-xl shadow-lg py-1">
+          {txt.trim() && (
+            <button type="button" onClick={texto} className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50 border-b border-gray-100">
+              Nome contém "<b>{txt.trim()}</b>" <span className="text-xs text-gray-500">(Enter)</span>
+            </button>
+          )}
+          {sugestoes.map(c => (
+            <button key={c.cnpj} type="button" onClick={() => add(c.cnpj)} className="w-full text-left px-3 py-2 hover:bg-sky-50">
+              <div className="text-sm text-gray-900">{c.nome}</div>
+              <div className="text-xs text-gray-500">{c.uf} · CNPJ {fmtCnpj(c.cnpj)} · {Number(c.itens).toLocaleString('pt-BR')} itens no checklist</div>
+            </button>
+          ))}
+          {sugestoes.length === 0 && !txt.trim() && <div className="px-3 py-2 text-sm text-gray-500">Digite parte do nome ou do CNPJ.</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ChipsClientes({ opcoes, filtros, mudar }) {
+  const porCnpj = Object.fromEntries((opcoes?.clientes || []).map(c => [c.cnpj, c]))
+  if (!filtros.clientes.length && !filtros.cliente) return null
+  return (
+    <div className="flex flex-wrap gap-1.5 items-center">
+      <span className="text-xs text-gray-600">Clientes:</span>
+      {filtros.clientes.map(cn => (
+        <span key={cn} className="inline-flex items-center gap-1 pl-2.5 pr-1 h-7 rounded-full bg-sky-100 text-sky-900 text-xs font-semibold">
+          {porCnpj[cn]?.nome || fmtCnpj(cn)} <span className="font-normal text-sky-800">{porCnpj[cn]?.uf}</span>
+          <button type="button" aria-label="Tirar cliente" onClick={() => mudar({ ...filtros, clientes: filtros.clientes.filter(c => c !== cn) })}
+            className="w-5 h-5 rounded-full hover:bg-sky-200 flex items-center justify-center"><X size={12} /></button>
+        </span>
+      ))}
+      {filtros.cliente && (
+        <span className="inline-flex items-center gap-1 pl-2.5 pr-1 h-7 rounded-full bg-gray-100 text-gray-800 text-xs font-semibold">
+          nome contém "{filtros.cliente}"
+          <button type="button" aria-label="Tirar texto" onClick={() => mudar({ ...filtros, cliente: '' })}
+            className="w-5 h-5 rounded-full hover:bg-gray-200 flex items-center justify-center"><X size={12} /></button>
+        </span>
+      )}
+    </div>
+  )
+}
+
 /**
  * Barra de filtros comum a todas as abas. O consultor começa no consultor
  * escolhido no menu lateral; quem tem setor fixo não troca (o backend aplica o
  * setor de qualquer jeito — filtro de tela só estreita).
  */
 export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
-  const [cliente, setCliente] = useState(filtros.cliente || '')
-  useEffect(() => { setCliente(filtros.cliente || '') }, [filtros.cliente])
-  useEffect(() => {
-    const t = setTimeout(() => { if ((cliente || '') !== (filtros.cliente || '')) mudar({ ...filtros, cliente }) }, 600)
-    return () => clearTimeout(t)
-  }, [cliente]) // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (e) => mudar({ ...filtros, [k]: e.target.value })
   const consultorSel = opcoes?.consultores?.find(c => c.nome === filtros.consultor)
-  const clientesSug = useMemo(() => (opcoes?.clientes || [])
-    .filter(c => !filtros.ufs.length || filtros.ufs.includes(c.uf)).slice(0, 400), [opcoes, filtros.ufs])
-  const ativos = ['consultor', 'regional', 'cliente', 'de', 'ate'].filter(k => filtros[k]).length + (filtros.ufs.length ? 1 : 0)
+  const ativos = ['consultor', 'regional', 'cliente', 'de', 'ate'].filter(k => filtros[k]).length
+    + (filtros.ufs.length ? 1 : 0) + (filtros.clientes.length ? 1 : 0)
   const campo = 'h-10 rounded-lg border border-gray-300 bg-white text-sm px-2'
   const rotulo = 'flex flex-col gap-1 text-xs font-semibold text-gray-600'
   return (
@@ -173,11 +243,7 @@ export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
           </select>
         </label>
         <div className={rotulo}>UF<SeletorUfs opcoes={opcoes?.ufs || []} valor={filtros.ufs} mudar={(ufs) => mudar({ ...filtros, ufs })} /></div>
-        <label className={rotulo}>Cliente / órgão
-          <input list="kpi-clientes" value={cliente} onChange={e => setCliente(e.target.value)} placeholder="parte do nome"
-            className={`${campo} w-52`} />
-          <datalist id="kpi-clientes">{clientesSug.map(c => <option key={`${c.cliente}|${c.uf}`} value={c.cliente}>{c.uf}</option>)}</datalist>
-        </label>
+        <div className={rotulo}>Cliente<SeletorClientes opcoes={opcoes} filtros={filtros} mudar={mudar} /></div>
         <div className={rotulo}>Abertura do checklist
           <span className="flex items-center gap-1.5">
             <input type="date" aria-label="Abertura de" value={filtros.de} onChange={set('de')} className={`${campo} w-[150px]`} />
@@ -186,10 +252,14 @@ export function BarraFiltros({ opcoes, filtros, mudar, setorFixo }) {
           </span>
         </div>
         {ativos > 0 && (
-          <button type="button" onClick={() => { setCliente(''); mudar({ ...FILTROS_VAZIOS, consultor: setorFixo || '' }) }}
+          <button type="button" onClick={() => mudar({ ...FILTROS_VAZIOS, consultor: setorFixo || '' })}
             className="h-10 px-3 rounded-lg text-sm text-gray-700 hover:bg-gray-100 inline-flex items-center gap-1"><X size={14} /> Limpar</button>
         )}
       </div>
+      <ChipsClientes opcoes={opcoes} filtros={filtros} mudar={mudar} />
+      {filtros.clientes.length > 0 && (
+        <p className="text-xs text-gray-600">Cliente pelo CNPJ: vale no checklist, nos contratos e no PNCP — lá também pelos vínculos aprovados em Vínculos PNCP (quem publica nem sempre é quem compra).</p>
+      )}
       {consultorSel && (
         <p className="text-xs text-gray-600">
           {consultorSel.nome}: {consultorSel.ufs.length ? consultorSel.ufs.join(', ') : 'sem UF'}
@@ -224,7 +294,7 @@ export function VisaoGeral({ dados, irPara }) {
         <Card rotulo="DL ganha sem venda" valor={fmtMi(dados.dl_sem_venda?.valor_total)} tom="alerta"
           detalhe={`${fmtInt(dados.dl_sem_venda?.total)} itens com contrato e nenhuma nota · ${fmtInt(dados.dl_sem_venda?.com_motivo)} com motivo`} />
         <Card rotulo="Não captados no PNCP" valor={fmtInt(nc.total)} tom={nc.total ? 'ruim' : undefined}
-          detalhe={`contratações com molécula que já cotamos · ${fmtInt(nc.abertos)} abertas hoje`} />
+          detalhe={`contratações com molécula que já cotamos · ${fmtInt(nc.abertos)} abertas hoje${nc.edital_sem_o_item ? ` · mais ${fmtInt(nc.edital_sem_o_item)} editais captados sem o item` : ''}`} />
         <Card rotulo="Saldo vence em 90 dias" valor={fmtMi(dados.saldo?.saldo_total)}
           detalhe={`${fmtMi(dados.saldo?.saldo_sem_nota)} em itens sem nenhuma nota`} />
       </div>

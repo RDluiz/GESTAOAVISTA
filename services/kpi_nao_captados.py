@@ -99,8 +99,12 @@ def _orgao_casa(cnpj_k, cnpj_e, uasg_e, uasg_obs, tk, te, vinculos) -> str:
 def garantir_tabelas(db) -> None:
     conn = db.get_connection()
     try:
+        # DERIVADA: coluna nova (uasg, 26/10/2026) → recria; o recálculo enche de novo.
+        tem = {r[1] for r in conn.execute(f"PRAGMA main.table_info({TABELA})")}
+        if tem and "uasg" not in tem:
+            conn.execute(f"DROP TABLE main.{TABELA}")
         conn.execute(f"""CREATE TABLE IF NOT EXISTS {TABELA} (
-            numero_controle TEXT PRIMARY KEY, uf TEXT, cnpj_orgao TEXT, orgao TEXT, unidade TEXT,
+            numero_controle TEXT PRIMARY KEY, uf TEXT, cnpj_orgao TEXT, uasg TEXT, orgao TEXT, unidade TEXT,
             modalidade TEXT, titulo TEXT, link TEXT, data_publicacao TEXT, encerramento TEXT,
             moleculas TEXT,              -- moléculas da contratação que já cotamos
             classe TEXT, codigo_checklist TEXT, casou_por TEXT,
@@ -256,7 +260,8 @@ def calcular(pncp, cl, mapa, vin, hoje: str | None = None) -> pd.DataFrame:
                 classe[nc] = c
     agora = datetime.now().isoformat(timespec="seconds")
     out = pd.DataFrame({
-        "numero_controle": E.nc, "uf": E.uf, "cnpj_orgao": E.cnpj, "orgao": E.orgao, "unidade": E.unidade,
+        "numero_controle": E.nc, "uf": E.uf, "cnpj_orgao": E.cnpj, "uasg": E.uasg.map(lambda u: _dig(u) or None),
+        "orgao": E.orgao, "unidade": E.unidade,
         "modalidade": E["mod"], "titulo": E.titulo, "link": E.link,
         "data_publicacao": E.pub_d.dt.strftime("%Y-%m-%d"),
         "encerramento": E.enc_d.dt.strftime("%Y-%m-%d"),
@@ -345,7 +350,7 @@ def listar(db, ufs=None, somente_abertos=False, classe="nao_captado", incluir_de
     if ufs is not None:
         df = df[df.uf.astype(str).str.upper().isin({u.upper() for u in ufs})]
     if filtrar is not None:
-        df = filtrar(df, "uf", "orgao", None)
+        df = filtrar(df, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg")
     if df.empty:
         return {"itens": [], "total": 0, "abertos": 0, "contagem": {}, "decididos": 0, "calculado_em": None}
     contagem = df.classe.value_counts().to_dict()

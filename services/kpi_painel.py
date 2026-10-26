@@ -47,11 +47,12 @@ def _cod(s) -> str:
 
 
 def _filtra(df: pd.DataFrame, ufs, regional=None, col_uf="uf", col_reg="regional",
-            filtrar=None, col_cliente="cliente") -> pd.DataFrame:
+            filtrar=None, col_cliente="cliente", col_cnpj="cnpj") -> pd.DataFrame:
     """Setor (`ufs`), regional e, por fim, os filtros da tela (`filtrar`, montado
     no router: consultor, UF, cliente — ver routers/kpi.py::_filtro)."""
     if filtrar is not None:
-        df = filtrar(df, col_uf, col_cliente, col_reg if col_reg in df.columns else None)
+        df = filtrar(df, col_uf, col_cliente, col_reg if col_reg in df.columns else None,
+                     col_cnpj=col_cnpj if col_cnpj in df.columns else None)
     if ufs is not None:
         df = df[df[col_uf].astype(str).str.upper().isin({u.upper() for u in ufs})]
     if regional and col_reg in df.columns:
@@ -153,7 +154,7 @@ def saldo_a_vencer(db, ufs=None, dias: int = 90, assinados_desde: str = "2025-01
     conn = db.get_connection()
     try:
         df = pd.read_sql_query("""
-            SELECT id, contrato, orgao, uf_cliente AS uf, regional, descricao, laboratorio,
+            SELECT id, contrato, cnpj, orgao, uf_cliente AS uf, regional, descricao, laboratorio,
                    modalidade, substr(vigencia,1,10) AS vigencia, substr(data_contrato,1,10) AS data_contrato,
                    qtd_contratada, faturado, saldo, valor_unt
             FROM contratos
@@ -201,7 +202,7 @@ def titulos_vencidos(db, ufs=None, regional=None, desde: str | None = None,
         except (sqlite3.OperationalError, pd.errors.DatabaseError):
             ina = pd.DataFrame(columns=["cod", "cliente", "uf", "valor", "dias_atraso"])
         cl = pd.read_sql_query("""
-            SELECT codigo, id_erp, cliente, uf, regional, MIN(data_abertura) AS data_abertura,
+            SELECT codigo, id_erp, cliente, cnpj_dig AS cnpj, uf, regional, MIN(data_abertura) AS data_abertura,
                    GROUP_CONCAT(DISTINCT status_checklist) AS status
             FROM kpi_checklist WHERE ativo = 1 AND data_abertura >= ?
             GROUP BY codigo""", conn, params=(desde,))
