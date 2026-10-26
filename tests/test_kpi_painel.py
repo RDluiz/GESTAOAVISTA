@@ -419,3 +419,107 @@ def test_rotas_de_para_registradas():
     from app.main import app
     p = app.openapi()["paths"]
     assert "/api/kpi/produtos_molecula" in p and "/api/kpi/produto_molecula" in p
+
+
+# ── Andamento das DL no PNCP ────────────────────────────────────────────────
+
+from services import kpi_dl_andamento as DLA  # noqa: E402
+
+
+def _dl_k(**kw):
+    b = dict(codigo="500", uf="PB", cnpj_dig="08778268000160", cliente="SES PB", regional="NE - LUIZ",
+             modalidade="DISPENSA DE LICITAÇÃO", cod_edital="25931/2025", cod_processo="0800496-14.2025",
+             data_abertura="2026-03-01", observacoes_internas="", id_item_norm="1287", produto="KEYTRUDA",
+             status_checklist="Proposta")
+    b.update(kw)
+    return b
+
+
+def _dl_p(**kw):
+    b = dict(nc="08778268000160-1-000450/2026", tipo="Edital", origem="", pa="PEMBROLIZUMABE", titulo="",
+             cnpj_orgao="08778268000160", orgao="SES PB", unidade="", uasg="", uf="PB", situacao="Divulgada no PNCP",
+             fornecedor="", status="", preco=None, pub="2026-03-20", link="")
+    b.update(kw)
+    return b
+
+
+RES_DL = pd.DataFrame([{"codigo": "500", "status_item": "Ganho"}, {"codigo": "501", "status_item": "Perdido"}])
+
+
+def _anda(pncp, cl, conf=None):
+    return DLA.calcular(pd.DataFrame(pncp), pd.DataFrame(cl), RES_DL, VIN, MAPA, conf, hoje="2026-10-26").set_index("codigo")
+
+
+def test_etapas_e_vencedor_por_molecula():
+    cl = [_dl_k(), _dl_k(codigo="501", cnpj_dig="11111111000111", cliente="MUNICIPIO X"),
+          _dl_k(codigo="502", data_abertura="2026-10-01")]
+    pncp = [
+        _dl_p(),                                                            # aviso da DL 500
+        _dl_p(nc="E2", tipo="Edital", fornecedor="CM HOSPITALAR", status="CONCORRENTE", pa="CICLOSPORINA",
+              origem="", pub="2026-03-20"),                                 # outra molécula: não decide
+        _dl_p(nc="C1", tipo="Contrato", origem="08778268000160-1-000450/2026", fornecedor="ONCOPROD",
+              status="NOSSO", preco=100.0, pub="2026-04-10"),                # contrato → etapa contrato, nós
+    ]
+    a = _anda(pncp, cl)
+    assert a.loc["500", "etapa"] == "contrato" and a.loc["500", "nosso_venceu"] == 1 and a.loc["500", "preco"] == 100.0
+    assert a.loc["501", "etapa"] == "sem_publicacao"                       # órgão não casa
+    assert a.loc["502", "etapa"] == "sem_publicacao"                       # publicação já foi para a 500
+
+
+def test_uma_publicacao_vai_para_um_checklist_so_o_mais_proximo():
+    cl = [_dl_k(codigo="A", data_abertura="2025-08-15"), _dl_k(codigo="B", data_abertura="2026-03-15")]
+    a = _anda([_dl_p(pub="2026-03-20")], cl)
+    assert a.loc["B", "etapa"] == "aviso" and a.loc["A", "etapa"] == "sem_publicacao"
+
+
+def test_conferencia_nao_confere_veta_o_par_e_confere_marca():
+    cl = [_dl_k()]
+    veto = pd.DataFrame([{"codigo": "500", "numero_controle": "08778268000160-1-000450/2026", "resultado": "nao_confere"}])
+    assert _anda([_dl_p()], cl, veto).loc["500", "etapa"] == "sem_publicacao"
+    ok = veto.assign(resultado="confere")
+    assert _anda([_dl_p()], cl, ok).loc["500", "conferencia"] == "confere"
+
+
+def test_conferir_pelo_processo_no_pncp(db, monkeypatch):
+    DLA.garantir_tabela(db)
+    c = sqlite3.connect(db.p)
+    c.execute(f"INSERT INTO {DLA.TABELA} (codigo, numero_controle, cod_processo, cod_edital) VALUES (?,?,?,?)",
+              ("500", "08778268000160-1-000450/2026", "0800496-14.2025.8.15.7701", "25931/2025"))
+    c.commit(); c.close()
+    monkeypatch.setattr(DLA, "recalcular", lambda db: None)
+    chamadas = []
+
+    class Fake:
+        def __init__(self, resp): self.resp = resp
+        def detalhar_compra(self, cnpj, ano, seq):
+            chamadas.append((cnpj, ano, seq)); return self.resp
+    r = DLA.conferir(db, "500", "luiz", Fake({"processo": "0800496-14.2025.8.15.7701", "numeroCompra": "191"}))
+    assert r["resultado"] == "confere" and chamadas == [("08778268000160", "2026", "450")]
+    r = DLA.conferir(db, "500", "luiz", Fake({"processo": "999", "numeroCompra": "7"}))
+    assert r["resultado"] == "nao_confere"
+    assert DLA.conferir(db, "500", "luiz", Fake({}))["resultado"] == "erro"
+    with pytest.raises(ValueError):
+        DLA.conferir(db, "inexistente", "luiz", Fake({}))
+
+
+def test_listar_resumo_e_divergencia(db):
+    DLA.garantir_tabela(db)
+    linhas = [("1", "PB", "contrato", 1, "Ganho 1", 100), ("2", "PB", "resultado", 0, "Ganho 2", 100),
+              ("3", "PB", "sem_publicacao", None, None, 20), ("4", "PB", "sem_publicacao", None, None, 200)]
+    c = sqlite3.connect(db.p)
+    c.executemany(f"INSERT INTO {DLA.TABELA} (codigo, uf, etapa, nosso_venceu, resultado_nosso, dias_desde_abertura, "
+                  "data_abertura, calculado_em) VALUES (?,?,?,?,?,?,'2026-01-01','2026-10-26T10:00:00')", linhas)
+    c.commit(); c.close()
+    r = DLA.listar(db)
+    assert r["resumo"]["publicadas"] == 2 and r["resumo"]["sem_publicacao_ate_60d"] == 1
+    assert r["resumo"]["divergencia_ganho_x_concorrente"] == 1
+    assert [i["codigo"] for i in DLA.listar(db, etapa="divergencia")["itens"]] == ["2"]
+    assert [i["codigo"] for i in DLA.listar(db, etapa="aguardando")["itens"]] == ["3"]
+
+
+def test_rotas_andamento_registradas():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.main import app
+    p = app.openapi()["paths"]
+    assert "/api/kpi/dl_andamento" in p and "/api/kpi/dl_andamento/conferir" in p

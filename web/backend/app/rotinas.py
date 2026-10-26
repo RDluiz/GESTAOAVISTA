@@ -163,6 +163,8 @@ def kpi_processos(b):
         from services import kpi_ligacao, kpi_nao_captados
         kpi_ligacao.recalcular_se_velho(b.db)
         kpi_nao_captados.recalcular_se_velho(b.db)  # PNCP muda com as varreduras
+        from services import kpi_dl_andamento
+        kpi_dl_andamento.recalcular_se_velho(b.db)
         return None
     from app.routers.kpi import pasta_anexos, limpar_anexos_antigos
     try:

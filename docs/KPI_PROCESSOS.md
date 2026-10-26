@@ -237,6 +237,41 @@ maioria desses editais já tinha checklist do mesmo órgão e data.
 Testes: `test_de_para_catalogo_generico_e_pendente`, `test_de_para_manual_vence_e_sobrevive_ao_recalculo`,
 `test_nao_captados_usa_o_de_para`, `test_rotas_de_para_registradas`.
 
+## Andamento das DL no PNCP (26/10/2026)
+Objetivo original do Luiz: "das DL um status de como está o andamento" — a dispensa muitas
+vezes só é publicada depois da homologação. `services/kpi_dl_andamento.py`, aba **Andamento DL**.
+
+Para cada checklist de dispensa (desde 2025) procura a publicação no **radar do PNCP do
+sistema** (Prospecção, Cruzamentos, Oportunidades — modalidade Dispensa): mesmo órgão (regra dos
+não captados), molécula em comum, publicação de 30 dias antes a **240 dias** depois da abertura.
+Contrato/empenho sobem para a contratação pela `contratacao_origem`. Etapa = a mais avançada:
+contrato › resultado (fornecedor declarado) › aviso › revogada › sem publicação. Vencedor =
+`status` do radar (NOSSO/CONCORRENTE) **só nas linhas da molécula que cotamos** (numa DL de
+vários itens podemos ganhar um e perder outro).
+
+Regras que vieram da medição:
+- **Atribuição única:** cada publicação vai para um checklist só, o mais próximo em data (nº do
+  edital conferindo vem antes). Sem isso, duas DLs de Andradina de ago/25 casavam com a mesma
+  publicação de abr/26.
+- **Janela 240 dias** (era 365): mediana do atraso 4 dias, 90% até 130.
+- **Título não confirma:** 88% das publicações do radar vêm sem título, e a numeração difere
+  ("1889/2025" × "202501889/2025"). Quem confirma é o **nº do processo** — botão **Conferir no
+  PNCP** (`PNCPClient.detalhar_compra`): compara processo (só dígitos, sem zeros) e nº da compra;
+  grava em `kpi_dl_conferencias` (não derivada). "Não confere" veta aquele par para sempre;
+  "confere" fixa o casamento.
+- "Sem publicação no radar" ≠ "não publicada" (silêncio da fonte): até 60 dias é o esperado.
+
+Resultado (planilha de 22/10, banco de 26/10): 2.877 DLs; **454 (15,8%) com publicação no
+radar** — 48 contrato/empenho, 199 resultado, 200 só aviso, 7 revogadas; vencedor na molécula
+cotada: nós 131 × concorrente 107; **71 "ganhamos × PNCP diz outro"** para conferir. NE-Luiz:
+318 DLs, 44 publicadas (13,8%), 12 × 13, 5 divergências.
+**Limite principal:** a cobertura do radar (16%). As DLs vêm de 350 órgãos (26 no NE); uma
+varredura dedicada de dispensas por órgão, na API de consulta do PNCP, é o próximo passo para
+subir a cobertura.
+Testes: `test_etapas_e_vencedor_por_molecula`, `test_uma_publicacao_vai_para_um_checklist_so_o_mais_proximo`,
+`test_conferencia_nao_confere_veta_o_par_e_confere_marca`, `test_conferir_pelo_processo_no_pncp`,
+`test_listar_resumo_e_divergencia`, `test_rotas_andamento_registradas`.
+
 ## Próximas fases
-5. Conferência ao vivo no PNCP pelo nº do processo (o estudo confirmou 96% da amostra) e
-   andamento da DL publicada só depois da homologação.
+5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
+   cobertura do andamento das DL acima dos 16% do radar.

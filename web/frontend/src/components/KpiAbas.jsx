@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, Download, ExternalLink, Filter, X } from 'lucide-react'
 import {
-  apagarKpiMotivo, decidirKpiNaoCaptado, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
+  apagarKpiMotivo, conferirKpiDl, decidirKpiNaoCaptado, getKpiDlAndamento, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
   salvarKpiMotivo, salvarKpiProdutoMolecula,
 } from '../api/kpi'
 import { linhaCSV } from '../utils/format'
@@ -670,5 +670,111 @@ export function SaldoVencer({ filtros }) {
           </table>
         </div>)}
     </Secao>
+  )
+}
+
+
+// ═══ Andamento das DL no PNCP ══════════════════════════════════════════════
+
+const ETAPAS = [
+  ['', 'Todas'], ['contrato', 'Contrato/empenho publicado'], ['resultado', 'Resultado publicado'],
+  ['aviso', 'Só o aviso'], ['revogada', 'Revogada/suspensa'], ['aguardando', 'Sem publicação (até 60 dias)'],
+  ['sem_publicacao', 'Sem publicação no radar (+60 dias)'], ['divergencia', 'Ganhamos × PNCP diz outro'],
+]
+const PILL_ETAPA = {
+  contrato: ['ok', 'Contrato/empenho'], resultado: ['info', 'Resultado'], aviso: ['neutro', 'Aviso'],
+  revogada: ['ruim', 'Revogada'], sem_publicacao: ['alerta', 'Sem publicação no radar'],
+}
+
+function BotaoConferir({ r, feito }) {
+  const [estado, setEstado] = useState('')
+  if (r.conferencia === 'confere') return <Pill tom="ok">Processo confere</Pill>
+  if (!r.numero_controle) return null
+  const ir = () => {
+    setEstado('...')
+    conferirKpiDl(r.codigo).then(x => {
+      if (x.resultado === 'erro') setEstado(x.mensagem)
+      else { setEstado(x.resultado === 'confere' ? 'Confere' : `Não confere (PNCP: proc. ${x.processo_pncp || '—'})`); feito() }
+    }).catch(e => setEstado(e?.response?.data?.detail || e.message))
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <button type="button" disabled={estado === '...'} onClick={ir}
+        className="px-2.5 h-7 rounded border border-gray-300 text-xs hover:bg-gray-50 disabled:opacity-50 whitespace-nowrap">
+        {estado === '...' ? 'Consultando o PNCP...' : 'Conferir no PNCP'}</button>
+      {estado && estado !== '...' && <span className="text-xs text-gray-600 max-w-[200px]">{estado}</span>}
+    </div>
+  )
+}
+
+export function AndamentoDl({ filtros }) {
+  const [etapa, setEtapa] = useState('')
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const params = { ...paramsDe(filtros), ...(etapa ? { etapa } : {}) }
+  const carregar = () => getKpiDlAndamento(params).then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  useEffect(() => { setD(null); setErro(''); carregar() }, [JSON.stringify(filtros), etapa]) // eslint-disable-line react-hooks/exhaustive-deps
+  const r = d?.resumo || {}
+  const c = d?.contagem || {}
+  const conta = { '': r.dispensas, contrato: c.contrato, resultado: c.resultado, aviso: c.aviso, revogada: c.revogada,
+    aguardando: r.sem_publicacao_ate_60d, sem_publicacao: r.sem_publicacao_mais_60d, divergencia: r.divergencia_ganho_x_concorrente }
+  const chip = (on) => `px-3 h-8 rounded-full text-xs font-semibold border ${on ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`
+  const exportar = () => baixarCsv('andamento_dl.csv',
+    ['Cliente', 'UF', 'Edital', 'Processo', 'Abertura', 'Nosso resultado', 'Etapa no PNCP', 'Publicado em', 'Vencedor', 'Nós vencemos', 'Preço', 'Conferência', 'Link'],
+    (d?.itens || []).map(x => [x.cliente, x.uf, x.cod_edital, x.cod_processo, x.data_abertura, x.resultado_nosso, x.etapa,
+      x.data_publicacao, x.vencedor, x.nosso_venceu == null ? '' : (x.nosso_venceu ? 'sim' : 'não'), x.preco, x.conferencia, x.link]))
+  return (
+    <div className="flex flex-col gap-4">
+      {d && (
+        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+          <Card rotulo="DL com publicação no radar" valor={fmtPct(r.pct_publicadas)}
+            detalhe={`${fmtInt(r.publicadas)} de ${fmtInt(r.dispensas)} dispensas do checklist (desde 2025)`} />
+          <Card rotulo="Vencedor no PNCP" valor={`${fmtInt(r.nos_vencemos)} × ${fmtInt(r.concorrente_venceu)}`}
+            detalhe="nós × concorrente, na molécula que cotamos" />
+          <Card rotulo="Ganhamos × PNCP diz outro" valor={fmtInt(r.divergencia_ganho_x_concorrente)} tom={r.divergencia_ganho_x_concorrente ? 'alerta' : undefined}
+            detalhe="a conferir pelo nº do processo" />
+          <Card rotulo="Sem publicação" valor={fmtInt((r.sem_publicacao_ate_60d || 0) + (r.sem_publicacao_mais_60d || 0))}
+            detalhe={`${fmtInt(r.sem_publicacao_ate_60d)} com até 60 dias (normal: a DL sai depois da homologação)`} />
+        </div>
+      )}
+      <Secao titulo="Andamento das dispensas no PNCP"
+        sub="Para cada DL do checklist, a publicação correspondente no radar do PNCP do sistema: mesmo órgão (CNPJ, vínculo, UASG ou nome), molécula em comum e publicação de 30 dias antes a 240 dias depois da abertura. 'Sem publicação no radar' não quer dizer que não foi publicada: o radar só varre parte das moléculas e órgãos. 'Conferir no PNCP' compara o nº do processo e fixa (ou descarta) o casamento."
+        acao={<BotaoCsv onClick={exportar} />}>
+        <div className="px-4 pb-3 flex flex-wrap gap-2">
+          {ETAPAS.map(([k, rot]) => <button key={k} type="button" className={chip(etapa === k)} onClick={() => setEtapa(k)}>{rot} ({fmtInt(conta[k] || 0)})</button>)}
+        </div>
+        {!d ? <Carregando erro={erro} /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-xs text-gray-600"><tr>
+                <th className="text-left px-4 py-2">Cliente</th><th className="text-left px-3 py-2">Edital / processo</th>
+                <th className="text-left px-3 py-2">Abertura</th><th className="text-left px-3 py-2">Nosso resultado</th>
+                <th className="text-left px-3 py-2">No PNCP</th><th className="text-left px-3 py-2">Vencedor</th>
+                <th className="text-left px-4 py-2">Conferência</th></tr></thead>
+              <tbody>{d.itens.map(x => {
+                const [tom, rot] = PILL_ETAPA[x.etapa] || ['neutro', x.etapa]
+                return (
+                  <tr key={x.codigo} className="border-t border-gray-100 align-top">
+                    <td className="px-4 py-2 min-w-[200px]">{x.cliente}<div className="text-xs text-gray-500">{x.uf} · {x.moleculas}</div></td>
+                    <td className="px-3 py-2 whitespace-nowrap">{x.cod_edital || '—'}<div className="text-xs text-gray-500">{x.cod_processo || ''}</div></td>
+                    <td className="px-3 py-2 whitespace-nowrap">{fmtDia(x.data_abertura)}<div className="text-xs text-gray-500">há {fmtInt(x.dias_desde_abertura)} dias</div></td>
+                    <td className="px-3 py-2">{x.resultado_nosso || <span className="text-gray-500">{x.status_checklist}</span>}</td>
+                    <td className="px-3 py-2"><Pill tom={x.etapa === 'sem_publicacao' && x.dias_desde_abertura <= 60 ? 'neutro' : tom}>{x.etapa === 'sem_publicacao' && x.dias_desde_abertura <= 60 ? 'Aguardando' : rot}</Pill>
+                      {x.data_publicacao && <div className="text-xs text-gray-500 mt-0.5">publicado {fmtDia(x.data_publicacao)}</div>}
+                      {x.link && <a href={x.link} target="_blank" rel="noreferrer" className="text-xs inline-flex items-center gap-1">PNCP <ExternalLink size={11} /></a>}</td>
+                    <td className="px-3 py-2 min-w-[180px]">{x.vencedor
+                      ? <><Pill tom={x.nosso_venceu ? 'ok' : 'ruim'}>{x.nosso_venceu ? 'Nós' : 'Concorrente'}</Pill>
+                          <div className="text-xs mt-0.5">{x.vencedor}</div>{x.preco ? <div className="text-xs text-gray-500">R$ {Number(x.preco).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div> : null}</>
+                      : <span className="text-gray-400">—</span>}</td>
+                    <td className="px-4 py-2"><BotaoConferir r={x} feito={carregar} /></td>
+                  </tr>)
+              })}
+                {d.itens.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500">Nada neste filtro.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Secao>
+    </div>
   )
 }

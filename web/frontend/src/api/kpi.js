@@ -27,3 +27,5 @@ export const getKpiOpcoes = () => api.get('/kpi/opcoes').then(r => r.data)
 export const getKpiProdutosMolecula = () => api.get('/kpi/produtos_molecula').then(r => r.data)
 export const salvarKpiProdutoMolecula = (chave, produto, principio_ativo) =>
   api.post('/kpi/produto_molecula', { chave, produto, principio_ativo }, { timeout: 120000 }).then(r => r.data)
+export const getKpiDlAndamento = (params = {}) => api.get('/kpi/dl_andamento', { params, timeout: 180000 }).then(r => r.data)
+export const conferirKpiDl = (codigo) => api.post('/kpi/dl_andamento/conferir', { codigo }, { timeout: 120000 }).then(r => r.data)

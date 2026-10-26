@@ -18,6 +18,8 @@
 - GET  /api/kpi/opcoes            valores dos seletores (consultores, regionais, UFs, clientes)
 - GET  /api/kpi/produtos_molecula de-para produto comercial → molécula (pendentes, automáticos, manuais)
 - POST /api/kpi/produto_molecula  grava/desfaz o de-para manual e refaz os não captados
+- GET  /api/kpi/dl_andamento      andamento das dispensas no PNCP (aviso, resultado, contrato)
+- POST /api/kpi/dl_andamento/conferir  confere a publicação pelo nº do processo no PNCP
 
 Setor: toda leitura passa pelas UFs do usuário (`get_user_ufs`). O filtro de
 REGIONAL (rótulo da planilha, ex. "NE - LUIZ") vale direto para o que vem do
@@ -44,6 +46,7 @@ from pydantic import BaseModel
 from services import kpi_ligacao as L
 from services import kpi_nao_captados as NC
 from services import kpi_produtos as KP
+from services import kpi_dl_andamento as DLA
 from services import kpi_painel as P
 from services import kpi_processos as K
 
@@ -550,3 +553,39 @@ async def kpi_produto_molecula(body: ProdutoMoleculaIn, current_user: dict = Dep
     # A molécula muda o universo dos não captados: refaz já (~3 s).
     r["nao_captados"] = await run_in_threadpool(NC.recalcular, backend.db)
     return r
+
+
+# ── Andamento das DL no PNCP ────────────────────────────────────────────────
+
+@router.get("/dl_andamento")
+def kpi_dl_andamento(regional: str | None = Query(None), consultor: str | None = Query(None),
+                     ufs: str | None = Query(None), cliente: str | None = Query(None),
+                     clientes: str | None = Query(None),
+                     etapa: str | None = Query(None, pattern="^(contrato|resultado|aviso|revogada|aguardando|sem_publicacao|divergencia)$"),
+                     de: str | None = Query(None), ate: str | None = Query(None),
+                     limite: int = Query(2000, ge=1, le=10000),
+                     current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes)
+    DLA.recalcular_se_velho(db)
+
+    def filtrar(df, *a, **kw):
+        df = f(df, *a, **kw)
+        if de:
+            df = df[df.data_abertura >= de]
+        if ate:
+            df = df[df.data_abertura <= ate]
+        return df
+    return DLA.listar(db, filtrar=filtrar, etapa=etapa, limite=limite)
+
+
+class ConferirIn(BaseModel):
+    codigo: str
+
+
+@router.post("/dl_andamento/conferir")
+async def kpi_dl_conferir(body: ConferirIn, current_user: dict = Depends(get_current_user),
+                          backend=Depends(get_backend)):
+    try:
+        return await run_in_threadpool(DLA.conferir, backend.db, body.codigo, current_user.get("username") or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
