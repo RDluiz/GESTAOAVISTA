@@ -301,6 +301,45 @@ Solicitado → Liberado 21, Solicitado → Negado 8, Perdido → Ganho 5, Homolo
 Testes: `tests/test_kpi_mudancas.py` (três dias de planilha, transições e filtro, arquivo cortado
 não grava "saiu", rotas).
 
+## Análise de out/2026 — 17 planilhas (01/10 a 26/10) e correções
+Pedido do Luiz (26/10/2026): importar desde 01/10 e analisar a fundo para mitigar erros. As
+planilhas vieram do Outlook pelo pedido por arquivo (`services/kpi_historico.py`) — 17, todos os
+dias úteis (12/10 feriado) — e foram importadas em ordem numa cópia do banco antes da produção.
+
+**Carga:** 17 de 17 ok; nenhuma coluna faltando ou sobrando; nenhuma falha de conversão de
+número/data; ~15 s cada. A planilha é acumulada: 24.779 → 25.337 linhas de checklist.
+
+**Erros de tratamento NOSSOS, corrigidos:**
+| Achado | Antes | Agora |
+|---|---|---|
+| "Duplicadas" do checklist eram **cota ampla × reservada ME/EPP** (ex.: JUNEVE 45.000 + 5.000) | uma cota apagava a outra | a reservada vira linha própria, chave + `|ME` (3 casos; 1 duplicada real) |
+| "Duplicadas" da proposta eram **uma linha por concorrente** (1º, 2º, 3º colocado) | ficava a última — podia ser o 4º | fica o 1º colocado; lista completa em `concorrentes` (JSON) |
+| **Troca do código do item** no mesmo checklist + sequência (ELTROMBOPAGUE 309818 → 309881) | "saiu" + "novo", linha do tempo quebrada | evento `trocou_item`; linha do tempo segue a chave antiga; motivo acompanha (16 casos) |
+| **Oscilação da planilha**: propostas 14117, 14164, 16588 somem e voltam | cada sumiço virava "saiu"/"voltou" | sumiço de UMA carga não entra no histórico (o "saiu" é apagado); os mais longos sim |
+| "Status da proposta" é do cabeçalho e se repete em cada item | contava itens (proposta de 12 itens = 12) | a tela mostra propostas e itens |
+
+Não dá para tirar o código do item da chave: a mesma sequência tem mais de um produto em 128
+casos (REMSIMA × REMICADE, biossimilares).
+
+**Da PLANILHA — relatório "Qualidade dos dados" na aba Importação (recalculado a cada carga):**
+- 4.749 de 19.917 itens "Proposta" (24%) sem linha na base de propostas — quase todo pregão,
+  em checklists que têm proposta para outras sequências; ~25% todo mês (estrutural). Ficam sem
+  resultado e contam como "cotados" no funil. **Regra a confirmar com a equipe.**
+- 218 itens com proposta, mas checklist como Liberado/Não Participamos/Suspenso (descompasso).
+- 9 propostas com checklist de origem inexistente.
+- **Valores:** a conta da planilha fecha em 100% — valor total = (qtde ÷ qtde/caixa) × valor da
+  caixa. Mas 274 linhas têm quantidade > 100× a mediana do mesmo produto (R$ 36,8 bi de R$ 70,6 bi
+  — 52% do total; ex.: 899 mil EYLIA para Sergipe, 1 mi HERZUMA para o DLOG). **Não somar "valor
+  cotado" sem tirá-las** — o "R$ 2,0 bi de DL cotada" citado em 26/10 estava inflado por elas.
+- Fluxo real (não erro): Perdido → Ganho 25, Ganho → Fracassado 13, Liberado → Solicitado 67,
+  Homologado → Em Sessão 14; 21 status A → B → A; abertura remarcada 93 vezes (mediana +7 dias).
+- Datas: nenhuma fora de 2015–2028; datas de sessão posteriores à adjudicação são retomadas.
+
+**Histórico de out/2026 (com as correções):** checklist 599 entraram, 41 saíram, 16 trocas de
+item, 1.906 mudanças de campo; proposta 488 entraram, 27 saíram, 13 voltaram, 3.593 mudanças.
+Testes: `tests/test_kpi_mudancas.py` (cota ME/EPP, concorrentes, troca de item, oscilação de um
+dia, sumiço longo, relatório de qualidade), `tests/test_kpi_historico.py`.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

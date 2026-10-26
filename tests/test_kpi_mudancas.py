@@ -57,7 +57,9 @@ def test_tres_dias_de_planilha(db, tmp_path):
     tl = MUD.linha_do_tempo(db, "cl", [k for _, a, k, t, c, d, p in _hist(db) if c == "status_checklist"][0])
     assert [(x["data_planilha"], x["de"], x["para"]) for x in tl] == [
         ("2026-10-23", "Solicitado", "Negado"), ("2026-10-24", "Negado", "Aprovado")]
-    assert any(t == "voltou" for _, _, _, t, _, _, _ in _hist(db))
+    # o 103 sumiu num dia e voltou no seguinte: oscilação da planilha, não do item
+    # — o "saiu" do dia 23 é apagado e não há "voltou"
+    assert not any(t in ("voltou", "saiu") and k.startswith("103|") for _, _, k, t, _, _, _ in _hist(db))
 
 
 def test_resumo_agrupa_transicoes_e_filtra(db, tmp_path):
@@ -66,7 +68,7 @@ def test_resumo_agrupa_transicoes_e_filtra(db, tmp_path):
     r = MUD.resumo(db)
     assert r["comparada_com"] == "2026-10-22" and r["carga"]["data_planilha"] == "2026-10-23"
     assert r["transicoes"][0] == {"aba": "cl", "campo": "status_checklist", "rotulo": "Status do checklist",
-                                  "de": "Solicitado", "para": "Negado", "n": 3}
+                                  "de": "Solicitado", "para": "Negado", "n": 3, "documentos": 3}
     so_ce = MUD.resumo(db, filtrar=lambda df, cu, *a, **k: df[df[cu] == "CE"])
     assert so_ce["transicoes"][0]["n"] == 2 and so_ce["total"] == 2
     assert MUD.resumo(db, campo="status_checklist", para="Negado")["total"] == 3
@@ -88,3 +90,72 @@ def test_rotas_mudancas_registradas():
     p = app.openapi()["paths"]
     for r in ("/api/kpi/mudancas", "/api/kpi/mudancas/cargas", "/api/kpi/mudancas/item"):
         assert r in p
+
+
+
+def test_sumico_de_varios_dias_fica_no_historico(db, tmp_path):
+    base = [_cl(c) for c in (100, 101, 102)]
+    _dia(db, tmp_path, "20", base, [_linha_pr()])
+    _dia(db, tmp_path, "21", base[:2], [_linha_pr()])          # 102 sai
+    _dia(db, tmp_path, "22", base[:2] + [_cl(103)], [_linha_pr()])   # continua fora (outro conteúdo)
+    _dia(db, tmp_path, "23", base, [_linha_pr()])              # volta
+    tipos = [t for _, _, k, t, _, _, _ in _hist(db) if k.startswith("102|")]
+    assert tipos == ["saiu", "voltou"]   # fora em DUAS cargas: fica no histórico
+
+
+def test_troca_do_codigo_do_item_vira_trocou_item(db, tmp_path):
+    """Mesmo checklist e sequência: sai o item 309818, entra o 309881."""
+    _dia(db, tmp_path, "22", [_cl(100), _cl(101, **{"ID Item": "309818"})], [_linha_pr()])
+    c = sqlite3.connect(db.p)
+    c.execute("CREATE TABLE IF NOT EXISTS kpi_motivos (chave TEXT PRIMARY KEY, motivo TEXT, texto TEXT, usuario TEXT, em TEXT)")
+    c.execute("INSERT INTO kpi_motivos VALUES ('101|1|309818','Pedido em andamento',NULL,'luiz','x')"); c.commit(); c.close()
+    _dia(db, tmp_path, "23", [_cl(100), _cl(101, "Negado", **{"ID Item": "309881"})], [_linha_pr()])
+    h = [(k, t, c_, d, p) for _, _, k, t, c_, d, p in _hist(db)]
+    assert h == [("101|1|309881", "trocou_item", "id_item", "101|1|309818", "101|1|309881")]
+    assert _um(db, "SELECT chave FROM kpi_motivos") == [("101|1|309881",)]
+    _dia(db, tmp_path, "24", [_cl(100), _cl(101, "Aprovado", **{"ID Item": "309881"})], [_linha_pr()])
+    tl = MUD.linha_do_tempo(db, "cl", "101|1|309881")
+    assert [(x["tipo"], x["para"]) for x in tl] == [("trocou_item", "101|1|309881"), ("alterado", "Aprovado")]
+
+
+def _um(db, sql):
+    c = sqlite3.connect(db.p)
+    try:
+        return c.execute(sql).fetchall()
+    finally:
+        c.close()
+
+
+def test_cota_me_epp_vira_linha_propria(tmp_path):
+    f = _xlsx(tmp_path / "KPI PROCESSOS 22.10.2026.xlsx",
+              [_cl(100, **{"Me Epp": "n", "Qtde Edital": 45000}), _cl(100, **{"Me Epp": "s", "Qtde Edital": 5000}),
+               _cl(101), _cl(101)], [_linha_pr()])
+    lido = K.ler_planilha(f)
+    q = {k: r["qtde_edital"] for k, r in lido["cl"].items()}
+    assert q == {"100|1|1287": 45000, "100|1|1287|ME": 5000, "101|1|1287": None} or \
+        set(q) == {"100|1|1287", "100|1|1287|ME", "101|1|1287"}
+    assert q["100|1|1287"] == 45000 and q["100|1|1287|ME"] == 5000
+    assert lido["duplicadas"]["cl"] == 1          # o 101 repetido idêntico
+
+
+def test_proposta_fica_com_o_primeiro_colocado_e_lista_todos(tmp_path):
+    pr = [_linha_pr(**{"Concorrente": c, "Colocação Conc.": col, "Valor Final Conc.": v})
+          for c, col, v in (("HOSPINOVA", 4, "26998,44"), ("ONCOVIT", 1, "20699,39"), ("ELFA", 3, "26998,44"))]
+    lido = K.ler_planilha(_xlsx(tmp_path / "KPI PROCESSOS 22.10.2026.xlsx", [_cl(100)], pr))
+    reg = next(iter(lido["pr"].values()))
+    assert reg["concorrente"] == "ONCOVIT" and reg["colocacao_conc"] == 1
+    import json
+    assert [c["concorrente"] for c in json.loads(reg["concorrentes"])] == ["ONCOVIT", "ELFA", "HOSPINOVA"]
+    assert lido["duplicadas"]["pr"] == 0
+
+
+def test_relatorio_de_qualidade(db, tmp_path):
+    from services import kpi_qualidade as QL
+    _dia(db, tmp_path, "22", [_cl(100, "Proposta", **{"Me Epp": "n"}), _cl(100, "Proposta", **{"Me Epp": "s"}),
+                              _cl(101, "Proposta", **{"Seq.": "2"})],
+         [_linha_pr(), _linha_pr(**{"Cod. Proposta": 8000, "Checklist Origem": 999.0})])
+    r = {i["id"]: i for i in QL.relatorio(db)["itens"]}
+    assert r["cota_me_epp"]["n"] == 1 and r["cota_me_epp"]["tratado"]
+    assert r["proposta_sem_checklist"]["n"] == 1                       # checklist 999 não existe
+    assert r["proposta_sem_linha"]["n"] == 1 and r["proposta_sem_linha"]["total"] == 3   # 101 seq 2
+    assert all(not i["tratado"] for i in QL.relatorio(db)["itens"] if i["id"] in ("proposta_sem_linha",))

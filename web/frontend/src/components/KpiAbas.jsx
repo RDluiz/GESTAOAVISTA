@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, Download, ExternalLink, Filter, X } from 'lucide-react'
 import {
   apagarKpiMotivo, conferirKpiDl, decidirKpiNaoCaptado, getKpiDlAndamento, getKpiMudancas, getKpiMudancasCargas,
-  getKpiMudancasItem, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
+  getKpiMudancasItem, getKpiQualidade, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
   salvarKpiMotivo, salvarKpiProdutoMolecula,
 } from '../api/kpi'
 import { linhaCSV } from '../utils/format'
@@ -783,7 +783,7 @@ export function AndamentoDl({ filtros }) {
 
 // ═══ O que mudou (histórico de mudanças) ═══════════════════════════════════
 
-const ROTULO_TIPO = { novo: 'Entrou', saiu: 'Saiu da planilha', voltou: 'Voltou', alterado: 'Mudou' }
+const ROTULO_TIPO = { novo: 'Entrou', saiu: 'Saiu da planilha', voltou: 'Voltou', alterado: 'Mudou', trocou_item: 'Trocou o código do item' }
 const ROTULO_ABA = { cl: 'Checklist', pr: 'Proposta' }
 
 function LinhaDoTempo({ aba, chave }) {
@@ -856,7 +856,7 @@ export function Mudancas({ filtros }) {
                 <button key={i} type="button" onClick={() => setSel(on ? {} : { aba: t.aba, tipo: 'alterado', campo: t.campo, de_valor: t.de ?? '', para_valor: t.para ?? '' })}
                   className={`px-3 py-1.5 rounded-lg border text-left text-xs ${on ? 'bg-brand-700 text-white border-brand-700' : 'bg-white border-gray-300 hover:bg-gray-50'}`}>
                   <span className={on ? 'text-sky-100' : 'text-gray-500'}>{t.rotulo}</span><br />
-                  <span className="font-semibold">{t.de ?? '(vazio)'} → {t.para ?? '(vazio)'}</span> <span className={`ml-1 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-gray-100'}`}>{fmtInt(t.n)}</span>
+                  <span className="font-semibold">{t.de ?? '(vazio)'} → {t.para ?? '(vazio)'}</span> <span className={`ml-1 px-1.5 rounded-full ${on ? 'bg-white/20' : 'bg-gray-100'}`}>{t.campo === 'status' ? `${fmtInt(t.documentos)} propostas · ${fmtInt(t.n)} itens` : t.campo === 'status_checklist' ? `${fmtInt(t.n)} itens · ${fmtInt(t.documentos)} checklists` : fmtInt(t.n)}</span>
                 </button>)
             })}
           </div>
@@ -900,5 +900,38 @@ export function Mudancas({ filtros }) {
         )}
       </Secao>
     </div>
+  )
+}
+
+
+// ═══ Qualidade dos dados (aba Importação) ══════════════════════════════════
+
+export function QualidadeDados() {
+  const [d, setD] = useState(null)
+  const [aberto, setAberto] = useState(null)
+  useEffect(() => { getKpiQualidade().then(setD).catch(() => setD({ itens: [] })) }, [])
+  if (!d) return null
+  const grupo = (tratado) => d.itens.filter(i => i.tratado === tratado)
+  const Linha = ({ i }) => (
+    <tr className="border-t border-gray-100 align-top">
+      <td className="px-4 py-2 min-w-[260px]"><b>{i.titulo}</b><div className="text-xs text-gray-600 mt-0.5">{i.explicacao}</div></td>
+      <td className="px-3 py-2 text-right whitespace-nowrap"><Pill tom={i.n === 0 ? 'ok' : i.tratado ? 'info' : i.tom}>{fmtInt(i.n)}{i.total ? ` de ${fmtInt(i.total)}` : ''}</Pill></td>
+      <td className="px-4 py-2">{i.exemplos?.length > 0 && (aberto === i.id
+        ? <div className="text-xs text-gray-700 flex flex-col gap-0.5 max-w-[520px]">{i.exemplos.map((e, k) => <div key={k}>{Object.values(e).filter(v => v != null && v !== '').map(v => typeof v === 'number' ? v.toLocaleString('pt-BR') : v).join(' · ')}</div>)}
+            <button type="button" onClick={() => setAberto(null)} className="text-left underline text-gray-500">fechar</button></div>
+        : <button type="button" onClick={() => setAberto(i.id)} className="text-xs text-brand-700 underline">ver exemplos</button>)}</td>
+    </tr>
+  )
+  return (
+    <Secao titulo="Qualidade dos dados da planilha" sub={`Planilha de ${fmtDia(d.carga?.data_planilha)}. Recalculado a cada carga. Origem: análise de 17 planilhas de out/2026.`}>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-xs text-gray-600"><tr><th className="text-left px-4 py-2">Da planilha — a equipe resolve</th><th className="text-right px-3 py-2">Casos</th><th className="px-4 py-2" /></tr></thead>
+          <tbody>{grupo(false).map(i => <Linha key={i.id} i={i} />)}</tbody>
+          <thead className="bg-gray-50 text-xs text-gray-600"><tr><th className="text-left px-4 py-2">Já tratados pelo sistema na importação</th><th className="text-right px-3 py-2">Casos</th><th className="px-4 py-2" /></tr></thead>
+          <tbody>{grupo(true).map(i => <Linha key={i.id} i={i} />)}</tbody>
+        </table>
+      </div>
+    </Secao>
   )
 }

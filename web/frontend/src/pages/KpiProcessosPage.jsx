@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Mail, RefreshCw, Upload, XCircle } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiOpcoes, getKpiPainel } from '../api/kpi'
-import { AndamentoDl, BarraFiltros, Dispensas, Mudancas, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
+import { AndamentoDl, BarraFiltros, Dispensas, Mudancas, QualidadeDados, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
 import { useConsultor } from '../hooks/useConsultor'
 
 /**
@@ -285,6 +285,8 @@ export default function KpiProcessosPage() {
           )}
         </>
       )}
+
+      {ult && <QualidadeDados />}
 
       <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
         <h2 className="px-4 pt-4 pb-2 text-sm font-semibold text-gray-900">Histórico de cargas</h2>

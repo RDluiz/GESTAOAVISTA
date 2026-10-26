@@ -23,6 +23,7 @@
 - GET  /api/kpi/mudancas          o que mudou numa carga (entrou, saiu, voltou, de → para)
 - GET  /api/kpi/mudancas/cargas   cargas com histórico
 - GET  /api/kpi/mudancas/item     linha do tempo de um item
+- GET  /api/kpi/qualidade         relatório de qualidade dos dados da planilha
 
 Setor: toda leitura passa pelas UFs do usuário (`get_user_ufs`). O filtro de
 REGIONAL (rótulo da planilha, ex. "NE - LUIZ") vale direto para o que vem do
@@ -51,6 +52,7 @@ from services import kpi_nao_captados as NC
 from services import kpi_produtos as KP
 from services import kpi_dl_andamento as DLA
 from services import kpi_mudancas as MUD
+from services import kpi_qualidade as QL
 from services import kpi_painel as P
 from services import kpi_processos as K
 
@@ -620,3 +622,9 @@ def kpi_mudancas(carga_id: int | None = Query(None), aba: str | None = Query(Non
 def kpi_mudancas_item(aba: str = Query(..., pattern="^(cl|pr)$"), chave: str = Query(...),
                       current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     return MUD.linha_do_tempo(backend.db, aba, chave)
+
+
+
+@router.get("/qualidade")
+def kpi_qualidade(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    return QL.relatorio(backend.db)

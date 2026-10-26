@@ -13,6 +13,7 @@ import pandas as pd
 
 #: Rótulos para a tela.
 ROTULO_CAMPO = {
+    "id_item": "Código do item",
     "status_checklist": "Status do checklist", "data_abertura": "Data de abertura", "data_limite": "Data limite",
     "valor_total": "Valor total", "preco_fabrica": "Preço fábrica", "valor_unit_desc": "Valor unit. c/ desconto",
     "qtde_edital": "Qtde do edital", "data_retorno_lab": "Retorno do laboratório",
@@ -89,10 +90,15 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
     alt = df[df.tipo == "alterado"]
     campos = alt.campo.value_counts().to_dict()
     st = alt[alt.campo.isin(CAMPOS_STATUS)]
-    trans = (st.groupby(["aba", "campo", "de", "para"], dropna=False).size().reset_index(name="n")
+    st = st.assign(doc=st.chave.str.split("|").str[0])
+    # "Status da proposta" vale para a proposta inteira e se repete em cada item:
+    # contar só itens inflava (uma proposta de 12 itens contava 12). Vão os dois.
+    trans = (st.groupby(["aba", "campo", "de", "para"], dropna=False)
+               .agg(n=("chave", "size"), docs=("doc", "nunique")).reset_index()
                .sort_values("n", ascending=False))
-    transicoes = [{"aba": a, "campo": c, "rotulo": ROTULO_CAMPO.get(c, c), "de": d, "para": p_, "n": int(n)}
-                  for a, c, d, p_, n in trans.itertuples(index=False)]
+    transicoes = [{"aba": a, "campo": c, "rotulo": ROTULO_CAMPO.get(c, c), "de": d, "para": p_, "n": int(n),
+                   "documentos": int(dc)}
+                  for a, c, d, p_, n, dc in trans.itertuples(index=False)]
     sel = df
     if aba:
         sel = sel[sel.aba == aba]
@@ -116,11 +122,22 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
 
 
 def linha_do_tempo(db, aba: str, chave: str) -> list[dict]:
+    """Eventos do item — e das chaves anteriores dele, se o código do item foi
+    trocado (evento `trocou_item`: de = chave antiga, para = chave nova)."""
     conn = db.get_connection()
     try:
-        df = _q(conn, """SELECT m.carga_id, c.data_planilha, m.tipo, m.campo, m.de, m.para
-                         FROM kpi_mudancas m JOIN kpi_cargas c ON c.id = m.carga_id
-                         WHERE m.aba = ? AND m.chave = ? ORDER BY m.carga_id, m.id""", (aba, chave))
+        chaves, fila = [chave], [chave]
+        while fila and len(chaves) < 10:
+            atual = fila.pop()
+            for (velha,) in conn.execute("SELECT de FROM kpi_mudancas WHERE aba=? AND chave=? AND tipo='trocou_item'",
+                                         (aba, atual)):
+                if velha and velha not in chaves:
+                    chaves.append(velha)
+                    fila.append(velha)
+        marcas = ",".join("?" * len(chaves))
+        df = _q(conn, f"""SELECT m.carga_id, c.data_planilha, m.tipo, m.campo, m.de, m.para, m.chave
+                          FROM kpi_mudancas m JOIN kpi_cargas c ON c.id = m.carga_id
+                          WHERE m.aba = ? AND m.chave IN ({marcas}) ORDER BY m.carga_id, m.id""", (aba, *chaves))
     finally:
         conn.close()
     df = df.astype(object).where(pd.notna(df), None)

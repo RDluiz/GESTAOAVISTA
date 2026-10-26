@@ -32,6 +32,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import time
 import unicodedata
 from datetime import timedelta, date, datetime
@@ -109,7 +110,10 @@ TABELA = {"cl": "kpi_checklist", "pr": "kpi_proposta"}
 COLUNAS = {"cl": [slug(c) for c in COLUNAS_CL], "pr": [slug(c) for c in COLUNAS_PR]}
 DERIVADAS = {
     "cl": ["cnpj_dig", "processo_dig", "id_item_norm", "seq_norm"],
-    "pr": ["processo_dig", "id_item_norm", "seq_norm"],
+    # concorrentes: JSON com TODOS os concorrentes do item, em ordem de
+    # colocação — a planilha repete o item uma linha por concorrente (ver
+    # _normalizar); só existe quando há mais de um.
+    "pr": ["processo_dig", "id_item_norm", "seq_norm", "concorrentes"],
 }
 
 
@@ -269,7 +273,7 @@ def garantir_tabelas(db) -> None:
                 carga_id INTEGER NOT NULL,
                 aba TEXT NOT NULL,            -- cl | pr
                 chave TEXT NOT NULL,
-                tipo TEXT NOT NULL,           -- novo | saiu | voltou | alterado
+                tipo TEXT NOT NULL,           -- novo | saiu | voltou | alterado | trocou_item
                 campo TEXT, de TEXT, para TEXT)""")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_carga ON kpi_mudancas(carga_id, aba, campo)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_chave ON kpi_mudancas(aba, chave)")
@@ -362,10 +366,57 @@ def _normalizar(aba: str, linhas: list[dict]):
             falhas["(sem chave)"] = falhas.get("(sem chave)", 0) + 1
             continue
         chave = f"{k1}|{reg['seq_norm'] or ''}|{reg['id_item_norm'] or ''}"
+        if aba == "pr":
+            reg["concorrentes"] = None
         if chave in saida:
+            ant = saida[chave]
+            # Checklist: a mesma chave em DUAS cotas — ampla (ME/EPP "n") e
+            # reservada (ME/EPP "s"), com quantidades diferentes (ex.: JUNEVE
+            # 45.000 + 5.000, medido em 26/10/2026). Antes uma sobrescrevia a
+            # outra. Agora a reservada vira linha própria, chave + "|ME".
+            if aba == "cl" and _cota(ant) != _cota(reg) and f"{chave}|ME" not in saida:
+                ampla, reservada = (reg, ant) if _cota(ant) == "s" else (ant, reg)
+                saida[chave] = ampla
+                saida[f"{chave}|ME"] = reservada
+                continue
+            # Proposta: a planilha repete o item UMA LINHA POR CONCORRENTE
+            # (1º, 2º, 3º colocado...). Antes ficava a última — podia ser o 4º.
+            # Agora fica a do melhor colocado e a lista vai em `concorrentes`.
+            if aba == "pr":
+                lista = ant.pop("_lista", None) or [_conc(ant)]
+                lista.append(_conc(reg))
+                principal = min((ant, reg), key=_colocacao)
+                principal["_lista"] = lista
+                saida[chave] = principal
+                continue
             duplicadas += 1
         saida[chave] = reg
+    if aba == "pr":
+        for reg in saida.values():
+            lista = reg.pop("_lista", None)
+            if lista:
+                reg["concorrentes"] = json.dumps(sorted(lista, key=lambda c: (c["colocacao"] is None, c["colocacao"] or 0)),
+                                                 ensure_ascii=False)
     return saida, duplicadas, falhas
+
+
+def _cota(reg) -> str:
+    """'s' = cota reservada ME/EPP; qualquer outra coisa = ampla."""
+    return "s" if str(reg.get("me_epp") or "").strip().lower().startswith("s") else "n"
+
+
+def _colocacao(reg):
+    try:
+        return float(str(reg.get("colocacao_conc")).replace(",", "."))
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def _conc(reg) -> dict:
+    col = _colocacao(reg)
+    return {"concorrente": reg.get("concorrente"), "colocacao": None if col == float("inf") else int(col),
+            "valor_inicial": reg.get("valor_inicial_conc"), "valor_final": reg.get("valor_final_conc"),
+            "marca": reg.get("marca_conc")}
 
 
 def _hash(reg: dict, cols: list[str]) -> str:
@@ -473,6 +524,10 @@ def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool
     cols = COLUNAS[aba] + DERIVADAS[aba]
     mon = [c for c in CAMPOS_HISTORICO.get(aba, []) if c in cols]
     atuais = {k: (h, a) for k, h, a in conn.execute(f"SELECT chave, row_hash, ativo FROM {t}")}
+    ausente_desde = {k: d for k, d in conn.execute(
+        f"SELECT chave, ausente_desde_carga FROM {t} WHERE ativo = 0")}
+    r_ant = conn.execute("SELECT MAX(id) FROM kpi_cargas WHERE status='ok' AND id < ?", (carga_id,)).fetchone()
+    carga_anterior = r_ant[0] if r_ant else None
     antes = {}
     if mon:
         antes = {r[0]: r[1:] for r in conn.execute(f"SELECT chave, {', '.join(mon)} FROM {t}")}
@@ -513,10 +568,49 @@ def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool
     # ── histórico ──
     # Primeira carga da tabela: 25 mil "novo" não informam nada — não grava.
     if atuais:
-        historico += [(carga_id, aba, k, "novo", None, None, None) for k, _, _ in novos]
-        historico += [(carga_id, aba, k, "voltou", None, None, None) for k in reativados]
+        # Troca do CÓDIGO DO ITEM no mesmo checklist + sequência (+ cota):
+        # 16 casos em out/2026 (ELTROMBOPAGUE 309818 → 309881, FRISIUM
+        # 4346 → 115955...). O código do item é parte da chave — não dá para
+        # tirar, a mesma sequência tem vários produtos em 128 casos —, então a
+        # troca chegava como "saiu" + "novo" e a linha do tempo quebrava.
+        # Quando no mesmo grupo sai UM e entra UM, vira "trocou_item".
+        def grupo(k):
+            p_ = k.split("|")
+            return (p_[0], p_[1] if len(p_) > 1 else "", "|".join(p_[3:]))
+        trocas = {}
         if marcar_ausentes:
-            historico += [(carga_id, aba, k, "saiu", None, None, None) for k in ausentes]
+            sai_g, entra_g = {}, {}
+            for k in ausentes:
+                sai_g.setdefault(grupo(k), []).append(k)
+            for k, _, _ in novos:
+                entra_g.setdefault(grupo(k), []).append(k)
+            for g_, ks in sai_g.items():
+                if len(ks) == 1 and len(entra_g.get(g_, [])) == 1:
+                    trocas[ks[0]] = entra_g[g_][0]
+        novos_trocados = set(trocas.values())
+        for velho, novo in trocas.items():
+            historico.append((carga_id, aba, novo, "trocou_item", "id_item", velho, novo))
+        if trocas and aba == "cl":   # o motivo registrado acompanha o item
+            try:
+                conn.executemany("UPDATE kpi_motivos SET chave=? WHERE chave=?",
+                                 [(n, v) for v, n in trocas.items()])
+            except sqlite3.OperationalError:
+                pass   # tabela ainda não existe
+        historico += [(carga_id, aba, k, "novo", None, None, None) for k, _, _ in novos
+                      if k not in novos_trocados]
+        # Sumiço de UM dia (saiu na carga anterior e voltou nesta): a planilha
+        # oscilou, o item não. Apaga o "saiu" e não grava "voltou". Medido em
+        # out/2026: propostas 14117/14164/16588 entravam e saíam a cada poucos dias.
+        def piscou(k):
+            return carga_anterior is not None and ausente_desde.get(k) == carga_anterior
+        voltas = list(reativados) + [k for k, _, _ in alterados if not atuais[k][1]]
+        blips = [k for k in voltas if piscou(k)]
+        if blips:
+            conn.executemany("DELETE FROM kpi_mudancas WHERE aba=? AND chave=? AND tipo='saiu' AND carga_id=?",
+                             [(aba, k, carga_anterior) for k in blips])
+        historico += [(carga_id, aba, k, "voltou", None, None, None) for k in reativados if not piscou(k)]
+        if marcar_ausentes:
+            historico += [(carga_id, aba, k, "saiu", None, None, None) for k in ausentes if k not in trocas]
         for k, r, _ in alterados:
             velho = antes.get(k)
             if velho is None:
@@ -525,7 +619,7 @@ def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool
                 a, b = _txt(v0), _txt(r.get(c))
                 if a != b:
                     historico.append((carga_id, aba, k, "alterado", c, a, b))
-            if not atuais[k][1]:            # estava ausente e voltou já mudado
+            if not atuais[k][1] and not piscou(k):   # estava ausente e voltou já mudado
                 historico.append((carga_id, aba, k, "voltou", None, None, None))
     if historico:
         conn.executemany("INSERT INTO kpi_mudancas (carga_id, aba, chave, tipo, campo, de, para) "
