@@ -113,9 +113,14 @@ def copiar_banco(nome: str, destino: Path, simular: bool):
     if novo.exists():
         novo.unlink()
     t = time.time()
+    print(f"  {nome}: copiando ({src.stat().st_size/1e6:.0f} MB) - aguarde, NAO copie a pasta ainda...", flush=True)
     a = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True, timeout=60)
     b = sqlite3.connect(str(novo))
-    a.backup(b, pages=20000, sleep=0.02)
+    # pages=-1: copia tudo num passo so. Em pedacos (pages=N), cada gravacao
+    # do backend rodando faz o SQLite RECOMECAR a copia do zero - em
+    # 27/10/2026 isso fez o banco de 1,1 GB levar 23 minutos. Em modo WAL a
+    # leitura num passo so nao trava o sistema, que continua gravando.
+    a.backup(b, pages=-1)
     ok = b.execute("pragma quick_check").fetchone()[0]
     b.close(); a.close()
     if ok != "ok":
@@ -163,7 +168,7 @@ def main():
     print("2) Bancos...")
     ok = all(copiar_banco(n, destino, simular) for n in ("dados.db", "web_users.db"))
     avisar_env(destino)
-    print("PRONTO." if ok else "TERMINOU COM ERRO no banco - veja acima.")
+    print("PRONTO. Agora pode copiar a pasta." if ok else "TERMINOU COM ERRO no banco - veja acima. NAO use a copia.")
     sys.exit(0 if ok else 2)
 
 
