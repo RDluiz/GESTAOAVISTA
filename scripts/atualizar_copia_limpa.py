@@ -16,7 +16,7 @@ LEIA-ME da copia.
 
 Regras de exclusao: as mesmas da copia limpa feita em 20/10/2026.
 """
-import os, sys, shutil, sqlite3, fnmatch, time
+import os, sys, stat, shutil, sqlite3, fnmatch, time
 from pathlib import Path
 
 ORIGEM = Path(__file__).resolve().parents[1]
@@ -55,6 +55,18 @@ def protegido(rel: str) -> bool:
     return any(rel == p or rel.startswith(p + "/") for p in PROTEGIDOS)
 
 
+def liberar(p: Path) -> None:
+    """Tira o 'somente leitura' do Windows antes de apagar/sobrescrever.
+
+    O git grava .git/objects como somente leitura; sem isto o unlink da
+    copia dava PermissionError [WinError 5] (27/10/2026, depois do git gc).
+    """
+    try:
+        os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
 def listar_origem():
     arquivos = set()
     for raiz, dirs, files in os.walk(ORIGEM):
@@ -70,6 +82,7 @@ def listar_origem():
 def espelhar(destino: Path, simular: bool):
     origem = listar_origem()
     copiados = apagados = 0
+    falhas = []
     for rel in sorted(origem):
         s, d = ORIGEM / rel, destino / rel
         try:
@@ -82,8 +95,13 @@ def espelhar(destino: Path, simular: bool):
                 continue
         copiados += 1
         if not simular:
-            d.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(s, d)
+            try:
+                d.parent.mkdir(parents=True, exist_ok=True)
+                if d.exists():
+                    liberar(d)
+                shutil.copy2(s, d)
+            except OSError as e:
+                falhas.append(f"copiar {rel}: {e}")
     # Apaga do destino o que nao existe mais na origem
     for raiz, dirs, files in os.walk(destino, topdown=True):
         rr = Path(raiz).relative_to(destino).as_posix()
@@ -94,11 +112,27 @@ def espelhar(destino: Path, simular: bool):
             if rel not in origem and not protegido(rel):
                 apagados += 1
                 if not simular:
-                    (destino / rel).unlink()
+                    alvo = destino / rel
+                    try:
+                        liberar(alvo)
+                        alvo.unlink()
+                    except OSError as e:
+                        falhas.append(f"apagar {rel}: {e}")
     for p in ("Backups", "Temp", "logs"):
         if not simular:
             (destino / p).mkdir(exist_ok=True)
-    return copiados, apagados
+    # Remove pastas que ficaram vazias (ex.: .git/objects/01 depois do gc)
+    if not simular:
+        for raiz, dirs, files in os.walk(destino, topdown=False):
+            rr = Path(raiz).relative_to(destino).as_posix()
+            if rr == "." or protegido(rr) or (ORIGEM / rr).is_dir():
+                continue
+            try:
+                if not os.listdir(raiz):
+                    os.rmdir(raiz)
+            except OSError:
+                pass
+    return copiados, apagados, falhas
 
 
 def copiar_banco(nome: str, destino: Path, simular: bool):
@@ -163,12 +197,17 @@ def main():
         print(f"Pasta {destino} nao existe. Crie-a (ou copie a primeira versao) antes."); sys.exit(1)
     print(f"Origem : {ORIGEM}\nDestino: {destino}" + ("   [SIMULACAO]" if simular else ""))
     print("1) Arquivos...")
-    c, a = espelhar(destino, simular)
+    c, a, falhas = espelhar(destino, simular)
     print(f"  {c} copiados/atualizados, {a} apagados")
+    if falhas:
+        print(f"  ATENCAO: {len(falhas)} arquivo(s) nao puderam ser copiados/apagados:")
+        for f in falhas[:15]:
+            print("    - " + f)
     print("2) Bancos...")
     ok = all(copiar_banco(n, destino, simular) for n in ("dados.db", "web_users.db"))
     avisar_env(destino)
-    print("PRONTO. Agora pode copiar a pasta." if ok else "TERMINOU COM ERRO no banco - veja acima. NAO use a copia.")
+    ok = ok and not falhas
+    print("PRONTO. Agora pode copiar a pasta." if ok else "TERMINOU COM ERRO - veja acima. NAO use a copia ainda.")
     sys.exit(0 if ok else 2)
 
 
