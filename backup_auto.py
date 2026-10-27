@@ -3,7 +3,7 @@
 
 Copia os bancos vivos (dados.db + web_users.db) e o config.json para a
 pasta Backups/ com carimbo de data/hora, valida a integridade de cada cópia
-(PRAGMA integrity_check) e mantém rotação: os 14 backups mais recentes.
+(PRAGMA integrity_check) e mantém rotação: os MANTER_PADRAO (7) backups mais recentes.
 
 Uso:
     python backup_auto.py                # roda agora
@@ -157,6 +157,11 @@ def embalar_codigo(zf, raiz: Path = None) -> int:
     return n
 
 
+# Quantos backups manter na pasta Backups/. Era 14; reduzido para 7 em
+# 27/10/2026 a pedido do Luiz (cada zip tem ~70 MB). Mude só aqui.
+MANTER_PADRAO = 7
+
+
 def rotacionar(manter: int):
     backups = sorted(PASTA_BACKUP.glob("backup_*.zip")) if PASTA_BACKUP.exists() else []
     while len(backups) > manter:
@@ -164,7 +169,7 @@ def rotacionar(manter: int):
         backups = backups[1:]
 
 
-def rodar(manter: int = 14):
+def rodar(manter: int = MANTER_PADRAO):
     PASTA_BACKUP.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     zip_path = PASTA_BACKUP / f"backup_{stamp}.zip"
@@ -220,7 +225,7 @@ def rodar(manter: int = 14):
 
 def main():
     parser = argparse.ArgumentParser(description="Backup automático dos bancos")
-    parser.add_argument("--manter", type=int, default=14, help="quantos backups manter")
+    parser.add_argument("--manter", type=int, default=MANTER_PADRAO, help="quantos backups manter")
     args = parser.parse_args()
     try:
         return rodar(manter=args.manter)

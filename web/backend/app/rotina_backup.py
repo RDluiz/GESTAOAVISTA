@@ -31,7 +31,7 @@ def ja_rodou_hoje(backend) -> bool | None:
         return None
 
 
-def executar_backup_diario(backend, manter: int = 14) -> bool | None:
+def executar_backup_diario(backend, manter: int | None = None) -> bool | None:
     """Roda o backup do dia AGORA, na thread de quem chama.
 
     Devolve None se já rodou hoje (nada a fazer), True em sucesso, False em
@@ -49,6 +49,8 @@ def executar_backup_diario(backend, manter: int = 14) -> bool | None:
         if str(raiz) not in sys.path:
             sys.path.insert(0, str(raiz))
         import backup_auto
+        if manter is None:
+            manter = backup_auto.MANTER_PADRAO
         ok = backup_auto.rodar(manter=manter)
         # `rodar` devolve 0 (sucesso) ou 1 (falha) — código de saída de
         # script, não booleano. O teste antigo era `ok is False`, e 1 NÃO
@@ -66,7 +68,7 @@ def executar_backup_diario(backend, manter: int = 14) -> bool | None:
         return False
 
 
-def iniciar_backup_diario(backend, manter: int = 14) -> bool:
+def iniciar_backup_diario(backend, manter: int | None = None) -> bool:
     """Dispara o backup em segundo plano se ainda não rodou hoje."""
     if ja_rodou_hoje(backend) is not False:
         return False
