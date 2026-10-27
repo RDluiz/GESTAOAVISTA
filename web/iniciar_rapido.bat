@@ -1,0 +1,39 @@
+@echo off
+chcp 65001 >nul
+title GESTAO A VISTA - modo rapido
+REM ============================================================
+REM  MODO RAPIDO: telas compiladas + backend sem --reload.
+REM  Uma janela so, porta 8000, sem Node rodando.
+REM  Para PROGRAMAR continue usando start_web.bat (modo dev).
+REM  Para computador que so CONSULTA use iniciar_rapido_consulta.bat
+REM  (mesma coisa, mas sem as rotinas diarias de PNCP/CAPAG/etc.).
+REM ============================================================
+cd /d "%~dp0"
+
+python precisa_build.py
+if errorlevel 1 (
+    echo.
+    echo Compilando as telas - leva 1 a 2 minutos, so desta vez...
+    pushd frontend
+    if not exist node_modules call npm install
+    call npm run build
+    if errorlevel 1 (
+        popd
+        echo.
+        echo ERRO ao compilar as telas. Use o start_web.bat enquanto isso.
+        pause
+        exit /b 1
+    )
+    popd
+)
+
+set "SERVIR_TELAS=1"
+echo.
+echo Sistema em http://localhost:8000   (feche esta janela para desligar)
+if "%AGENDADOR_EXTERNO%"=="1" echo Modo CONSULTA: rotinas diarias desligadas neste computador.
+echo.
+REM Abre o navegador quando a API responder (em segundo plano).
+start "" /b python abrir_navegador.py
+cd backend
+python -m uvicorn app.main:app --port 8000
+pause

@@ -284,3 +284,12 @@ def _status_backup() -> dict:
     if dados.get("ultima_falha"):
         resultado["ultima_falha"] = dados["ultima_falha"]
     return resultado
+
+
+# ── Modo rápido: telas compiladas na mesma porta (SERVIR_TELAS=1) ──
+# TEM de ficar no fim do arquivo: a rota coringa das telas pega qualquer GET
+# que nenhuma rota da API pegou. Ver app/telas.py.
+from app.telas import servir_telas_ativo, montar_telas  # noqa: E402
+
+if servir_telas_ativo():
+    montar_telas(app)
