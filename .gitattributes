@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Scripts do Windows (cmd) precisam de CRLF no checkout.
+*.bat text eol=crlf
