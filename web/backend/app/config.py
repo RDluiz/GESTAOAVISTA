@@ -35,7 +35,12 @@ ALGORITHM: str = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))  # 1 hora (antes era 8h)
 
 # Banco de dados dos usuários web (separado do dados.db do desktop)
-WEB_DB_PATH: str = os.environ.get("WEB_DB_PATH", str(BASE_DIR / "web_users.db"))
+# Relativo vale a partir da pasta do sistema (29/10/2026), nunca do cwd.
+_web_db_env = os.environ.get("WEB_DB_PATH", "").strip()
+WEB_DB_PATH: str = str(
+    (pathlib.Path(_web_db_env) if pathlib.Path(_web_db_env).is_absolute() else BASE_DIR / _web_db_env)
+    if _web_db_env else BASE_DIR / "web_users.db"
+)
 
 # CORS — origens permitidas (separar por vírgula no .env)
 CORS_ORIGINS: list[str] = os.environ.get(

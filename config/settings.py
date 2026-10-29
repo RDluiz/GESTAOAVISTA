@@ -15,20 +15,13 @@ warnings.simplefilter(action="ignore", category=FutureWarning)
 
 
 def _dir_local():
-    """Pasta onde ESTE código está rodando. Usada para achar o .env.
+    """Pasta do sistema (onde está o .env, o config.json e os dados).
 
-    Separada de `get_base_dir()` por causa do ovo-e-galinha: `get_base_dir()`
-    passou a honrar ONCOPROD_BASE, que vem do .env — e para ler o .env é
-    preciso saber onde ele está antes de qualquer variável existir.
+    Desde 29/10/2026 é SEMPRE a pasta do código (a mesma de caminhos.RAIZ):
+    não depende mais da pasta de onde o sistema foi aberto. A regra antiga
+    ("cwd, se tiver config.json") existia para o desktop, que não é mais
+    usado, e podia trocar a pasta de dados sem avisar.
     """
-    cwd = pathlib.Path.cwd()
-    if (cwd / "config.json").exists():
-        return cwd
-    if getattr(sys, "frozen", False):
-        try:
-            return pathlib.Path(sys.executable).resolve().parent
-        except Exception:
-            return cwd
     return pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -59,12 +52,21 @@ def get_base_dir():
             logging.getLogger(__name__).warning(
                 f"ONCOPROD_BASE={base!r} é caminho de outra plataforma "
                 f"(os.name={os.name!r}); ignorado nesta execução.")
+        elif not p.is_absolute() and not base.startswith('/'):
+            # 29/10/2026: relativo vale, a partir da pasta do sistema (nunca
+            # da pasta de onde o sistema foi aberto).
+            rel = _dir_local() / p
+            if rel.is_dir():
+                return rel
+            logging.getLogger(__name__).error(
+                f"ONCOPROD_BASE={base!r} aponta para pasta inexistente ({rel}); "
+                f"usando a pasta do sistema.")
         elif p.is_dir():
             return p
         else:
             logging.getLogger(__name__).error(
                 f"ONCOPROD_BASE aponta para pasta inexistente ({base}); "
-                f"usando a pasta local. Corrija o .env.")
+                f"usando a pasta do sistema. Corrija o .env.")
     return _dir_local()
 
 

@@ -11,14 +11,8 @@ from functools import wraps
 
 
 def _get_runtime_dir() -> Path:
-    cwd = Path.cwd()
-    if (cwd / "config.json").exists():
-        return cwd
-    if getattr(sys, "frozen", False):
-        try:
-            return Path(sys.executable).resolve().parent
-        except Exception:
-            return cwd
+    """Pasta do sistema — os logs ficam em <pasta do sistema>/logs.
+    Desde 29/10/2026 não depende da pasta de onde o sistema foi aberto."""
     return Path(__file__).resolve().parent
 
 

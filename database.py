@@ -15,14 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 def _get_runtime_dir() -> Path:
-    cwd = Path.cwd()
-    if (cwd / "config.json").exists():
-        return cwd
-    if getattr(sys, "frozen", False):
-        try:
-            return Path(sys.executable).resolve().parent
-        except Exception:
-            return cwd
+    """Pasta do sistema. Desde 29/10/2026 é SEMPRE a pasta do código
+    (caminhos.RAIZ) — não depende mais da pasta de onde o sistema foi aberto.
+    A regra antiga ("cwd, se tiver config.json") existia para o desktop, que
+    não é mais usado, e podia abrir o banco de outra pasta sem avisar."""
     return Path(__file__).resolve().parent
 
 # Whitelist para prevenção de SQL Injection em operações dinâmicas
@@ -113,6 +109,12 @@ CAMPOS_INFO_CONTRATO = frozenset([
 
 # Serializa salvar_dataframe no processo (ver comentário lá — cache em dobro).
 _LOCK_SALVAR_DATAFRAME = threading.Lock()
+
+
+def caminho_banco_principal() -> Path:
+    """O dados.db que o sistema abre — a MESMA regra do DatabaseManager.
+    Usado pelo backup, para nunca copiar um banco e usar outro."""
+    return Path(DatabaseManager._resolve_db_path("dados.db"))
 
 
 class DatabaseManager:
@@ -209,13 +211,19 @@ class DatabaseManager:
         except Exception as e:
             return False, str(e)
 
-    def _resolve_db_path(self, db_path):
+    @staticmethod
+    def _resolve_db_path(db_path):
         """Resolve o caminho do banco de forma DETERMINÍSTICA.
 
         Ordem de precedência:
           1. caminho absoluto passado explicitamente ao construtor;
           2. variável de ambiente ONCOPROD_DB (definida no .env);
-          3. `_get_runtime_dir()`, o comportamento histórico.
+          3. a pasta do sistema (`_get_runtime_dir()`).
+
+        29/10/2026: ONCOPROD_DB RELATIVO passa a valer, resolvido a partir
+        da pasta do sistema (antes era ignorado). Assim o .env nunca precisa
+        de caminho fixo. O padrão (sem a variável) é a pasta do sistema, e o
+        `.env` de produção não define mais a variável.
 
         Por que a variável de ambiente existe (incidente de 31/07/2026):
         o padrão era `"dados.db"` relativo, resolvido por `_get_runtime_dir()`,
@@ -285,9 +293,14 @@ class DatabaseManager:
                     f"ONCOPROD_DB={env_db!r} é caminho de outra plataforma "
                     f"(os.name={os.name!r}); ignorado nesta execução. "
                     f"No app Windows ele é usado normalmente.")
-            else:
-                logging.getLogger(__name__).warning(
-                    f"ONCOPROD_DB deve ser caminho ABSOLUTO (recebido: {env_db!r}); ignorado.")
+            elif not _abs:
+                # Relativo: a partir da pasta do sistema, nunca do cwd.
+                rel_p = _get_runtime_dir() / env_p
+                if rel_p.parent.is_dir():
+                    return rel_p
+                logging.getLogger(__name__).error(
+                    f"ONCOPROD_DB={env_db!r} aponta para pasta inexistente "
+                    f"({rel_p.parent}); usando a pasta do sistema.")
 
         return _get_runtime_dir() / p
 

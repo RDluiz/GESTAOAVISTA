@@ -40,6 +40,25 @@ ARQUIVOS = ["dados.db", "web_users.db", "config.json"]
 ARQUIVO_STATUS = PASTA_BACKUP / "status.json"
 
 
+def origem_de(nome: str) -> Path:
+    """De onde vem cada arquivo do backup — a MESMA regra que o sistema usa.
+
+    Corrigido em 29/10/2026: antes o backup lia sempre RAIZ/dados.db, mesmo
+    quando ONCOPROD_DB mandava o sistema abrir outro arquivo. Os dois só
+    concordavam por coincidência; se divergissem, o backup diário copiaria
+    um banco que ninguém usa, e o "ok" do status seria mentira.
+    """
+    import os
+    if nome == "dados.db":
+        from database import caminho_banco_principal
+        return caminho_banco_principal()
+    if nome == "web_users.db":
+        from caminhos import na_raiz
+        env = os.environ.get("WEB_DB_PATH", "").strip()
+        return na_raiz(env) if env else RAIZ / nome
+    return RAIZ / nome
+
+
 def _gravar_status(ok: bool, detalhe: str = ""):
     PASTA_BACKUP.mkdir(exist_ok=True)
     agora = datetime.now().isoformat(timespec="seconds")
@@ -179,7 +198,7 @@ def rodar(manter: int = MANTER_PADRAO):
     ok_total = True
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for nome in ARQUIVOS:
-            origem = RAIZ / nome
+            origem = origem_de(nome)
             if not origem.exists():
                 print(f"[AVISO] {nome} não existe — pulando")
                 continue

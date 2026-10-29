@@ -98,6 +98,14 @@ async def lifespan(app: FastAPI):
         print(f"ERRO CRÍTICO: backend não inicializou ({e}). "
               f"A API vai subir, mas as rotinas de manutenção foram puladas.")
 
+    # Diz na janela QUAL banco está aberto (29/10/2026). Se um dia o sistema
+    # abrir o arquivo errado (pasta copiada, variável esquecida), aparece
+    # aqui na hora, em vez de passar meses invisível como em 31/07/2026.
+    from app.config import WEB_DB_PATH as _web_db
+    print(f"Pasta do sistema : {Path(__file__).resolve().parents[3]}")
+    print(f"Banco em uso     : {b.db.db_path if b is not None else '(não abriu)'}")
+    print(f"Usuários em uso  : {_web_db}")
+
     if b is not None:
         # Rotinas diárias (manutenção do banco, backup, varredura do PNCP,
         # Oportunidades, CAPAG). Desde 06/10/2026 (PLANO_ESCALA_100, etapa 2)
