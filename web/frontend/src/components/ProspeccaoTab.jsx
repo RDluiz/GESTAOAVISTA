@@ -10,9 +10,11 @@
  * quem comprou, quando, de quem, e em que ponto do processo está agora.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { usePersistedState } from '../hooks/usePersistedState'
 import {
   Compass, RefreshCw, AlertTriangle, Search, Building2,
   Check, CircleDot, LayoutGrid, List, StopCircle, Trash2, FileSpreadsheet, Upload,
+  ClipboardList,
 } from 'lucide-react'
 // A SheetJS pesa ~400 KB. Importada no topo, ela entrava no chunk da página de
 // Contratos e era baixada por QUEM SÓ QUERIA VER A TABELA DE CONTRATOS. Agora só
@@ -20,7 +22,10 @@ import {
 const carregarXLSX = () => import('xlsx')
 import api from '../api/client'
 import DataTable from './DataTable'
+import BuscaPorOrgao from './BuscaPorOrgao'
+import FichaLabModal from './FichaLabModal'
 import { fmtDataPncp, diasAte } from '../utils/pncp'
+import { temFicha } from '../utils/fichaLab'
 import { fmtBRL } from '../utils/format'
 
 /* Estágio da compra. A cor comunica o que dá para FAZER com aquilo:
@@ -61,9 +66,11 @@ const FONTES = [
   { id: 'reme',         rot: 'REME / RENAME',    dica: 'As moléculas que o SUS lista, mesmo as que não trabalhamos hoje.' },
 ]
 
+// PUBLICADO logo depois de PRAZO (pedido do Luiz, 28/10/2026): as duas datas
+// lado a lado dizem de cara se o edital é novo e quanto tempo ainda resta.
 const COLS_ITENS = [
-  'ESTAGIO', 'PRAZO', 'PRINCIPIO_ATIVO', 'ORGAO', 'UF', 'MUNICIPIO', 'CAPAG',
-  'TIPO', 'FORNECEDOR', 'RELACAO', 'VALOR', 'PUBLICADO', 'VIGENCIA',
+  'ESTAGIO', 'PRAZO', 'PUBLICADO', 'PRINCIPIO_ATIVO', 'ORGAO', 'UF', 'MUNICIPIO', 'CAPAG',
+  'TIPO', 'FORNECEDOR', 'RELACAO', 'VALOR', 'VIGENCIA',
   'MODALIDADE', 'OBJETO', 'NUMERO_CONTROLE',
 ]
 const COLS_ORGAOS = [
@@ -109,6 +116,9 @@ export default function ProspeccaoTab() {
   const [erro, setErro] = useState('')
   const [varredura, setVarredura] = useState(null)
   const [visao, setVisao] = useState('orgaos')
+  // Eixo da busca (15/10/2026): pela MOLÉCULA (o de sempre) ou pelo ÓRGÃO —
+  // tudo que o órgão tem aberto, item a item, sem depender do nome bater.
+  const [modo, setModo] = usePersistedState('prospeccao_modo', 'molecula')
   const [busca, setBusca] = useState({
     molecula: '', ufs: [], dias: 730, estrito: false,
     fonte: 'digitada', apenas_abertos: false, limite_moleculas: '',
@@ -118,6 +128,8 @@ export default function ProspeccaoTab() {
   const [exportandoContrato, setExportandoContrato] = useState(false)
   const [msg, setMsg] = useState('')
   const [filtros, setFiltros] = useState({ estagio: '', excluir_carteira: false })
+  // Ficha de dados para o laboratório: { row (linha CRUA), opts, texto }.
+  const [ficha, setFicha] = useState(null)
   const [limite, setLimite] = useState(5000)
   // Total REAL do recorte (a base pode ser maior que o limite) e se cortou.
   const [meta, setMeta] = useState({ total: 0, exibidos: 0, truncado: false })
@@ -398,6 +410,10 @@ export default function ProspeccaoTab() {
         _estagio: o.estagio,
         _recente: recente,
         _tipo: o.tipo,
+        // A ficha usa campos que a tabela não exibe (descricao_item,
+        // quantidade, encerramento_proposta). Guardar a linha crua evita
+        // uma segunda ida ao servidor só para montar um texto.
+        _raw: o,
       }
     })
   }, [itens])
@@ -426,6 +442,11 @@ export default function ProspeccaoTab() {
       _link: o.link,
       _estagio: o.estagio,
     })), [orgaos, filtros.excluir_carteira])
+
+  // A ficha (cartão + texto) mora em FichaLabModal — a mesma da busca por órgão.
+  function abrirFicha(row) {
+    setFicha(row._raw || row)
+  }
 
   const fmtQtde = v => {
     const n = Number(v) || 0
@@ -624,8 +645,30 @@ export default function ProspeccaoTab() {
   const estagios = Object.entries(resumo?.por_estagio ?? {})
     .sort((a, b) => b[1] - a[1])
 
+  const seletorModo = (
+    <div className="flex items-center gap-1 bg-white rounded-xl shadow-sm border border-gray-100 p-1 w-fit">
+      {[['molecula', 'Por molécula', Compass], ['orgao', 'Por órgão (editais abertos)', Building2]].map(([id, rot, Icon]) => (
+        <button key={id} onClick={() => setModo(id)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+            modo === id ? 'bg-brand-600 text-white' : 'text-gray-600 hover:bg-gray-50'}`}>
+          <Icon size={13} /> {rot}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (modo === 'orgao') {
+    return (
+      <div className="space-y-5">
+        {seletorModo}
+        <BuscaPorOrgao ufsDisp={ufsDisp} />
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-5">
+      {seletorModo}
       {erro && (
         <div className="flex items-start gap-3 bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">
           <AlertTriangle size={18} className="flex-shrink-0 mt-0.5" /><p>{erro}</p>
@@ -997,6 +1040,7 @@ export default function ProspeccaoTab() {
         )}
 
         <DataTable
+          ordemInicial={{ col: 'PUBLICADO', dir: 'desc' }}  // regra do Luiz (30/10/2026): mais novo primeiro
           rows={visao === 'orgaos' ? linhasOrgaos : linhasItens}
           columns={visao === 'orgaos' ? COLS_ORGAOS : COLS_ITENS}
           pageSize={50}
@@ -1004,6 +1048,12 @@ export default function ProspeccaoTab() {
           exportPdf
           exportExtraColumns={['LINK', 'MAIS_RECENTE']}
           onRowClick={row => row._link && window.open(row._link, '_blank', 'noopener')}
+          rowAction={visao === 'orgaos' ? null : {
+            icon: ClipboardList,
+            title: 'Dados para o laboratório',
+            visivel: row => temFicha(row._estagio),
+            onClick: abrirFicha,
+          }}
           getRowClass={row => [
             ESTAGIOS[row._estagio]?.linha || '',
             row._recente ? (CORES_RECENTE[row._tipo] || 'border-l-4 border-l-amber-400') : '',
@@ -1032,6 +1082,9 @@ export default function ProspeccaoTab() {
           Contratações Públicas.
         </p>
       </div>
+
+      {/* Ficha de dados para o laboratório — componente compartilhado. */}
+      {ficha && <FichaLabModal row={ficha} onClose={() => setFicha(null)} onErro={setErro} />}
     </div>
   )
 }

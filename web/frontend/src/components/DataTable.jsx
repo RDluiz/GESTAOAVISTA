@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight, Download, Printer, Eye, CircleDot } from 'lucide-react'
-import { parseBRL, toDate, detectTipo, formatVal, cellAlign, linhaCSV } from '../utils/format'
+import { parseBRL, toDate, detectTipo, formatVal, cellAlign, linhaCSV, chaveData, chavePrazo } from '../utils/format'
 
 const PAGE_SIZES = [25, 50, 100]
 
@@ -88,12 +88,21 @@ export default function DataTable({
   chipAtivo = '',        // key do chip ligado ('' = todos)
   onChip = null,         // (key) => void — '' quando o usuário volta para "todos"
   chipsTitulo = '',      // rótulo curto antes dos chips (ex.: 'PNCP')
+  // Botão de ação por linha, na mesma célula do checkbox/olho — e portanto já
+  // com stopPropagation: o clique NÃO dispara o onRowClick da linha (que em
+  // várias abas abre o portal numa aba nova).
+  // { icon: Componente, title: string | (row)=>string, onClick: (row)=>void,
+  //   visivel?: (row)=>bool }
+  rowAction = null,
+  // Ordem ao abrir a tabela: { col, dir }. Regra do Luiz (30/10/2026): onde
+  // há data de PUBLICAÇÃO, abre do mais novo para o mais antigo.
+  ordemInicial = null,
 }) {
   const [page,     setPage]     = useState(1)
   const [pageSize, setPageSize] = useState(initPageSize)
   const [search,   setSearch]   = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [sort,     setSort]     = useState({ col: null, dir: 'asc' })
+  const [sort,     setSort]     = useState(() => ordemInicial || { col: null, dir: 'asc' })
 
   // Debounce de 250ms na busca para evitar travar a UI em datasets grandes
   useEffect(() => {
@@ -125,6 +134,28 @@ export default function DataTable({
     return m
   }, [cols, colTipos])
 
+  // Coluna de DATA por conteúdo (30/10/2026): o nome não basta — PUBLICADO,
+  // ENCERRA, ÚLTIMA COMPRA... chegavam como texto e ordenavam pelo dia.
+  // Vale como data quando >= 80% dos valores preenchidos são datas.
+  const ehData = useMemo(() => {
+    const m = {}
+    const amostra = rows.length > 400 ? rows.slice(0, 400) : rows
+    for (const c of cols) {
+      const t = tipoMap[c]
+      if (t === 'date') { m[c] = true; continue }
+      if (t === 'brl' || t === 'qty' || t === 'pct') { m[c] = false; continue }
+      let n = 0, ok = 0
+      for (const r of amostra) {
+        const v = r[c]
+        if (v === null || v === undefined || v === '' || v === '—' || v === '-') continue
+        n++
+        if (chaveData(v) !== null) ok++
+      }
+      m[c] = n > 0 && ok / n >= 0.8
+    }
+    return m
+  }, [rows, cols, tipoMap])
+
   const filtered = useMemo(() => {
     if (!debouncedSearch.trim()) return rows
     const q = debouncedSearch.toLowerCase()
@@ -137,46 +168,57 @@ export default function DataTable({
       const cache = {}
       for (const c of cols) {
         const tipo = tipoMap[c]
-        if (tipo === 'brl' || tipo === 'qty' || tipo === 'pct') {
+        if (ehData[c]) {
+          // timestamp; formatos fora do padrão ainda passam pelo toDate
+          const k = chaveData(row[c])
+          const d = k === null ? toDate(String(row[c] ?? '')) : null
+          cache[c] = k !== null ? k : (d ? d.getTime() : null)
+        } else if (tipo === 'brl' || tipo === 'qty' || tipo === 'pct') {
           cache[c] = parseBRL(row[c])
-        } else if (tipo === 'date') {
-          cache[c] = toDate(String(row[c] ?? ''))
-        }
-        // Para texto genérico, também pré-computa o parse numérico
-        if (tipo === 'text') {
-          cache[c + '__num'] = parseBRL(row[c])
+        } else {
+          // Texto: prazo ("HOJE", "12 dia(s)") ou número, quando houver
+          const pz = chavePrazo(row[c])
+          cache[c + '__num'] = pz !== null ? pz : parseBRL(row[c])
         }
       }
       return cache
     })
-  }, [filtered, cols, tipoMap])
+  }, [filtered, cols, tipoMap, ehData])
 
   const sorted = useMemo(() => {
     if (!sort.col) return filtered
     const tipo = tipoMap[sort.col] ?? 'text'
-    return [...filtered].sort((a, b) => {
-      const idxA = filtered.indexOf(a)
-      const idxB = filtered.indexOf(b)
+    const data = !!ehData[sort.col]
+    // Ordena ÍNDICES: antes cada comparação procurava a linha com indexOf(), que
+    // percorre a lista inteira — com 5.000 linhas o clique travava a tela.
+    const ordem = filtered.map((_, i) => i)
+    ordem.sort((idxA, idxB) => {
+      const a = filtered[idxA], b = filtered[idxB]
       const parsedA = parsedCache[idxA]
       const parsedB = parsedCache[idxB]
       const av = a[sort.col] ?? ''
       const bv = b[sort.col] ?? ''
+
+      // Data (pelo nome ou pelo conteúdo). Sem data vai SEMPRE para o fim.
+      if (data) {
+        const da = parsedA?.[sort.col]
+        const db = parsedB?.[sort.col]
+        if (da != null && db != null) return sort.dir === 'asc' ? da - db : db - da
+        if (da != null) return -1
+        if (db != null) return 1
+        return 0
+      }
+
+      // Vazio ('', '—') vai sempre para o fim, em qualquer direção.
+      const vazioA = av === '' || av === '—' || av === '-'
+      const vazioB = bv === '' || bv === '—' || bv === '-'
+      if (vazioA !== vazioB) return vazioA ? 1 : -1
 
       // Numérico: BRL, qty, pct
       if (tipo === 'brl' || tipo === 'qty' || tipo === 'pct') {
         const na = parsedA?.[sort.col]
         const nb = parsedB?.[sort.col]
         if (!isNaN(na) && !isNaN(nb)) return sort.dir === 'asc' ? na - nb : nb - na
-      }
-
-      // Data
-      if (tipo === 'date') {
-        const da = parsedA?.[sort.col]
-        const db = parsedB?.[sort.col]
-        if (da && db) return sort.dir === 'asc' ? da - db : db - da
-        if (da) return sort.dir === 'asc' ? -1 : 1
-        if (db) return sort.dir === 'asc' ?  1 : -1
-        return 0
       }
 
       // Texto genérico: usa valor numérico pré-calculado
@@ -187,16 +229,19 @@ export default function DataTable({
       const cmp = String(av).localeCompare(String(bv), 'pt-BR', { sensitivity: 'base' })
       return sort.dir === 'asc' ? cmp : -cmp
     })
-  }, [filtered, sort, tipoMap, parsedCache])
+    return ordem.map(i => filtered[i])
+  }, [filtered, sort, tipoMap, parsedCache, ehData])
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize))
   const curPage    = Math.min(page, totalPages)
   const paged      = sorted.slice((curPage - 1) * pageSize, curPage * pageSize)
 
   function toggleSort(col) {
+    // 1º clique numa coluna de DATA = mais novo primeiro (regra do Luiz,
+    // 30/10/2026); nas demais, crescente. O 2º clique inverte.
     setSort(s => s.col === col
       ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' }
-      : { col, dir: 'asc' }
+      : { col, dir: ehData[col] ? 'desc' : 'asc' }
     )
     setPage(1)
   }
@@ -280,7 +325,7 @@ export default function DataTable({
         <table className="min-w-full text-sm">
           <thead className="bg-gray-50 border-b sticky top-0 z-10">
             <tr>
-              {(selectable || eyeStatus) && (
+              {(selectable || eyeStatus || rowAction) && (
                 <th className="px-3 py-3 w-10">
                   {selectable && (
                     <input
@@ -307,7 +352,7 @@ export default function DataTable({
           <tbody className="divide-y divide-gray-100">
             {paged.length === 0 ? (
               <tr>
-                <td colSpan={cols.length + (selectable || eyeStatus ? 1 : 0)} className="text-center py-10 text-gray-400">
+                <td colSpan={cols.length + (selectable || eyeStatus || rowAction ? 1 : 0)} className="text-center py-10 text-gray-400">
                   Nenhum registro encontrado
                 </td>
               </tr>
@@ -321,7 +366,7 @@ export default function DataTable({
                 onClick={rowClick}
                 className={`hover:bg-brand-50 transition-colors ${(selectable || onRowClick) ? 'cursor-pointer' : ''} ${selectable && isSelected && isSelected(row) ? 'bg-brand-50' : ''} ${getRowClass ? getRowClass(row) : ''}`}
               >
-                {(selectable || eyeStatus) && (
+                {(selectable || eyeStatus || rowAction) && (
                   <td className="px-3 py-2.5 w-16" onClick={e => e.stopPropagation()}>
                     <div className="flex items-center gap-1.5">
                       {selectable && (
@@ -358,6 +403,20 @@ export default function DataTable({
                             }`}
                           >
                             <Eye size={14} fill={ativo ? 'currentColor' : 'none'} />
+                          </button>
+                        )
+                      })()}
+                      {rowAction && (!rowAction.visivel || rowAction.visivel(row)) && (() => {
+                        const Icone = rowAction.icon
+                        const titulo = typeof rowAction.title === 'function'
+                          ? rowAction.title(row) : rowAction.title
+                        return (
+                          <button
+                            onClick={() => rowAction.onClick(row)}
+                            title={titulo || ''}
+                            className="p-1 rounded text-gray-400 hover:text-brand-600 hover:bg-gray-100 transition"
+                          >
+                            {Icone ? <Icone size={14} /> : '•'}
                           </button>
                         )
                       })()}
