@@ -116,3 +116,6 @@ Onco+/
 
 # Cache do pytest
 .pytest_cache/
+
+# Cópia de segurança do scripts/emagrecer_banco.py (30/10/2026)
+dados_antes_emagrecer.db

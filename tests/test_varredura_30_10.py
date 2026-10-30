@@ -93,3 +93,55 @@ def test_backend_sem_metodo_definido_duas_vezes():
 def test_rota_observacao_nao_desempacota_dict():
     py = _ler(RAIZ / "web" / "backend" / "app" / "routers" / "titulos.py")
     assert "ok, msg = backend.salvar_observacao_titulo" not in py
+
+
+# ── Pacote 2: cache de itens enxuto ────────────────────────────────────────
+def _item_completo(n):
+    return {"numeroItem": n, "descricao": f"ITEM {n}", "quantidade": 10.0,
+            "valorUnitarioEstimado": 1.5, "valorTotal": 15.0, "unidadeMedida": "FR",
+            "materialOuServico": "M", "orcamentoSigiloso": False,
+            "imagem": 0, "ncmNbsCodigo": None, "patrimonio": None,
+            "percentualMargemPreferenciaNormal": None, "tipoBeneficioNome": "Sem benefício"}
+
+
+def test_enxugar_mantem_quantidade_ordem_e_campos_usados():
+    from services.pncp_service import enxugar_itens, CAMPOS_ITEM_CACHE
+    itens = [_item_completo(3), _item_completo(1), "nao-dict"]
+    out = enxugar_itens(itens)
+    assert len(out) == 3 and [d["numeroItem"] for d in out[:2]] == [3, 1]
+    assert out[2] == "nao-dict"
+    assert set(out[0]) <= set(CAMPOS_ITEM_CACHE)
+    for campo in ("descricao", "quantidade", "valorUnitarioEstimado", "valorTotal",
+                  "unidadeMedida", "materialOuServico", "orcamentoSigiloso"):
+        assert out[0][campo] == itens[0][campo]
+    assert "imagem" not in out[0] and "ncmNbsCodigo" not in out[0]
+    assert itens[0]["imagem"] == 0, "não pode alterar a lista original"
+
+
+def test_cache_grava_enxuto(db_vazio):
+    import json
+    from services import pncp_service as ps
+    db_vazio.init_db()
+    ps._gravar_cache_itens(db_vazio, "00000000000000-2026-1", [_item_completo(1), _item_completo(2)])
+    lido = ps._ler_cache_itens(db_vazio, "00000000000000-2026-1")
+    itens = json.loads(lido["itens"])
+    assert len(itens) == 2 and "imagem" not in itens[0] and itens[1]["descricao"] == "ITEM 2"
+
+
+def test_campos_lidos_pelo_codigo_estao_no_cache():
+    """Todo campo de item do PNCP citado no código precisa sobreviver ao
+    enxugamento — senão a leitura passaria a receber None em silêncio."""
+    from services.pncp_service import CAMPOS_ITEM_CACHE
+    descartados = {"materialOuServicoNome", "itemCategoriaId", "itemCategoriaNome", "patrimonio",
+                   "codigoRegistroImobiliario", "criterioJulgamentoId", "tipoBeneficio",
+                   "tipoBeneficioNome", "incentivoProdutivoBasico", "dataInclusao", "imagem",
+                   "aplicabilidadeMargemPreferenciaNormal", "aplicabilidadeMargemPreferenciaAdicional",
+                   "percentualMargemPreferenciaNormal", "percentualMargemPreferenciaAdicional",
+                   "ncmNbsCodigo", "ncmNbsDescricao", "categoriaItemCatalogo",
+                   "tipoMargemPreferencia", "exigenciaConteudoNacional"}
+    assert not descartados & set(CAMPOS_ITEM_CACHE)
+    codigo = "".join(p.read_text(encoding="utf-8", errors="ignore")
+                     for base in ("services", "COMPRAS/monitor_pncp", "web/backend/app")
+                     for p in (RAIZ / base).rglob("*.py"))
+    usados = sorted(c for c in descartados if re.search(rf"""['"]{c}['"]""", codigo))
+    assert not usados, f"campo descartado do cache passou a ser lido no código: {usados}"

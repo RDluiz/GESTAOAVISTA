@@ -1600,6 +1600,33 @@ def _ler_cache_itens(db, chave: str):
         return None
 
 
+# Campos de cada item do PNCP que ficam no cache (varredura 30/10/2026,
+# pacote 2). A API devolve ~36 campos por item e o cache guardava todos:
+# pncp_itens_cache chegou a 989 MB (62% do banco). Só estes são lidos pelo
+# código (medido por busca de cada nome no código inteiro) ou são úteis
+# para mostrar o item; os demais (margem de preferência, NCM, patrimônio,
+# benefício, imagem...) nunca são lidos. A ordem e a QUANTIDADE de itens não
+# mudam — a marca de suspeita de truncagem conta itens, não campos.
+# Precisa de um campo novo? Acrescente aqui; linhas antigas o ganham na
+# próxima recoleta.
+CAMPOS_ITEM_CACHE = (
+    "numeroItem", "descricao", "materialOuServico", "quantidade",
+    "unidadeMedida", "valorUnitarioEstimado", "valorTotal",
+    "orcamentoSigiloso", "situacaoCompraItem", "situacaoCompraItemNome",
+    "temResultado", "criterioJulgamentoNome", "catalogoCodigoItem",
+    "informacaoComplementar", "dataAtualizacao",
+)
+
+
+def enxugar_itens(itens: list) -> list:
+    """Cópia da lista com só os CAMPOS_ITEM_CACHE de cada item (os que vierem
+    na resposta). Item que não é dict passa intacto."""
+    if not isinstance(itens, list):
+        return itens
+    return [{k: it[k] for k in CAMPOS_ITEM_CACHE if k in it}
+            if isinstance(it, dict) else it for it in itens]
+
+
 def _gravar_cache_itens(db, chave: str, itens: list, encerramento: str = "",
                         numero_controle: str = "",
                         suspeita_truncagem: int = 0) -> None:
@@ -1623,7 +1650,8 @@ def _gravar_cache_itens(db, chave: str, itens: list, encerramento: str = "",
                 "encerramento_proposta=excluded.encerramento_proposta, "
                 "numero_controle_pncp=excluded.numero_controle_pncp, "
                 "suspeita_truncagem=excluded.suspeita_truncagem",
-                (chave, json.dumps(itens, ensure_ascii=False),
+                (chave, json.dumps(enxugar_itens(itens), ensure_ascii=False,
+                                   separators=(",", ":")),
                  str(encerramento or "")[:10], str(numero_controle or ""),
                  1 if suspeita_truncagem else 0))
             conn.commit()
