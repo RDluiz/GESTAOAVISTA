@@ -158,7 +158,13 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
       .finally(() => setLoading(false))
   }
 
-  useEffect(() => { carregar(); return () => clearInterval(timerRef.current) }, [])
+  useEffect(() => () => clearInterval(timerRef.current), [])
+  // 30/10/2026: cartões e chips faziam setF(...) e logo depois
+  // setTimeout(carregar, 0) — o carregar era o do render ANTERIOR e buscava
+  // com o filtro velho ("um clique atrasado": clicar "Novo ficou conosco"
+  // depois de "Perdemos o novo" trazia os perdidos). Filtro de tela é
+  // estado; a busca é efeito desse estado. Roda também na abertura.
+  useEffect(() => { carregar() }, [filtros.status, filtros.tipo, filtros.faixa]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Prévia: quantos alvos os filtros atuais alcançam
   function previaAlvos() {
@@ -333,7 +339,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
           const ativo = filtros.status === statusKey
           return (
             <button key={key}
-              onClick={() => { setF('status', ativo ? '' : statusKey); setTimeout(carregar, 0) }}
+              onClick={() => setF('status', ativo ? '' : statusKey)}
               className={`bg-white rounded-xl shadow-sm p-4 flex items-center gap-3 text-left transition
                           ${ativo ? 'ring-2 ring-brand-500' : 'hover:shadow-md'}`}>
               <div className={`p-2 rounded-lg ${color}`}><Icon size={16} className="text-white" /></div>
@@ -361,7 +367,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs text-gray-500">Documentos:</span>
           {Object.entries(resumo.por_tipo).map(([t, n]) => (
-            <button key={t} onClick={() => { setF('tipo', filtros.tipo === t ? '' : t); setTimeout(carregar, 0) }}
+            <button key={t} onClick={() => setF('tipo', filtros.tipo === t ? '' : t)}
               title={t === 'Empenho' ? 'Empenho — valor efetivamente comprometido pelo órgão' : t}
               className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition
                 ${t === 'Empenho'
@@ -381,7 +387,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs text-gray-500">Casamento:</span>
           {[['', 'todos'], ['atual', 'atual'], ['nova', '§2.5 nova'], ['relacionada', '§2.5 relacionada'], ['vazia', 'sem classificação']].map(([v, rot]) => (
-            <button key={v || 'todos'} onClick={() => { setF('faixa', filtros.faixa === v ? '' : v); setTimeout(carregar, 0) }}
+            <button key={v || 'todos'} onClick={() => setF('faixa', filtros.faixa === v ? '' : v)}
               className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition
                 ${v === 'nova' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   : v === 'relacionada' ? 'bg-sky-50 text-sky-700 border-sky-200'

@@ -34,14 +34,18 @@ export default function PncpNovidades({ onLidas }) {
   //: Chip de situação ligado ('' = todos). Mesma barra da tela de Contratos.
   const [chipSituacao, setChipSituacao] = useState('')
 
-  function carregar() {
+  // `clienteForcado`: o clique num órgão passa o CNPJ direto (30/10/2026).
+  // Antes fazia setCliente(...) e chamava o carregar logo depois — ele lia o
+  // cliente ANTERIOR e mostrava as novidades do órgão errado.
+  function carregar(clienteForcado) {
     setLoading(true); setErro('')
     const params = {}
-    if (cliente.trim()) params.cliente = cliente.trim()
+    const cli = (typeof clienteForcado === 'string' ? clienteForcado : cliente).trim()
+    if (cli) params.cliente = cli
     params.apenas_nao_lidas = naoLidas
     if (!naoLidas) params.dias = 30
 
-    Promise.all([getNovidades(params), getMonitor(cliente.trim() ? { cliente: cliente.trim() } : {})])
+    Promise.all([getNovidades(params), getMonitor(cli ? { cliente: cli } : {})])
       .then(([n, m]) => {
         setNovidades(n.novidades ?? [])
         setOrgaos(m.orgaos ?? [])
@@ -182,6 +186,7 @@ export default function PncpNovidades({ onLidas }) {
               <span className="text-xs text-gray-400">Clique numa linha para abrir no PNCP</span>
             </div>
             <DataTable
+              ordemInicial={{ col: 'PUBLICACAO', dir: 'desc' }}  // regra do Luiz (30/10/2026): mais novo primeiro
               rows={linhasVisiveis}
               columns={COLS_NOV}
               pageSize={50}
@@ -231,7 +236,7 @@ export default function PncpNovidades({ onLidas }) {
                   {orgaos.map(o => (
                     <tr key={o.cnpj_orgao}
                         className={`hover:bg-brand-50 cursor-pointer ${o.novidades > 0 ? 'bg-amber-50' : ''}`}
-                        onClick={() => { setCliente(o.cnpj_orgao); setAba('novidades'); setTimeout(carregar, 0) }}>
+                        onClick={() => { setCliente(o.cnpj_orgao); setAba('novidades'); carregar(o.cnpj_orgao) }}>
                       <td className="px-4 py-2 max-w-xs truncate">{o.orgao || '—'}</td>
                       <td className="px-4 py-2 whitespace-nowrap text-gray-500">{o.cnpj_orgao}</td>
                       <td className="px-4 py-2 whitespace-nowrap text-gray-500">{o.uasg || '—'}</td>

@@ -552,6 +552,7 @@ export default function OportunidadesTab() {
             </div>
           </div>
           <DataTable
+            ordemInicial={{ col: 'PUBLICADO', dir: 'desc' }}  // regra do Luiz (30/10/2026): mais novo primeiro
             rows={linhas}
             columns={COLS}
             pageSize={50}

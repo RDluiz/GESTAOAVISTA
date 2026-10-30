@@ -35,6 +35,38 @@ export function parseBRL(val) {
 /** Alias mais curto */
 export const toNum = parseBRL
 
+/**
+ * Chave de ORDENAÇÃO de data: timestamp (ms) ou null. Aceita "DD/MM/AAAA",
+ * "AAAA-MM-DD", com ou sem hora ("29/10/2026 14:05", "2026-10-29T14:05").
+ *
+ * 30/10/2026: colunas como PUBLICADO/ENCERRA chegavam à tabela como texto
+ * "29/10/2026" e a ordenação de texto convertia isso no número 29 — a
+ * tabela ordenava pelo DIA. A tabela agora reconhece data pelo conteúdo.
+ */
+export function chaveData(val) {
+  if (val === null || val === undefined) return null
+  if (val instanceof Date) return isNaN(val.getTime()) ? null : val.getTime()
+  const s = String(val).trim()
+  let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T,]+(\d{1,2}):(\d{2}))?/)
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime()
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/)
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)).getTime()
+  return null
+}
+
+/**
+ * Chave de ordenação de PRAZO em dias ("12 dia(s)", "3 dias", "HOJE",
+ * "encerrado"/"passou"). null quando não é um prazo.
+ */
+export function chavePrazo(val) {
+  const s = String(val ?? '').trim().toLowerCase()
+  if (!s) return null
+  if (s === 'hoje') return 0
+  if (s === 'encerrado' || s === 'passou') return -1
+  const m = s.match(/^(-?\d+)\s*dia/)
+  return m ? Number(m[1]) : null
+}
+
 /** Converte string de data para objeto Date (aceita YYYY-MM-DD e DD/MM/YYYY) */
 export function toDate(val) {
   if (!val || val === '' || val === 'nan' || val === 'None' || val === '-' || val === '—') return null
