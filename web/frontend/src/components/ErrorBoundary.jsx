@@ -11,11 +11,13 @@ export default class ErrorBoundary extends Component {
   }
 
   componentDidCatch(erro, info) {
-    enviarTicket({
+    // B3 (30/10/2026): passava o objeto cru e o ticket chegava sem rota,
+    // versão, usuário e ações — montarTicket() é quem preenche isso.
+    enviarTicket(montarTicket({
       mensagem: erro?.message || String(erro),
       stack: `${erro?.stack || ''}\n--- componente ---\n${info?.componentStack || ''}`,
       origem: 'boundary',
-    })
+    }))
   }
 
   render() {

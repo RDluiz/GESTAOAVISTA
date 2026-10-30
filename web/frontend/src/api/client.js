@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { limparTodosEstadosPersistidos } from '../hooks/usePersistedState'
+import { textoDoDetail } from '../utils/mensagemErro'
 
 const api = axios.create({ baseURL: '/api' })
 
@@ -59,6 +60,15 @@ api.interceptors.response.use(
         await esperar(delay)
         return api(cfg)
       }
+    }
+
+    // B1 (30/10/2026): `detail` do 422 é uma LISTA de objetos e derrubava a
+    // tela ao ser desenhado. Normaliza aqui para texto, uma vez para todas as
+    // telas; o original fica em `detail_original`.
+    const corpo = err.response?.data
+    if (corpo && typeof corpo === 'object' && corpo.detail != null && typeof corpo.detail !== 'string') {
+      corpo.detail_original = corpo.detail
+      corpo.detail = textoDoDetail(corpo.detail)
     }
 
     if (status === 401) {

@@ -83,21 +83,21 @@ export function habilitarCapturaGlobal() {
 
   window.addEventListener('error', (e) => {
     registrarAcao('erro', e.message)
-    enviarTicket({
+    enviarTicket(montarTicket({
       mensagem: e.message || 'Erro de script',
       stack: e.error?.stack || '',
       origem: 'erro_nao_tratado',
-    })
+    }))
   })
 
   window.addEventListener('unhandledrejection', (e) => {
     const razao = e.reason
     const msg = razao?.message || String(razao || 'Promise rejeitada')
     registrarAcao('promise', msg)
-    enviarTicket({
+    enviarTicket(montarTicket({
       mensagem: msg,
       stack: razao?.stack || '',
       origem: 'promise_nao_tratada',
-    })
+    }))
   })
 }

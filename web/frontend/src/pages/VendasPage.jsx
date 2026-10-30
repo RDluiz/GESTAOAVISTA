@@ -12,6 +12,7 @@ import {
   DownloadCloud, Loader2, CheckCircle, X, Clock,
 } from 'lucide-react'
 import { useImportDate } from '../hooks/useImportDate'
+import { textoDoDetail } from '../utils/mensagemErro'
 import { fmtBRL, fmtBRLM, parseBRL } from '../utils/format'
 
 const PRIORIDADE_PROD = ['PRODUTO','LABORATÓRIO','QTD','VALOR','CONSUMO/MÊS','TOTAL 12 MESES','ESTOQUE EST.','PREVISÃO COMPRA','ÚLT. COMPRA','CLIENTE','UF','Nº PACIENTES']
@@ -216,7 +217,7 @@ export default function VendasPage() {
         if (res.status === 401) {
           msg = 'Sessão expirada — faça login novamente para importar.'
         } else {
-          try { const j = await res.json(); if (j?.detail) msg = j.detail } catch {}
+          try { const j = await res.json(); if (j?.detail) msg = textoDoDetail(j.detail) } catch {}
         }
         setImportRes('erro')
         setImportMsgs(m => [...m, msg])
@@ -280,7 +281,7 @@ export default function VendasPage() {
         if (res.status === 401) {
           msg = 'Sessão expirada — faça login novamente para importar.'
         } else {
-          try { const j = await res.json(); if (j?.detail) msg = j.detail } catch {}
+          try { const j = await res.json(); if (j?.detail) msg = textoDoDetail(j.detail) } catch {}
         }
         setImportRes('erro')
         setImportMsgs(m => [...m, msg])

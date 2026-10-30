@@ -250,9 +250,6 @@ class BackendLogica:
     def resumo_titulos(self) -> dict:
         return self.titulos.resumo()
 
-    def salvar_observacao_titulo(self, ndoc: str, observacao: str) -> tuple:
-        return self.titulos.salvar_observacao(ndoc, observacao)
-
     def marcar_titulo_pago(self, ndoc: str) -> tuple:
         return self.titulos.marcar_pago_manual(ndoc)
 

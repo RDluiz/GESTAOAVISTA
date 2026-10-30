@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import api from '../api/client'
 
@@ -7,14 +7,18 @@ import api from '../api/client'
  * do React Query quando detecta uma nova importação.
  *
  * @param {string} metaKey - chave em /api/meta/importacoes (ex: 'vendas')
- * @returns {{ data: string|null }}
+ * @returns {{ data: string|null, refresh: () => void }}
+ *
+ * `refresh` relê a data na hora (ex.: logo após uma importação). Antes o hook
+ * só devolvia `data` e a ContratosPage chamava `refreshImportDate()` →
+ * "refreshImportDate is not a function" após importar (B2, 30/10/2026).
  */
 export function useImportDate(metaKey) {
   const [data, setData] = useState(null)
   const prevRef = useRef(null)
   const queryClient = useQueryClient()
 
-  useEffect(() => {
+  const refresh = useCallback(() => {
     if (!metaKey) return
     api.get('/meta/importacoes')
       .then(({ data: d }) => {
@@ -30,5 +34,7 @@ export function useImportDate(metaKey) {
       .catch(() => {})
   }, [metaKey, queryClient])
 
-  return { data }
+  useEffect(() => { refresh() }, [refresh])
+
+  return { data, refresh }
 }

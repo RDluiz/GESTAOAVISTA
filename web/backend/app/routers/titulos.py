@@ -254,10 +254,15 @@ def salvar_obs(
     backend=Depends(get_backend),
 ):
     _exigir_titulo_no_setor(body.ndoc, backend, current_user)
-    ok, msg = backend.salvar_observacao_titulo(body.ndoc, body.observacao)
-    if not ok:
-        raise HTTPException(status_code=500, detail=msg)
-    return {"ok": True, "mensagem": msg}
+    # 30/10/2026: havia DUAS definições de salvar_observacao_titulo em
+    # services/backend.py e a segunda (que devolve dict) apagava a primeira
+    # (que devolvia tupla). `ok, msg = {...}` desempacotava as CHAVES do dict
+    # ("ok", "observacao"), então uma falha de gravação era reportada como
+    # sucesso. Agora lê o dict de verdade.
+    res = backend.salvar_observacao_titulo(body.ndoc, body.observacao)
+    if not res.get("ok"):
+        raise HTTPException(status_code=500, detail=res.get("erro", "Erro ao salvar observação"))
+    return {"ok": True, "mensagem": "Observação salva.", "observacao": res.get("observacao", "")}
 
 
 # ---------------------------------------------------------------------------
