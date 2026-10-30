@@ -192,6 +192,28 @@ def kpi_processos(b):
     return None if r["status"] == "ja_importado" else True
 
 
+
+def dados_publicos(b):
+    """Dados abertos dos estados e plano de compras — a busca é POR DEMANDA.
+    Esta rotina só atualiza o que já está em uso e passou de
+    DADOS_PUBLICOS_AUTO_DIAS dias (padrão 7) sem atualizar; nada vencido ->
+    None (pulada). Ver services/dados_publicos/coleta.py."""
+    from services.dados_publicos import coleta
+    return coleta.rotina_automatica(b)
+
+
+def esferas_pncp(b):
+    """Esfera (Município/Estado/União) dos órgãos publicadores novos — 30/10/2026.
+
+    Consulta o cadastro do PNCP só para CNPJs ainda não consultados: a 1ª
+    rodada cobre o acervo (~2.100 órgãos, alguns minutos); as seguintes, só os
+    órgãos novos do dia. Parou no meio (rede/recusa) -> False: a trava espera
+    e a próxima rodada continua de onde parou."""
+    from services import esfera_orgao
+    r = esfera_orgao.completar(b.db, limite=3000)
+    return not r["interrompido"]
+
+
 #: (nome da trava, função, prazo da trava em s, módulo exigido ou None)
 #: O prazo cobre a rotina mais lenta com folga; se o processo morrer, a trava
 #: expira e a próxima rodada assume.
@@ -199,9 +221,11 @@ ROTINAS = [
     ("manutencao", manutencao, 2 * 3600, None),
     ("backup", backup, 1 * 3600, None),
     ("pncp", varredura_pncp, 6 * 3600, "pncp"),
+    ("esferas_pncp", esferas_pncp, 1 * 3600, "pncp"),
     ("oportunidades", varredura_oportunidades, 6 * 3600, "oportunidades"),
     ("capag", capag, 1 * 3600, "prospeccao"),
     ("kpi_processos", kpi_processos, 1 * 3600, "kpi"),
+    ("dados_publicos", dados_publicos, 2 * 3600, "mercado"),
 ]
 
 

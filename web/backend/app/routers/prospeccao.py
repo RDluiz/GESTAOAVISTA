@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.deps import get_backend, get_current_user, get_user_ufs
 from app.erro_seguro import mensagem_erro_segura
+from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.prospeccao")
 
@@ -46,6 +47,7 @@ def resumo(
     apenas_novos: bool = Query(False),
     excluir_carteira: bool = Query(False, description="Esconde onde já fornecemos"),
     estagio: str = Query(None, description="Filtra pelo estágio (régua do servidor): Proposta aberta | Prazo encerrado | Homologado | Ata vigente | Ata vencida | Contrato vigente | Contrato encerrado | Empenhado"),
+    esferas: str = Query(None, description="Esfera do órgão publicador: M,E,F,X (município, estado, União, não identificado) — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -60,7 +62,7 @@ def resumo(
                          ufs=ufs_lista, tipo=tipo, apenas_novos=apenas_novos,
                          excluir_carteira=excluir_carteira,
                          ufs_permitidas=ufs_permitidas,
-                         estagio=estagio)
+                         estagio=estagio, esferas=_ler_esferas(esferas))
 
 
 @router.get("/")
@@ -73,6 +75,7 @@ def listar(
     excluir_carteira: bool = Query(False, description="Esconde onde já fornecemos"),
     estagio: str = Query(None, description="Filtra pelo estágio (régua do servidor)"),
     limite: int = Query(5000, ge=1, le=20000),
+    esferas: str = Query(None, description="Esfera do órgão publicador: M,E,F,X (município, estado, União, não identificado) — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -83,14 +86,18 @@ def listar(
             backend.db, principio_ativo=principio_ativo, uf=uf, ufs=ufs_lista, tipo=tipo,
             apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
             ufs_permitidas=get_user_ufs(current_user), limite=limite,
-            anexar_capag=True, estagio=estagio)
+            anexar_capag=True, estagio=estagio, esferas=_ler_esferas(esferas))
+        cont = _svc().contar_esferas(
+            backend.db, principio_ativo=principio_ativo, uf=uf, ufs=ufs_lista, tipo=tipo,
+            apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+            ufs_permitidas=get_user_ufs(current_user), estagio=estagio)
         registros = df.fillna("").to_dict(orient="records")
         if df.empty:
             return {"total": 0, "exibidos": 0, "truncado": False,
-                    "limite": limite, "achados": []}
+                    "limite": limite, "achados": [], "contagem_esfera": cont}
         return {"total": total_real, "exibidos": len(df),
                 "truncado": total_real > len(df), "limite": limite,
-                "achados": registros}
+                "achados": registros, "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro ao listar prospecção")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
@@ -129,6 +136,7 @@ def por_orgao(
     ufs: str = Query(None, description="Várias UFs separadas por vírgula"),
     estagio: str = Query(None, description="Filtra pelos órgãos cujo documento representativo está no estágio"),
     limite: int = Query(500, ge=1, le=5000),
+    esferas: str = Query(None, description="M,E,F,X — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -141,7 +149,8 @@ def por_orgao(
         df, total_real = _svc().por_orgao(backend.db, principio_ativo,
                                           ufs_permitidas=get_user_ufs(current_user),
                                           ufs=ufs_lista, limite=limite,
-                                          estagio=estagio, hoje=hoje)
+                                          estagio=estagio, hoje=hoje,
+                                          esferas=_ler_esferas(esferas))
         registros = df.fillna("").to_dict(orient="records")
         if df.empty:
             # Zero linhas é resposta VÁLIDA (não existe órgão nesse estágio),
@@ -153,6 +162,70 @@ def por_orgao(
                 "orgaos": registros}
     except Exception as e:
         logger.exception("Erro em por_orgao")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.get("/orgao/sugestoes")
+def orgao_sugestoes(
+    q: str = Query("", description="Nome ou CNPJ; pode ser vazio quando há UF"),
+    ufs: str = Query(None, description="Só órgãos destas UFs (vírgula)"),
+    limite: int = Query(15, ge=1, le=200),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Autocomplete do campo Órgão: clientes nossos (nome ou CNPJ) e quantos
+    vínculos de publicador aprovados cada um tem."""
+    try:
+        from services import busca_por_orgao
+        ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
+        perm = get_user_ufs(current_user)
+        return {"orgaos": busca_por_orgao.sugerir_orgaos(
+                    backend.db, q, ufs_permitidas=perm, limite=limite, ufs=ufs_lista),
+                # Unidades já vistas publicando no PNCP (16/10/2026) — quem
+                # PUBLICA, que nem sempre é quem assina o contrato.
+                "unidades": busca_por_orgao.sugerir_unidades(
+                    backend.db, q, ufs=ufs_lista, ufs_permitidas=perm,
+                    limite=min(limite, 30))}
+    except Exception as e:
+        logger.exception("Erro em orgao_sugestoes")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.get("/orgao/abertos")
+def orgao_abertos(
+    orgao: str = Query(..., min_length=3, description="CNPJ, UASG ou nome do órgão"),
+    ufs: str = Query(None, description="Várias UFs separadas por vírgula"),
+    texto: str = Query(None, description="O que o usuário DIGITOU antes de escolher na lista "
+                                         "— o sistema aprende texto → publicador"),
+    rotulo: str = Query(None, description="Nome do que foi escolhido, para o aviso"),
+    current_user: dict = Depends(get_current_user),
+    backend=Depends(get_backend),
+):
+    """Editais com proposta ABERTA publicados pelo órgão, item a item, cada
+    item classificado (do portfólio / medicamento fora das listas / outro).
+
+    Consulta sob demanda — nada é gravado. Falha do PNCP vira HTTP 502 com a
+    mensagem, nunca "0 editais" (silêncio da fonte)."""
+    from services import busca_por_orgao
+    ufs_lista = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()] or None
+    try:
+        resultado = busca_por_orgao.buscar(backend.db, orgao, ufs=ufs_lista,
+                                           ufs_permitidas=get_user_ufs(current_user))
+        # Contador "N editais na última busca" ao lado do nome (Luiz, 15/10).
+        # Só grava busca que COMPLETOU — erro do PNCP cai no except abaixo.
+        busca_por_orgao.gravar_ultima_busca(backend.db, orgao, resultado)
+        # Aprendizado (Luiz, 16/10/2026): o texto digitado passa a levar
+        # direto ao publicador que ele escolheu na lista.
+        if texto:
+            busca_por_orgao.aprender(backend.db, texto, resultado["escopo"]["ufs"],
+                                     orgao, rotulo or "")
+        return resultado
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except busca_por_orgao.BuscaPorOrgaoErro as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        logger.exception("Erro em orgao_abertos")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
 
 

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.deps import get_backend, get_current_user, get_user_ufs, require_admin_ou_supervisor
 from app.erro_seguro import mensagem_erro_segura
+from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.oportunidades")
 
@@ -41,6 +42,7 @@ def resumo(
     #: Recorta a listagem às moléculas de uma origem ('carteira',
     #: 'prioritarios', 'reme'). Vazio/'auto' = sem recorte.
     fonte: str = Query(None),
+    esferas: str = Query(None, description="Esfera do órgão publicador: M,E,F,X (município, estado, União, não identificado) — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -48,7 +50,7 @@ def resumo(
     ufs = get_user_ufs(current_user)
     return _svc().resumo(backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
                          apenas_clientes=apenas_clientes, dias_max=dias_max,
-                         ufs_permitidas=ufs)
+                         ufs_permitidas=ufs, esferas=_ler_esferas(esferas))
 
 
 @router.get("/")
@@ -60,6 +62,7 @@ def listar(
     #: Mesma origem do seletor da varredura — a listagem segue o mesmo recorte.
     fonte: str = Query(None),
     limite: int = Query(2000, ge=1, le=20000),
+    esferas: str = Query(None, description="Esfera do órgão publicador: M,E,F,X (município, estado, União, não identificado) — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -68,14 +71,19 @@ def listar(
         df, total_real = _svc().carregar(
             backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
             apenas_clientes=apenas_clientes, dias_max=dias_max,
-            ufs_permitidas=get_user_ufs(current_user), limite=limite)
+            ufs_permitidas=get_user_ufs(current_user), limite=limite,
+            esferas=_ler_esferas(esferas))
+        cont = _svc().contar_esferas(
+            backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
+            apenas_clientes=apenas_clientes, dias_max=dias_max,
+            ufs_permitidas=get_user_ufs(current_user))
         registros = df.fillna("").to_dict(orient="records")
         if df.empty:
             return {"total": 0, "exibidos": 0, "truncado": False,
-                    "limite": limite, "oportunidades": []}
+                    "limite": limite, "oportunidades": [], "contagem_esfera": cont}
         return {"total": total_real, "exibidos": len(df),
                 "truncado": total_real > len(df), "limite": limite,
-                "oportunidades": registros}
+                "oportunidades": registros, "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro em listar oportunidades")
         return {"total": 0, "exibidos": 0, "truncado": False,

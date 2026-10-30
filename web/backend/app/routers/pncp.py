@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
                       require_admin_ou_supervisor)
 from app.erro_seguro import mensagem_erro_segura
+from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.pncp")
 
@@ -156,6 +157,7 @@ def listar_cruzamentos(
                          description="Nome ou CNPJ do fornecedor vencedor — filtra a listagem já gravada (não a varredura)"),
     faixa: str = Query(None, description="Faixa do matcher da §2.5: atual | nova | relacionada | vazia"),
     limite: int = Query(5000, ge=1, le=50000),
+    esferas: str = Query(None, description="Esfera do órgão publicador: M,E,F,X (município, estado, União, não identificado) — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -165,10 +167,13 @@ def listar_cruzamentos(
             backend.db, uf=uf, status=status, principio_ativo=principio_ativo,
             cliente=cliente, tipo=tipo, empresa=empresa, faixa=faixa,
             ufs_permitidas=get_user_ufs(current_user), limite=limite,
+            esferas=_ler_esferas(esferas),
         )
+        cont = df.attrs.get("contagem_esfera", {})
         if df.empty:
-            return {"total": 0, "cruzamentos": []}
-        return {"total": len(df), "cruzamentos": df.fillna("").to_dict(orient="records")}
+            return {"total": 0, "cruzamentos": [], "contagem_esfera": cont}
+        return {"total": len(df), "cruzamentos": df.fillna("").to_dict(orient="records"),
+                "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro em listar_cruzamentos")
         return {"erro": str(e), "total": 0, "cruzamentos": []}
@@ -480,6 +485,7 @@ def listar_novidades(
     apenas_nao_lidas: bool = Query(True),
     dias: int = Query(30, ge=1, le=365),
     limite: int = Query(500, ge=1, le=5000),
+    esferas: str = Query(None, description="Esfera do órgão publicador: M,E,F,X (município, estado, União, não identificado) — vazio = todas"),
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
@@ -488,10 +494,12 @@ def listar_novidades(
         df = _svc().listar_novidades(
             backend.db, ufs_permitidas=get_user_ufs(current_user),
             cliente=cliente, apenas_nao_lidas=apenas_nao_lidas,
-            dias=dias, limite=limite)
+            dias=dias, limite=limite, esferas=_ler_esferas(esferas))
+        cont = df.attrs.get("contagem_esfera", {})
         if df.empty:
-            return {"total": 0, "novidades": []}
-        return {"total": len(df), "novidades": df.fillna("").to_dict(orient="records")}
+            return {"total": 0, "novidades": [], "contagem_esfera": cont}
+        return {"total": len(df), "novidades": df.fillna("").to_dict(orient="records"),
+                "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro em listar_novidades")
         return {"erro": str(e), "total": 0, "novidades": []}

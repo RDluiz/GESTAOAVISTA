@@ -251,6 +251,50 @@ def _contexto_comercial(db) -> tuple[set, set]:
     return clientes, pares
 
 
+def _completar_numeros_do_item(linha: dict, item: dict) -> None:
+    """Leva quantidade e preço do ITEM casado para a linha já montada.
+
+    POR QUE ESCREVE NOS CAMPOS FINAIS (06/10/2026)
+    ----------------------------------------------
+    A conferência roda DEPOIS do construtor da linha (`prospeccao_service.
+    _linha`), que já fechou `quantidade`/`preco_unitario`/`valor_total` a
+    partir da BUSCA — e a busca do PNCP não devolve número de item nenhum.
+    Escrever nos `_`-prefixados que o construtor lê (`_quantidade`,
+    `_preco_unitario`) não teria efeito: quando chegamos aqui, ele já passou.
+
+    O defeito que isto corrige: a conferência baixava o item COM quantidade e
+    preço, usava só a descrição para confirmar a molécula e descartava os
+    números. Medido em 06/10/2026: das 22.336 linhas com `confirmado_por=
+    'item'`, ZERO tinham quantidade ou valor — enquanto o item do PNCP trazia
+    9.720 unidades a R$ 324,62 (PONATINIBE/CE). Família `silencio_da_fonte`:
+    o dado foi visto e jogado fora, e o 0 passou por "o órgão não informou".
+
+    DUAS TRAVAS
+    -----------
+    · só preenche campo ZERADO — valor HOMOLOGADO (preço que o concorrente
+      praticou de verdade) nunca é sobrescrito por estimativa de edital;
+    · só mexe em chave que a linha JÁ TEM — Prospecção e Oportunidades têm
+      formatos diferentes (`_COLS`), e inventar chave aqui sujaria o INSERT.
+    Campo ausente ou não-numérico no item fica como está. Nada é calculado:
+    `valorTotal` vazio NÃO vira quantidade × unitário — isso seria estimativa
+    nossa passando por dado do edital.
+    """
+    for destino, origem in (("quantidade", "quantidade"),
+                            ("preco_unitario", "valorUnitarioEstimado"),
+                            ("valor_total", "valorTotal"),
+                            ("valor_estimado", "valorTotal")):
+        if destino not in linha:
+            continue
+        try:
+            if float(linha.get(destino) or 0) > 0:
+                continue
+            valor = float(item.get(origem) or 0)
+        except (TypeError, ValueError):
+            continue
+        if valor > 0:
+            linha[destino] = valor
+
+
 def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_de,
                                   progresso=None, max_workers: int = 8,
                                   descartes: list | None = None,
@@ -390,10 +434,15 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
                 linha["confirmado_por"] = "sem_leitura"
                 confirmados.append((chave, linha))
                 continue
-            achou = next((tt[0] for tt in descricoes if _casa(tt, grupos)), None)
-            if achou is not None:
-                linha["descricao_item"] = achou[:300]
+            # O ÍNDICE (e não só o texto) porque é por ele que se volta ao
+            # dict do item para pegar quantidade e preço — ver
+            # `_completar_numeros_do_item`.
+            i_achou = next((k for k, tt in enumerate(descricoes)
+                            if _casa(tt, grupos)), None)
+            if i_achou is not None:
+                linha["descricao_item"] = descricoes[i_achou][0][:300]
                 linha["confirmado_por"] = "item"
+                _completar_numeros_do_item(linha, itens[i_achou])
                 confirmados.append((chave, linha))
             elif itens and not falhou_rede:
                 # Listou e o item NÃO está entre os itens legíveis. Com o D1
@@ -736,7 +785,7 @@ def _clausula_em_blocos(coluna: str, valores: list[str]) -> tuple[str, list]:
 def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
                          dias_max=None, ufs_permitidas=None,
                          hoje: str | None = None,
-                         moleculas_da_fonte=None):
+                         moleculas_da_fonte=None, esferas=None):
     """Monta (where_list, params) COMUM à listagem e ao resumo.
 
     `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
@@ -790,6 +839,13 @@ def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
                 "UPPER(TRIM(principio_ativo))", [_norm(m) for m in moleculas_da_fonte])
             where.append(clausula)
             params += p
+    # Esfera do órgão publicador (Município/Estado/União) — 30/10/2026.
+    if esferas:
+        from services import esfera_orgao
+        frag_esf, p_esf = esfera_orgao.filtro_sql("cnpj_orgao", esferas)
+        if frag_esf:
+            where.append(frag_esf)
+            params += p_esf
     return where, params
 
 
@@ -811,7 +867,7 @@ def moleculas_da_fonte(db, fonte: str | None, ufs=None) -> list[str] | None:
 
 def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
            dias_max=None, ufs_permitidas=None, hoje: str | None = None,
-           fonte: str | None = None) -> int:
+           fonte: str | None = None, esferas=None) -> int:
     """Total REAL de linhas que os filtros alcançam (sem LIMIT).
 
     A listagem corta no `limite`; o total que a API reporta não pode ser
@@ -820,7 +876,8 @@ def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
-        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
+        esferas=esferas)
     conn = db.get_connection()
     try:
         r = conn.execute(
@@ -831,10 +888,29 @@ def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
         conn.close()
 
 
+def contar_esferas(db, uf=None, principio_ativo=None, apenas_clientes=False,
+                   dias_max=None, ufs_permitidas=None, hoje: str | None = None,
+                   fonte: str | None = None) -> dict:
+    """Linhas por esfera (M/E/F/X) com os MESMOS filtros da listagem, menos o
+    de esfera — o número ao lado de cada caixa da tela (30/10/2026)."""
+    from services import esfera_orgao
+    where, params = _where_oportunidades(
+        uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
+        dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
+    conn = db.get_connection()
+    try:
+        return esfera_orgao.contar(conn, "pncp_oportunidades", "cnpj_orgao",
+                                   " AND ".join(where), params)
+    finally:
+        conn.close()
+
+
 def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
              apenas_clientes: bool = False, dias_max: int | None = None,
              ufs_permitidas: list[str] | None = None, fonte: str | None = None,
-             limite: int = 2000, hoje: str | None = None
+             limite: int = 2000, hoje: str | None = None,
+             esferas: list[str] | None = None
              ) -> tuple[pd.DataFrame, int]:
     """Disputas abertas, das mais urgentes para as mais distantes.
 
@@ -855,7 +931,8 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
-        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
+        esferas=esferas)
     clausula = " AND ".join(where)
 
     conn = db.get_connection()
@@ -880,7 +957,7 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
 def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
            apenas_clientes: bool = False, dias_max: int | None = None,
            ufs_permitidas: list[str] | None = None, fonte: str | None = None,
-           hoje: str | None = None) -> dict:
+           hoje: str | None = None, esferas: list[str] | None = None) -> dict:
     """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
 
     `resumo()` aceita os mesmos filtros de `carregar()` e usa o mesmo
@@ -894,7 +971,8 @@ def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
-        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
+        esferas=esferas)
     clausula = " AND ".join(where)
 
     conn = db.get_connection()

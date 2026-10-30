@@ -243,6 +243,12 @@ def _linha(item: dict, molecula: str, clientes: set, pares: set,
         # Só classifica quando há fornecedor: edital sem vencedor não tem dono.
         "status": (classificar_fornecedor(fornecedor, tokens, cnpj_forn, raizes)
                    if (fornecedor or cnpj_forn) else ""),
+        # `_quantidade`/`_preco_unitario` NUNCA são escritos por ninguém (eram
+        # leitores mortos desde sempre): a busca do PNCP não traz número de
+        # item. Quem preenche quantidade e preço é a conferência, DEPOIS desta
+        # função, em `oportunidades_service._completar_numeros_do_item` — e ela
+        # escreve nos campos finais, não nestes. Mantidos porque o homologado
+        # (`_qtd_homologada` etc.) é real e vem de `enrich_with_vencedor`.
         "quantidade": float(item.get("_qtd_homologada") or item.get("_quantidade") or 0),
         "preco_unitario": float(item.get("_preco_homologado")
                                 or item.get("_preco_unitario") or 0),
@@ -977,7 +983,7 @@ def _sql_estagio(hoje: str) -> str:
 
 def _where_prospeccao(principio_ativo=None, uf=None, ufs=None, tipo=None,
                       apenas_novos=False, excluir_carteira=False,
-                      ufs_permitidas=None, estagio=None, hoje=None):
+                      ufs_permitidas=None, estagio=None, hoje=None, esferas=None):
     """Monta (where_list, params) COMUM à listagem, ao resumo e ao `contar`.
 
     `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
@@ -1023,22 +1029,48 @@ def _where_prospeccao(principio_ativo=None, uf=None, ufs=None, tipo=None,
         where.append(f"({_sql_estagio(hoje)}) = ?")
         params += [hoje, hoje, hoje]
         params.append(estagio)
+    # Esfera do órgão publicador (Município/Estado/União) — 30/10/2026.
+    if esferas:
+        from services import esfera_orgao
+        frag_esf, p_esf = esfera_orgao.filtro_sql("cnpj_orgao", esferas)
+        if frag_esf:
+            where.append(frag_esf)
+            params += p_esf
     return where, params
 
 
 def contar(db, principio_ativo=None, uf=None, ufs=None, tipo=None,
            apenas_novos=False, excluir_carteira=False,
-           ufs_permitidas=None, estagio=None, hoje=None) -> int:
+           ufs_permitidas=None, estagio=None, hoje=None, esferas=None) -> int:
     """Total REAL de linhas que os filtros alcançam (sem LIMIT)."""
+    where, params = _where_prospeccao(
+        principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
+        apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
+        esferas=esferas)
+    conn = db.get_connection()
+    try:
+        r = conn.execute(f"SELECT COUNT(*) FROM pncp_prospeccao "
+                         f"WHERE {' AND '.join(where)}", params).fetchone()
+        return int(r[0]) if r else 0
+    finally:
+        conn.close()
+
+
+def contar_esferas(db, principio_ativo=None, uf=None, ufs=None, tipo=None,
+                   apenas_novos=False, excluir_carteira=False,
+                   ufs_permitidas=None, estagio=None, hoje=None) -> dict:
+    """Linhas por esfera (M/E/F/X) com os MESMOS filtros da listagem, menos o
+    de esfera — o número ao lado de cada caixa da tela (30/10/2026)."""
+    from services import esfera_orgao
     where, params = _where_prospeccao(
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
         ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
     conn = db.get_connection()
     try:
-        r = conn.execute(f"SELECT COUNT(*) FROM pncp_prospeccao "
-                         f"WHERE {' AND '.join(where)}", params).fetchone()
-        return int(r[0]) if r else 0
+        return esfera_orgao.contar(conn, "pncp_prospeccao", "cnpj_orgao",
+                                   " AND ".join(where), params)
     finally:
         conn.close()
 
@@ -1049,7 +1081,8 @@ def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
              excluir_carteira: bool = False,
              ufs_permitidas: list[str] | None = None,
              limite: int = 5000, anexar_capag: bool = False,
-             estagio: str | None = None, hoje: str | None = None
+             estagio: str | None = None, hoje: str | None = None,
+             esferas: list[str] | None = None
              ) -> tuple[pd.DataFrame, int]:
     """Achados de prospecção, do mais recente para o mais antigo.
 
@@ -1077,7 +1110,8 @@ def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
     where, params = _where_prospeccao(
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
-        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
+        esferas=esferas)
     clausula = " AND ".join(where)
     dia = (hoje or date.today().isoformat())
 
@@ -1105,7 +1139,8 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
            ufs: list[str] | None = None, tipo: str | None = None,
            apenas_novos: bool = False, excluir_carteira: bool = False,
            ufs_permitidas: list[str] | None = None,
-           estagio: str | None = None, hoje: str | None = None) -> dict:
+           estagio: str | None = None, hoje: str | None = None,
+           esferas: list[str] | None = None) -> dict:
     """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
 
     `resumo()` aceita os mesmos filtros de `carregar()` e usa o mesmo
@@ -1117,7 +1152,8 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
     where, params = _where_prospeccao(
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
-        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
+        esferas=esferas)
     clausula = " AND ".join(where)
     dia = (hoje or date.today().isoformat())
 
@@ -1129,7 +1165,8 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
         where_sem_estagio, params_sem = _where_prospeccao(
             principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
             apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
-            ufs_permitidas=ufs_permitidas, estagio=None, hoje=dia)
+            ufs_permitidas=ufs_permitidas, estagio=None, hoje=dia,
+            esferas=esferas)
         clausula_sem = " AND ".join(where_sem_estagio)
         # O SELECT do CASE tem 3 placeholders (`hoje`) mesmo sem o filtro de
         # estágio ativo. No texto SQL eles vêm ANTES dos `?` do WHERE — a
@@ -1172,7 +1209,7 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
 
 def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
               ufs: list[str] | None = None, limite: int = 500,
-              estagio: str | None = None,
+              estagio: str | None = None, esferas: list[str] | None = None,
               hoje: str | None = None) -> tuple[pd.DataFrame, int]:
     """Um resumo por órgão: é a leitura que responde 'quem compra isto'.
 
@@ -1192,6 +1229,7 @@ def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
     """
     df, total_docs = carregar(db, principio_ativo=principio_ativo, ufs=ufs,
                               ufs_permitidas=ufs_permitidas, limite=20000,
+                              esferas=esferas,
                               anexar_capag=True, hoje=hoje)
     # Endurecimento (F1-BUG, baixa prioridade): a agregação roda sobre até
     # 20.000 documentos; se a molécula passar disso, estaríamos agregando dado

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import api from '../api/client'
 import DataTable from './DataTable'
+import EsferaFiltro, { TODAS_ESFERAS, paramEsferas } from './EsferaFiltro'
 import { fmtDataPncp, diasAte } from '../utils/pncp'
 import { fmtBRL } from '../utils/format'
 
@@ -53,6 +54,9 @@ export default function OportunidadesTab() {
   const [limite, setLimite] = useState(2000)
   // Total REAL (a base pode ser maior que o limite) e se a listagem cortou.
   const [meta, setMeta] = useState({ total: 0, exibidos: 0, truncado: false })
+  //: Esfera do órgão publicador (30/10/2026) — filtro de servidor.
+  const [esferas, setEsferas] = useState(TODAS_ESFERAS)
+  const [contagemEsfera, setContagemEsfera] = useState(null)
   const timerRef = useRef(null)
 
   // "," separa moléculas DIFERENTES (lote); ";" ou "+" junta ativos da MESMA
@@ -77,6 +81,8 @@ export default function OportunidadesTab() {
     if (filtros.principio_ativo.trim()) filtroParams.principio_ativo = filtros.principio_ativo.trim()
     if (filtros.apenas_clientes) filtroParams.apenas_clientes = true
     if (filtros.dias_max) filtroParams.dias_max = filtros.dias_max
+    const esf = paramEsferas(esferas)
+    if (esf) filtroParams.esferas = esf
     // Mesmos filtros para a LISTAGEM e para os cartões (o /resumo ignora o
     // limite) — o cartão nunca anuncia um total diferente do da tabela.
     const params = { ...filtroParams, limite }
@@ -86,6 +92,7 @@ export default function OportunidadesTab() {
     ])
       .then(([lista, res]) => {
         setItens(lista.oportunidades ?? []); setResumo(res)
+        setContagemEsfera(lista.contagem_esfera ?? null)
         setMeta({
           total: lista.total ?? 0,
           exibidos: lista.exibidos ?? (lista.oportunidades?.length ?? 0),
@@ -130,7 +137,7 @@ export default function OportunidadesTab() {
   useEffect(() => {
     if (primeiraCarga.current) { primeiraCarga.current = false; return }
     carregar()
-  }, [fonteVarredura])
+  }, [fonteVarredura, esferas.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function importarLista(e) {
     const f = e.target.files?.[0]
@@ -511,6 +518,10 @@ export default function OportunidadesTab() {
             )}
           </p>
         )}
+      </div>
+
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 px-4 py-3">
+        <EsferaFiltro valor={esferas} onChange={setEsferas} contagem={contagemEsfera} />
       </div>
 
       {meta.truncado && (

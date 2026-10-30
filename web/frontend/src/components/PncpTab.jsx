@@ -18,6 +18,7 @@ import {
   getResumoPncp, getCruzamentos, getAlvosPncp, varrerPncp, getStatusVarredura,
   cancelarVarredura,
 } from '../api/pncp'
+import EsferaFiltro, { TODAS_ESFERAS, paramEsferas } from './EsferaFiltro'
 import { PNCP_STATUS, corPncp, fmtDataPncp } from '../utils/pncp'
 import { fmtBRL } from '../utils/format'
 
@@ -121,6 +122,9 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState('')
   const [achado, setAchado]   = useState(null)
+  //: Esfera do órgão publicador (30/10/2026) — filtro de servidor.
+  const [esferas, setEsferas] = useState(TODAS_ESFERAS)
+  const [contagemEsfera, setContagemEsfera] = useState(null)
 
   const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', cliente: '', status: '', tipo: '', empresa: '', faixa: '' })
   const [config, setConfig]   = useState({
@@ -147,10 +151,13 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
     if (filtros.empresa)         params.empresa = filtros.empresa.trim()
     // T4.2: faixa do matcher da §2.5 (só listagem — nunca vai à varredura).
     if (filtros.faixa)           params.faixa = filtros.faixa
+    const esf = paramEsferas(esferas)
+    if (esf)                     params.esferas = esf
 
     Promise.all([getCruzamentos(params), getResumoPncp()])
       .then(([cruz, res]) => {
         setRows(cruz.cruzamentos ?? [])
+        setContagemEsfera(cruz.contagem_esfera ?? null)
         setResumo(res)
         if (cruz.erro) setError(cruz.erro)
       })
@@ -164,7 +171,7 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   // com o filtro velho ("um clique atrasado": clicar "Novo ficou conosco"
   // depois de "Perdemos o novo" trazia os perdidos). Filtro de tela é
   // estado; a busca é efeito desse estado. Roda também na abertura.
-  useEffect(() => { carregar() }, [filtros.status, filtros.tipo, filtros.faixa]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { carregar() }, [filtros.status, filtros.tipo, filtros.faixa, esferas.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Prévia: quantos alvos os filtros atuais alcançam
   function previaAlvos() {
@@ -360,6 +367,8 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
           {' · '}{resumo.alvos_monitorados?.toLocaleString('pt-BR')} alvos monitorados
         </p>
       )}
+
+      <EsferaFiltro valor={esferas} onChange={setEsferas} contagem={contagemEsfera} />
 
       {/* Tipos de documento achados. O empenho é o mais relevante: mostra
           dinheiro já comprometido, não só intenção de compra. */}

@@ -2870,6 +2870,7 @@ def carregar_cruzamentos(
     limite: int = 5000,
     empresa: str | None = None,
     faixa: str | None = None,
+    esferas: list[str] | None = None,
 ) -> pd.DataFrame:
     """Achados gravados, prontos para a tabela da aba PNCP.
 
@@ -2927,6 +2928,18 @@ def carregar_cruzamentos(
         where.append(f"uf_cliente IN ({marcas})")
         params += [_norm(u) for u in ufs_permitidas]
 
+    # Esfera do órgão PUBLICADOR (Município/Estado/União) — 30/10/2026. O
+    # CNPJ dele são os 14 primeiros dígitos do nº de controle do PNCP. A
+    # contagem por esfera (número ao lado de cada caixa) usa o recorte SEM
+    # este filtro — vai em df.attrs["contagem_esfera"].
+    where_sem_esfera, params_sem_esfera = list(where), list(params)
+    if esferas:
+        from services import esfera_orgao
+        frag_esf, p_esf = esfera_orgao.filtro_sql("substr(numero_controle, 1, 14)", esferas)
+        if frag_esf:
+            where.append(frag_esf)
+            params += p_esf
+
     tem_empresa = bool((empresa or "").strip())
     # Com `empresa`, o LIMIT sai do SQL: o filtro por fornecedor acontece em
     # pandas (nome sujo), depois do SELECT já ordenado; o limite é reaplicado
@@ -2948,6 +2961,8 @@ def carregar_cruzamentos(
         if tem_empresa:
             df = _filtrar_por_empresa(df, empresa)
             df = df.head(int(limite))
+        df.attrs["contagem_esfera"] = _contagem_esfera(
+            conn, where_sem_esfera, params_sem_esfera, empresa if tem_empresa else None)
         return df
     finally:
         conn.close()
@@ -3363,9 +3378,34 @@ def contar_novidades(db, ufs_permitidas: list[str] | None = None) -> int:
         conn.close()
 
 
+def _contagem_esfera(conn, where: list, params: list, empresa: str | None = None) -> dict:
+    """Linhas de pncp_cruzamentos por esfera (M/E/F/X) no recorte dado.
+
+    Com `empresa` o filtro de fornecedor é feito em pandas (nome sujo), então
+    a contagem também: lê só as colunas necessárias, sem LIMIT."""
+    from services import esfera_orgao
+    col = "substr(numero_controle, 1, 14)"
+    try:
+        if not empresa:
+            return esfera_orgao.contar(conn, "pncp_cruzamentos", col, " AND ".join(where), params)
+        esfera_orgao.garantir_tabela(conn)
+        base = pd.read_sql_query(
+            f"SELECT *, {esfera_orgao._expr_esfera(col)} AS _esfera "
+            f"FROM pncp_cruzamentos WHERE {' AND '.join(where)}", conn, params=params)
+        base = _filtrar_por_empresa(base, empresa)
+        out = {e: 0 for e in esfera_orgao.ESFERAS}
+        for esf, n in base["_esfera"].value_counts().items():
+            out[esf if esf in ("M", "E", "F") else "X"] += int(n)
+        return out
+    except Exception as e:
+        logger.warning("Contagem por esfera indisponível: %s", e)
+        return {}
+
+
 def listar_novidades(db, ufs_permitidas: list[str] | None = None,
                      cliente: str | None = None, apenas_nao_lidas: bool = True,
-                     dias: int = 30, limite: int = 500) -> pd.DataFrame:
+                     dias: int = 30, limite: int = 500,
+                     esferas: list[str] | None = None) -> pd.DataFrame:
     """Achados que surgiram depois de o alvo já ter sido varrido antes.
 
     É a resposta a "ontem não estava, hoje está": um alvo varrido ontem sem
@@ -3390,15 +3430,29 @@ def listar_novidades(db, ufs_permitidas: list[str] | None = None,
         where.append(f"uf_cliente IN ({marcas})")
         params += [_norm(u) for u in ufs_permitidas]
 
+    # Esfera do órgão PUBLICADOR (Município/Estado/União) — 30/10/2026. O
+    # CNPJ dele são os 14 primeiros dígitos do nº de controle do PNCP. A
+    # contagem por esfera (número ao lado de cada caixa) usa o recorte SEM
+    # este filtro — vai em df.attrs["contagem_esfera"].
+    where_sem_esfera, params_sem_esfera = list(where), list(params)
+    if esferas:
+        from services import esfera_orgao
+        frag_esf, p_esf = esfera_orgao.filtro_sql("substr(numero_controle, 1, 14)", esferas)
+        if frag_esf:
+            where.append(frag_esf)
+            params += p_esf
+
     params.append(int(limite))
     conn = db.get_connection()
     try:
-        return pd.read_sql_query(f"""
+        df = pd.read_sql_query(f"""
             SELECT * FROM pncp_cruzamentos
             WHERE {' AND '.join(where)}
             ORDER BY primeira_vez_em DESC, data_publicacao DESC
             LIMIT ?
         """, conn, params=params)
+        df.attrs["contagem_esfera"] = _contagem_esfera(conn, where_sem_esfera, params_sem_esfera)
+        return df
     finally:
         conn.close()
 

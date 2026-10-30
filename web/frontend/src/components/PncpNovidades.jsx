@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import DataTable from './DataTable'
 import { getNovidades, marcarLidas, getMonitor } from '../api/pncp'
+import EsferaFiltro, { TODAS_ESFERAS, paramEsferas } from './EsferaFiltro'
 import { PNCP_STATUS, fmtDataPncp, chipsDeAchados, corDoStatus } from '../utils/pncp'
 import { fmtBRL } from '../utils/format'
 
@@ -33,6 +34,9 @@ export default function PncpNovidades({ onLidas }) {
   const [marcando, setMarcando] = useState(false)
   //: Chip de situação ligado ('' = todos). Mesma barra da tela de Contratos.
   const [chipSituacao, setChipSituacao] = useState('')
+  //: Esfera do órgão publicador (30/10/2026) — filtro de servidor.
+  const [esferas, setEsferas] = useState(TODAS_ESFERAS)
+  const [contagemEsfera, setContagemEsfera] = useState(null)
 
   // `clienteForcado`: o clique num órgão passa o CNPJ direto (30/10/2026).
   // Antes fazia setCliente(...) e chamava o carregar logo depois — ele lia o
@@ -44,10 +48,13 @@ export default function PncpNovidades({ onLidas }) {
     if (cli) params.cliente = cli
     params.apenas_nao_lidas = naoLidas
     if (!naoLidas) params.dias = 30
+    const esf = paramEsferas(esferas)
+    if (esf) params.esferas = esf
 
     Promise.all([getNovidades(params), getMonitor(cli ? { cliente: cli } : {})])
       .then(([n, m]) => {
         setNovidades(n.novidades ?? [])
+        setContagemEsfera(n.contagem_esfera ?? null)
         setOrgaos(m.orgaos ?? [])
         if (n.erro) setErro(n.erro)
       })
@@ -55,7 +62,7 @@ export default function PncpNovidades({ onLidas }) {
       .finally(() => setLoading(false))
   }
 
-  useEffect(() => { carregar() }, [naoLidas])
+  useEffect(() => { carregar() }, [naoLidas, esferas.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function marcarTodas() {
     setMarcando(true)
@@ -142,6 +149,9 @@ export default function PncpNovidades({ onLidas }) {
               Marcar todas como lidas
             </button>
           )}
+        </div>
+        <div className="mt-3">
+          <EsferaFiltro valor={esferas} onChange={setEsferas} contagem={contagemEsfera} />
         </div>
         <p className="text-[11px] text-gray-400 mt-2">
           Novidade é o achado que apareceu num alvo <strong>já varrido antes</strong>. A primeira

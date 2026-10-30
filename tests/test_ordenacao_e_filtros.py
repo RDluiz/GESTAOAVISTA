@@ -40,7 +40,7 @@ def test_nenhum_filtro_busca_com_estado_velho():
 
 def test_cartoes_do_pncp_buscam_por_efeito():
     js = _ler("components/PncpTab.jsx")
-    assert "useEffect(() => { carregar() }, [filtros.status, filtros.tipo, filtros.faixa])" in js
+    assert re.search(r"useEffect\(\(\) => \{ carregar\(\) \}, \[filtros\.status, filtros\.tipo, filtros\.faixa", js)
 
 
 def test_novidades_passa_o_orgao_clicado():

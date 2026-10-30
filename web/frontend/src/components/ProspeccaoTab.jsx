@@ -22,6 +22,7 @@ import {
 const carregarXLSX = () => import('xlsx')
 import api from '../api/client'
 import DataTable from './DataTable'
+import EsferaFiltro, { TODAS_ESFERAS, paramEsferas } from './EsferaFiltro'
 import BuscaPorOrgao from './BuscaPorOrgao'
 import FichaLabModal from './FichaLabModal'
 import { fmtDataPncp, diasAte } from '../utils/pncp'
@@ -128,6 +129,9 @@ export default function ProspeccaoTab() {
   const [exportandoContrato, setExportandoContrato] = useState(false)
   const [msg, setMsg] = useState('')
   const [filtros, setFiltros] = useState({ estagio: '', excluir_carteira: false })
+  //: Esfera do órgão publicador (30/10/2026) — filtro de servidor.
+  const [esferas, setEsferas] = useState(TODAS_ESFERAS)
+  const [contagemEsfera, setContagemEsfera] = useState(null)
   // Ficha de dados para o laboratório: { row (linha CRUA), opts, texto }.
   const [ficha, setFicha] = useState(null)
   const [limite, setLimite] = useState(5000)
@@ -149,7 +153,7 @@ export default function ProspeccaoTab() {
   // Este efeito cobre o primeiro render (o mount NÃO chama mais `carregar()`
   // acima — senão seriam duas rodadas) e toda mudança de filtro de estágio ou
   // de "esconder carteira".
-  useEffect(() => { carregar() }, [filtros.estagio, filtros.excluir_carteira])
+  useEffect(() => { carregar() }, [filtros.estagio, filtros.excluir_carteira, esferas.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A faixa de truncamento reflete a visão ativa: a listagem de documentos
   // (itens) e o agregado por órgão têm totais/limites próprios (Frente 1).
@@ -257,6 +261,8 @@ export default function ProspeccaoTab() {
     // nunca chegava ao navegador e o chip anunciava um número que a tabela
     // não entregava).
     if (filtros.estagio) params.estagio = filtros.estagio
+    const esf = paramEsferas(esferas)
+    if (esf) params.esferas = esf
     // Os cartões recebem os MESMOS filtros da listagem (sem o limite) — o
     // cartão nunca anuncia um total diferente do da tabela (Defeito 3).
     const paramsResumo = { ...params }
@@ -271,6 +277,7 @@ export default function ProspeccaoTab() {
       // Frente 1: o chip de estágio também filtra a visão por órgão (no
       // servidor, sobre o documento representativo de cada órgão).
       if (filtros.estagio) paramsOrgao.estagio = filtros.estagio
+      if (esf) paramsOrgao.esferas = esf
       pedidos.push(api.get('/prospeccao/por_orgao', {
         params: paramsOrgao,
       }).then(r => r.data).catch(() => ({ orgaos: [], total: 0, exibidos: 0, truncado: false, limite: 0 })))
@@ -278,6 +285,7 @@ export default function ProspeccaoTab() {
     Promise.all(pedidos)
       .then(([lista, res, agrup]) => {
         setItens(lista.achados ?? [])
+        setContagemEsfera(lista.contagem_esfera ?? null)
         setResumo(res)
         setOrgaos(agrup?.orgaos ?? [])
         // Guarda os totais de CADA visão; o useEffect acima escolhe o da
@@ -955,6 +963,11 @@ export default function ProspeccaoTab() {
             )}
           </p>
         )}
+      </div>
+
+      {/* Esfera do órgão publicador (30/10/2026) — filtro de servidor */}
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 px-4 py-3">
+        <EsferaFiltro valor={esferas} onChange={setEsferas} contagem={contagemEsfera} />
       </div>
 
       {/* Estágio: filtro e legenda ao mesmo tempo */}
