@@ -40,7 +40,7 @@ if not errorlevel 1 goto backend_deps_ok
 echo  [INFO] Instalando dependencias Python...
 cd /d "%~dp0backend"
 if exist "requirements.txt" pip install -r requirements.txt
-if not exist "requirements.txt" pip install fastapi uvicorn "python-jose[cryptography]" "passlib[bcrypt]" python-multipart sqlalchemy
+if not exist "requirements.txt" pip install fastapi uvicorn PyJWT bcrypt truststore python-multipart sqlalchemy
 cd /d "%~dp0"
 :backend_deps_ok
 echo    - Backend: OK

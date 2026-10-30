@@ -8,7 +8,7 @@ echo ====================================================
 echo.
 
 echo [1/2] Instalando pacotes Python...
-pip install fastapi uvicorn "python-jose[cryptography]" "passlib[bcrypt]" python-multipart
+pip install fastapi uvicorn PyJWT bcrypt truststore python-multipart
 
 echo.
 echo [2/2] Instalando pacotes Node.js...

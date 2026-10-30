@@ -439,6 +439,33 @@ def _to_dt(value: Any) -> datetime | None:
 
 # ── Progresso ────────────────────────────────────────────────────────────────
 
+#: Pausa antes de repetir uma página recusada (HTTP 403/429). A recusa do
+#: PNCP vem em rajada (proteção contra excesso de chamadas) e passa em
+#: segundos; repetir na hora só gera outra recusa.
+PAUSA_RECUSA_S = 8.0
+
+
+class BuscaIncompleta(requests.RequestException):
+    """Alguma combinação da busca não respondeu (403, 429 após a nova
+    tentativa, rede, tarefa cancelada por degradação).
+
+    Varredura de 30/10/2026: antes o `_run_query` engolia a falha e devolvia
+    lista vazia — o chamador não tinha como distinguir "a fonte recusou" de
+    "varrido e nada encontrado", e os Cruzamentos gravavam SEM_REGISTRO por
+    cima de uma recusa (regra do silêncio da fonte). Subclasse de
+    RequestException de propósito: todos os chamadores já tratam essa
+    exceção como falha da busca (registram erro / abortam a rodada).
+    """
+
+    def __init__(self, falhas: list[str], parciais: int = 0) -> None:
+        self.falhas = list(falhas)
+        self.parciais = parciais
+        resumo = "; ".join(self.falhas[:5]) + (" ..." if len(self.falhas) > 5 else "")
+        super().__init__(
+            f"Busca incompleta — {len(self.falhas)} consulta(s) sem resposta do PNCP "
+            f"(nada foi considerado 'sem registro'): {resumo}")
+
+
 class ProgressReporter:
     """Coleta progresso das threads e o entrega apenas na thread principal.
 
@@ -456,6 +483,12 @@ class ProgressReporter:
         self._found = 0
         self._ultima_mensagem = ""
         self._lock = threading.Lock()
+        #: Consultas que não responderam — `search` levanta BuscaIncompleta.
+        self.falhas: list[str] = []
+
+    def registrar_falha(self, descricao: str) -> None:
+        with self._lock:
+            self.falhas.append(descricao)
 
     def step(self, mensagem: str, novos: int = 0, concluiu_tarefa: bool = False) -> None:
         """Chamado pelas workers. Nunca toca na interface."""
@@ -835,6 +868,7 @@ class PNCPClient:
         fim = config.date_end_dt()
         coletados: list[dict] = []
         pagina = 1
+        repetiu_pagina = False
 
         while True:
             if (pagina - 1) * SEARCH_PAGE_SIZE >= min(config.max_records, SEARCH_MAX_OFFSET):
@@ -845,8 +879,19 @@ class PNCPClient:
                     tam_pagina=SEARCH_PAGE_SIZE, ufs=config.ufs,
                 )
             except requests.RequestException as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in (403, 429) and not repetiu_pagina:
+                    # Recusa em rajada: espera e tenta UMA vez de novo.
+                    repetiu_pagina = True
+                    logger.info("PNCP recusou [%s] página %s (HTTP %s) — nova tentativa em %ss.",
+                                rotulo, pagina, status, PAUSA_RECUSA_S)
+                    time.sleep(PAUSA_RECUSA_S)
+                    continue
                 logger.warning("Falha em [%s] página %s: %s", rotulo, pagina, exc)
+                reporter.registrar_falha(
+                    f"{rotulo} pág. {pagina}: " + (f"HTTP {status}" if status else str(exc)[:80]))
                 break
+            repetiu_pagina = False
 
             itens = payload.get("items") or []
             if not itens:
@@ -948,8 +993,9 @@ class PNCPClient:
                 for futuro in concluidos:
                     try:
                         itens = futuro.result()
-                    except Exception:
+                    except Exception as exc:
                         logger.exception("Tarefa de busca falhou: %s", futuros[futuro])
+                        reporter.registrar_falha(f"{futuros[futuro][0]}: {exc}"[:120])
                         continue
                     for item in itens:
                         chave = self.build_item_id(item)
@@ -963,11 +1009,20 @@ class PNCPClient:
                 if self.degradado and pendentes:
                     for f in pendentes:
                         f.cancel()
+                    reporter.registrar_falha(
+                        f"{len(pendentes)} consulta(s) canceladas — API degradada "
+                        f"({self.falhas_consecutivas} falhas seguidas)")
                     logger.warning(
                         "Busca ABORTADA por degradação da API (%s falhas "
                         "consecutivas) — devolvendo %s resultado(s) parciais.",
                         self.falhas_consecutivas, len(resultados))
                     break
+
+        if reporter.falhas:
+            # Devolver o parcial como se fosse completo é o que fazia uma
+            # recusa virar "sem registro". Quem chama decide: registrar erro
+            # do par (Cruzamentos) ou abortar a rodada (Prospecção).
+            raise BuscaIncompleta(reporter.falhas, parciais=len(resultados))
 
         if config.match_mode is MatchMode.ITENS:
             resultados = self.enrich_with_itens(resultados, config, reporter)

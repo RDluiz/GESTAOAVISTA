@@ -10,6 +10,22 @@ import sys
 from pathlib import Path
 
 FRONT = Path(__file__).resolve().parent / "frontend"
+
+# --deps (30/10/2026, varredura pacote 3): diz se as BIBLIOTECAS das telas
+# precisam ser instaladas de novo — package.json mais novo que a última
+# instalação (node_modules/.package-lock.json, escrito pelo npm a cada
+# install). Sem isso uma biblioteca trocada no package.json (ex.: xlsx
+# 0.18 -> 0.20) nunca chegava: o .bat só instalava se node_modules faltasse.
+if "--deps" in sys.argv[1:]:
+    marca = FRONT / "node_modules" / ".package-lock.json"
+    pkg = FRONT / "package.json"
+    if not marca.is_file():
+        print("Bibliotecas das telas ainda nao instaladas.")
+        sys.exit(1)
+    if pkg.is_file() and pkg.stat().st_mtime > marca.stat().st_mtime:
+        print("O package.json mudou desde a ultima instalacao.")
+        sys.exit(1)
+    sys.exit(0)
 build = FRONT / "dist" / "index.html"
 if not build.is_file():
     print("Telas ainda nao compiladas.")

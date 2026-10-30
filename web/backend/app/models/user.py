@@ -87,8 +87,7 @@ def init_user_db():
             except sqlite3.OperationalError:
                 pass  # coluna já existe
 
-        from passlib.context import CryptContext
-        pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+        from app.senhas import pwd_ctx
 
         # 1) Usuários existentes do seed antigo: marca troca obrigatória se
         #    ainda usam senha padrão conhecida (não mexe em papel/setor).
@@ -190,8 +189,7 @@ def list_users() -> list[dict]:
 def create_user(username: str, email: str, password: str, role: str = "consultor", setor: str = None) -> dict:
     """Cria usuário. A senha informada é temporária: nasce com
     deve_trocar_senha=1 (troca obrigatória no 1º login)."""
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
     hashed = pwd_ctx.hash(password)
     conn = _get_conn()
     try:
@@ -213,8 +211,7 @@ def change_password(username: str, current_password: str, new_password: str) -> 
 
     Ao trocar, limpa a flag deve_trocar_senha (troca obrigatória cumprida).
     """
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
 
     user = get_user_by_username(username)
     if not user:
@@ -315,8 +312,7 @@ def redefinir_senha(user_id: int) -> dict:
     """Gera uma senha temporária, grava o hash e obriga a troca no próximo
     login. A senha em texto só existe na resposta desta chamada — não é
     gravada nem logada."""
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
     senha = secrets.token_urlsafe(9)
     conn = _get_conn()
     try:

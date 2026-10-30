@@ -306,7 +306,7 @@ class DatabaseManager:
 
     def get_connection(self):
         conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
-        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("PRAGMA busy_timeout=30000")  # 30/10/2026 (B4): 10 s fazia rotinas desistirem
         return conn
 
     @contextmanager
@@ -494,7 +494,7 @@ class DatabaseManager:
         conn = conns.get(self.db_path)
         if conn is None:
             conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
-            conn.execute("PRAGMA busy_timeout=10000")
+            conn.execute("PRAGMA busy_timeout=30000")  # 30/10/2026 (B4): 10 s fazia rotinas desistirem
             conns[self.db_path] = conn
         return conn
 

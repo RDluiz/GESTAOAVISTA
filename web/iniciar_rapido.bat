@@ -10,6 +10,15 @@ REM  (mesma coisa, mas sem as rotinas diarias de PNCP/CAPAG/etc.).
 REM ============================================================
 cd /d "%~dp0"
 
+python precisa_build.py --deps
+if errorlevel 1 (
+    echo.
+    echo Instalando bibliotecas novas das telas - so desta vez...
+    pushd frontend
+    call npm install
+    popd
+)
+
 python precisa_build.py
 if errorlevel 1 (
     echo.

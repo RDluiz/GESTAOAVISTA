@@ -13,8 +13,14 @@
 # encontra as ~145 rotas esperadas.
 fastapi>=0.111.0,<0.150.0
 uvicorn[standard]>=0.29.0,<1.0.0
-python-jose[cryptography]>=3.3.0,<4.0.0
-passlib[bcrypt]>=1.7.4,<2.0.0
+# Login (30/10/2026, varredura pacote 3): PyJWT e bcrypt direto no lugar de
+# python-jose e passlib, ambos sem manutenção. Tokens e senhas existentes
+# continuam válidos (mesmo HS256, mesmo hash $2b$).
+PyJWT>=2.8.0,<3.0.0
+bcrypt>=4.0.0,<6.0.0
+# Certificados pelo repositório do sistema (portais estaduais com cadeia
+# incompleta — services/dados_publicos/comum.py).
+truststore>=0.9.0,<1.0.0
 python-multipart>=0.0.9,<1.0.0
 pandas>=2.0.0,<3.0.0
 openpyxl>=3.1.0,<4.0.0

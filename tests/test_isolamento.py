@@ -290,8 +290,7 @@ def _inicializar(user_mod):
 def test_init_user_db_marca_troca_para_senha_antiga(tmp_path):
     """Usuário existente com senha padrão antiga → deve_trocar_senha=1,
     e a senha NÃO é redefinida (o hash continua validando a antiga)."""
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
     user_mod = _user_model_com_db(tmp_path)
 
     # Pré-cria um LUIZ com a senha padrão antiga
@@ -318,8 +317,7 @@ def test_init_user_db_marca_troca_para_senha_antiga(tmp_path):
 
 def test_init_user_db_nao_marca_quem_ja_trocou(tmp_path):
     """Usuário com senha própria (não-padrão) → sem flag de troca."""
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
     user_mod = _user_model_com_db(tmp_path)
 
     conn = sqlite3.connect(user_mod.WEB_DB_PATH)
@@ -346,16 +344,14 @@ def test_init_user_db_admin_criado_com_senha_aleatoria(tmp_path):
     rows = _inicializar(user_mod)
     assert rows["admin"]["deve_trocar_senha"] == 1
     # A senha não pode ser nenhuma das públicas antigas
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
     for senha in ("Gestao@2026", "onco123", "admin123", "admin"):
         assert not pwd_ctx.verify(senha, rows["admin"]["hashed_password"])
 
 
 def test_change_password_limpa_flag(tmp_path):
     """Trocar a senha limpa deve_trocar_senha e aplica o mínimo de 8 chars."""
-    from passlib.context import CryptContext
-    pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    from app.senhas import pwd_ctx
     user_mod = _user_model_com_db(tmp_path)
 
     conn = sqlite3.connect(user_mod.WEB_DB_PATH)
