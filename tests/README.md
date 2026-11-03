@@ -3,21 +3,32 @@
 ## Rodar
 
 ```bat
-pip install -r requirements-dev.txt
-pytest
+pip install -r web/backend/requirements.txt -r requirements-dev.txt
+python -m pytest
 ```
 
-Da raiz do projeto (`RESERVA`). Leva menos de 2 segundos e não toca em nenhum
-dado real: todo teste usa banco temporário que o pytest apaga no fim.
+Da raiz do projeto (`RESERVA_WEB`). São 1.570 testes em 68 arquivos, e a suíte
+leva cerca de 1 minuto (medido em 03/11/2026). Nenhum teste grava em dado real:
+todo teste usa banco temporário que o pytest apaga no fim, e o `conftest.py`
+desvia os logs para uma pasta temporária. A única leitura de dado real é a de
+`test_ficha_lab.py`, que confere até 50 linhas do `dados.db` quando ele existe
+(só leitura).
 
 Comandos úteis:
 
 ```bat
-pytest -v                      :: nome de cada teste
-pytest tests/test_reservas.py  :: só um arquivo
-pytest -k hash                 :: só testes com "hash" no nome
-pytest --lf                    :: só os que falharam da última vez
+python -m pytest -v                                :: nome de cada teste
+python -m pytest tests/test_reservas.py            :: só um arquivo
+python -m pytest tests/test_reservas.py::nome -v   :: só um teste
+python -m pytest -k hash                           :: só testes com "hash" no nome
+python -m pytest --lf                              :: só os que falharam da última vez
 ```
+
+Testes pulados não aparecem como falha — confira se rodaram, não só se passaram:
+
+- `test_rbac_rotas.py` é pulado inteiro se o app não importar (ex.: `.env` sem
+  `SECRET_KEY`).
+- `test_ficha_lab.py` precisa de `node` no PATH; sem ele, é pulado.
 
 ## O que estes testes são — e o que não são
 
@@ -36,19 +47,30 @@ atual, nunca escritos de cabeça. Se adicionar casos, faça igual: rode a funç�
 veja o que ela devolve, e só então escreva a asserção. Teste escrito de memória
 codifica o seu palpite, não o sistema.
 
-## Cobertura atual: 93 testes
+## Mapa da suíte (03/11/2026)
 
-| Arquivo | O que protege |
+| Área | Arquivos |
 |:--|:--|
-| `test_chaves.py` | `hash_venda`, `normalizar_num_contrato`, `normalizar_empenho_ne`, `normalizar_uf` — as chaves que decidem se duas linhas são a mesma coisa |
-| `test_parsers.py` | datas, valores em real, extração de empenho/modalidade/contrato da observação da NF |
-| `test_reservas.py` | `recalcular_reservas` — a regra de negócio mais delicada do sistema |
-| `test_database.py` | resolução do caminho do banco, schema, busca por termo |
+| Chaves, parsers e banco | `test_chaves.py`, `test_parsers.py`, `test_database.py`, `test_hash_recalculo.py`, `test_importacao_vendas.py` |
+| Reservas e relatório | `test_reservas.py`, `test_serial_excel_reserva.py`, `test_cache_sem_duplicar.py`, `test_badges.py` |
+| Títulos e inadimplência | `test_inadimplencia_*.py` (4), `test_baixa_automatica.py`, `test_painel_risco.py`, `test_titulos_desempenho.py` |
+| Contratos | `test_importar_contratos_rebuild.py` |
+| PNCP — cliente, busca e conferência | `test_pncp_*.py` (4), `test_paginacao.py`, `test_matcher_25.py`, `test_molecula_norm.py`, `test_catmat.py`, `test_numeros_do_item.py`, `test_item_mudo_objeto.py`, `test_apresentacao_divergente.py`, `test_historico_do_orgao.py`, `test_esfera_orgao.py`, `test_busca_por_orgao.py` |
+| Vínculo órgão comprador ↔ publicador | `test_orgao_vinculos.py`, `test_vinculo_ponta_a_ponta.py` |
+| Prospecção e Oportunidades | `test_prospeccao_*.py` (2), `test_teto_segue_a_origem.py`, `test_oportunidades_*.py` (2) |
+| Mercado, PCA e dados abertos | `test_dados_publicos.py`, `test_mercado_cobertura.py`, `test_rateio_compras.py`, `test_classificacao_pca.py`, `test_classificacao_print.py` |
+| KPI de processos | `test_kpi_*.py` (5) |
+| Segurança e escopo | `test_rbac_rotas.py`, `test_isolamento.py`, `test_escopo_usuarios.py`, `test_escopo_antes_da_copia.py` |
+| Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py` |
+| Telas (código do front) | `test_frontend_*.py` (4), `test_chips_reservas_autocorrecao.py`, `test_ordenacao_e_filtros.py`, `test_ficha_lab.py` |
+
+A maioria dos arquivos abre com uma docstring que conta o bug ou o pedido que o
+originou, com data — é o melhor lugar para entender o que cada um protege.
 
 ## Estes testes pegam bugs de verdade?
 
-Sim — verificado reintroduzindo cada bug real numa cópia do projeto e
-confirmando que a suíte fica vermelha:
+Sim — verificado na criação da suíte, reintroduzindo cada bug real numa cópia
+do projeto e confirmando que a suíte fica vermelha:
 
 | Bug reintroduzido | Resultado |
 |:--|:--|
@@ -66,20 +88,39 @@ acusa. Se não acusar, o teste não protege nada.
 
 Registrado para ninguém confundir "suíte verde" com "sistema testado":
 
-- **Rotas da API** — nenhuma. O próximo passo mais valioso: `TestClient` do
-  FastAPI cobrindo login, permissão de admin e as rotas de importação.
-- **`views/main_window.py`** — 5.814 linhas de interface, zero cobertura.
-  Interface é caro de testar; a lógica de negócio que estiver lá dentro
-  deveria sair para `services/` e ser testada lá.
-- **Importação de planilha ponta a ponta** — daria para fazer com um `.xlsx`
-  pequeno versionado junto, como fixture.
-- **Integrações externas** (Outlook, PNCP, MobileLink) — dependem de rede e de
-  máquina Windows. O caminho é isolar a leitura por trás de uma interface e
-  testar o processamento com dado gravado.
+- **Rotas da API, de ponta a ponta** — cobertura parcial. `test_rbac_rotas.py`
+  inspeciona a autenticação e o papel exigidos por cada rota, sem fazer
+  requisição; `test_isolamento.py` e `test_escopo_usuarios.py` testam os
+  filtros de escopo e chamam rotas de edição direto, como função. Só
+  `test_importar_contratos_rebuild.py` e `test_modo_rapido_telas.py` fazem
+  requisição com `TestClient`. A maioria das rotas não tem teste de requisição.
+- **Telas React** — não há runner de JavaScript. Parte do comportamento é
+  travada por testes Python que leem o código do front ou rodam a função real
+  via Node (ver o mapa acima); clique, renderização e estado das telas não são
+  testados.
+- **Importação de planilha ponta a ponta** — parcial. KPI de processos e
+  inadimplência montam o `.xlsx` no próprio teste e importam em banco
+  temporário; vendas e reservas são testadas a partir de DataFrame montado no
+  teste, não de arquivo.
+- **Integrações externas** — nenhum teste usa a rede. O cliente do PNCP e o
+  CATMAT rodam contra payloads reais gravados em `tests/fixtures/`; os portais
+  estaduais, contra sessão HTTP falsa; o Outlook, só na busca do e-mail do KPI,
+  com `win32com` falso. Sem teste: o Outlook de reservas e títulos
+  (`services/outlook_service.py`) e o MobileLink (`script_mobilelink.py`).
 
 ## Onde colocar teste novo
 
-Função pura em `services/utils.py` → o arquivo correspondente aqui.
-Comportamento de banco → `test_database.py`, sempre com a fixture `db_vazio`.
+- Função pura em `services/utils.py` → o arquivo correspondente aqui.
+- Comportamento de banco → sempre com a fixture `db_vazio` (banco temporário,
+  com o schema criado).
+- Rota da API → `TestClient(app)` **sem** `with`, com `app.dependency_overrides`
+  para `get_backend` e para o papel exigido (modelo:
+  `test_importar_contratos_rebuild.py`). Com `with TestClient(app)` o lifespan
+  roda: abre o `dados.db` real e dispara as rotinas diárias.
+- Integração externa → nunca rede: payload real gravado em `tests/fixtures/` ou
+  sessão HTTP falsa.
+- Tela → teste Python que lê o `.jsx`/`.js`, ou a função real via Node (modelo:
+  `test_ficha_lab.py` + `scripts/ficha_lab_cli.mjs`).
+
 Nunca aponte teste para `dados.db`: além do risco de escrita, o resultado
 passaria a depender do estado da produção e falharia de forma aleatória.

@@ -1,0 +1,88 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## O sistema
+
+GESTÃO A VISTA — ferramenta interna da Oncoprod (distribuidora de medicamentos oncológicos) para a venda a órgãos públicos: vendas, contratos, reservas, títulos/inadimplência e inteligência de mercado (PNCP, prospecção, oportunidades, PCA, REME, CAPAG, dados abertos estaduais, KPI de processos). Não é ERP. FastAPI + SQLite no backend, React/Vite no front, rodando numa máquina Windows **a partir desta própria pasta**. Código, comentários, docs e commits são em português.
+
+Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.md` (fluxos em Mermaid — números de agosto, desatualizados), `MODULOS.md`, `RODAR.md`, `SEGURANCA.md`, `RBAC.md`, `PNCP_MELHORIAS_BUSCA.md` (linha de base das medições da busca no PNCP).
+
+## `dados.db` na raiz é o banco de produção
+
+- O `.env` não define `ONCOPROD_DB`; `caminhos.py` resolve bancos, `config.json`, `Backups/` e `logs/` a partir da pasta do código. Portanto `dados.db` (~1 GB) e `web_users.db` daqui **são os dados reais**, em uso pelo sistema aberto.
+- Antes de qualquer operação que grave no `dados.db` (scripts de `scripts/`, importação, backfill), avise "banco ocupado"; ao terminar, "banco livre". Um clique na tela durante a escrita causa `database is locked`.
+- Teste e experimento nunca apontam para o `dados.db` (use a fixture `db_vazio`). Ler dado real para medir ou conferir é aceitável; escrever, só com pedido explícito.
+- `dados_antes_emagrecer.db` e `Backups/*.zip` são cópias, não o banco ativo.
+
+## Comandos
+
+```bash
+# Dependências (versões exatas testadas: requirements-lock.txt)
+pip install -r web/backend/requirements.txt -r requirements-dev.txt
+playwright install chromium               # só para a importação do MobileLink
+cd web/frontend && npm install
+
+# Testes — sempre da raiz (pytest.ini: testpaths=tests, -q --tb=short). ~1.570 testes, ~1 min.
+python -m pytest
+python -m pytest tests/test_reservas.py
+python -m pytest tests/test_reservas.py::nome_do_teste -v
+python -m pytest -k hash
+MODULO_PNCP=0 python -m pytest            # desligar um módulo não pode derrubar o resto
+
+# Gate local (substitui CI): segredos, rotas sem auth, .env, pip-audit, pytest
+python audit_gate.py
+python audit_gate.py --only segredos,rotas
+
+# Desenvolvimento
+cd web/backend && python -m uvicorn app.main:app --reload --port 8000
+cd web/frontend && npm run dev            # http://localhost:5174, proxy /api -> 8000
+cd web/frontend && npm run build          # gera dist/, servido na porta 8000 quando SERVIR_TELAS=1
+```
+
+Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `cd web/backend && python -c "from app.security import create_access_token; print(create_access_token({'sub': 'admin'}))"` — use direto na chamada, sem gravar em lugar nenhum.
+
+Atalhos em `web/`: `start_web.bat` (dev), `iniciar_rapido.bat` (uso diário: compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`.
+
+## Arquitetura
+
+**Caminho da requisição:** `web/frontend/src` → `api/client.js` (axios, JWT do localStorage, retentativa de GET) → `web/backend/app/main.py` → `app/routers/*` → `Depends(get_backend)` devolve o singleton `BackendLogica` (`services/backend.py`) → serviços em `services/` → `DatabaseManager` (`database.py`: sqlite3 puro, sem ORM, WAL, `busy_timeout` de 30 s; pandas para transformar).
+
+**Pacotes fora do lugar:** `database.py`, `caminhos.py`, `config/` e `services/` ficam na raiz; o backend roda de `web/backend` (pacote `app`) e `app/config.py` carrega o `.env` e põe a raiz no `sys.path`. O cliente da API do PNCP mora em `COMPRAS/monitor_pncp/pncp_api.py`, também importado via `sys.path` (`services/pncp_service.py`, `tests/conftest.py`). `database.py` e `services/backend.py` vêm da antiga versão desktop.
+
+**Esquema:** não há ferramenta de migração. Tabelas nascem com `CREATE TABLE IF NOT EXISTS` e colunas novas com `ALTER TABLE` condicionado à existência da coluna, no `DatabaseManager` ou no próprio serviço dono (`services/dados_publicos/repositorio.py`, `services/kpi_*.py`…). `app_meta` é chave/valor (datas de importação, marcas de rotina, `versao_dados`).
+
+**Escopo por consultor (regra de segurança central):** consultor só vê as UFs/clientes do seu setor; admin e supervisor veem tudo. O mapa vem da tabela `consultores` (editada em Configurações), com fallback em `config.json` (`app/mapa.py`). Em `app/deps.py`: `get_current_user`, `require_admin`, `require_admin_ou_supervisor`, `escopo_usuario` (o setor do consultor vem do token, nunca do parâmetro `?consultor=`), `get_user_ufs`, `aplicar_filtro_*`. Os filtros são fail-closed: na dúvida devolvem vazio e marcam `aviso_escopo` (`app/escopo_aviso.py` + `app/middleware_aviso_escopo.py` → banner no `Layout.jsx`). SQLite não tem RLS: **toda rota nova que devolve dado de UF/cliente precisa aplicar o escopo** — em pandas ou no WHERE (como `_where_prospeccao`/`_where_oportunidades`). `audit_gate.py` e `tests/test_rbac_rotas.py` inspecionam as rotas (autenticação obrigatória; destrutivas só admin); `tests/test_isolamento.py` cobre o filtro por UF.
+
+**Módulos com flag:** o núcleo está sempre ligado; `pncp`, `oportunidades`, `prospeccao` (+capag), `reme` (+pca), `auditoria`, `kpi` e `mercado` desligam com `MODULO_<NOME>=0`. Módulo novo = router + entrada em `app/flags.py` + `include_router` condicional em `main.py` + linha em `docs/MODULOS.md`. O núcleo não importa módulo desligável no topo.
+
+**Rotinas diárias** (`app/rotinas.py`, lista `ROTINAS`): manutencao, backup, pncp, esferas_pncp, oportunidades, capag, kpi_processos, dados_publicos. Sobem em thread no boot da API ou, com `AGENDADOR_EXTERNO=1`, no processo `web/backend/agendador.py` (a partir de `HORA_ROTINAS`, padrão 6h). Cada uma roda sob trava no banco (`app/trava_rotina.py`) e, se falhar, espera 1 h antes da próxima tentativa automática.
+
+**Cache entre processos:** `app/cache.py` (TTL em memória), os caches do CMM e o do mapa de consultores não têm assinatura no banco. Quem invalida chama `app.versao_dados.avisar()` (incrementa `versao_dados` no `app_meta`); um middleware chama `conferir()` a cada requisição `/api/` e limpa os caches locais se a versão mudou. Cache novo desse tipo entra em `INVALIDADORES`.
+
+**Importações longas** (vendas, títulos, reservas, KPI, auditoria) respondem em SSE (`text/event-stream`). O front lê com `fetch` direto, sem passar pelo interceptor do axios — token e 401 são tratados na própria página (ver `VendasPage.jsx`).
+
+**Integrações:** API pública do PNCP; portais de dados abertos de 11 estados (`services/dados_publicos/<uf>.py`, certificados via `truststore`); planilhas CAPAG do Tesouro; Outlook via COM (só Windows: e-mails de reservas, títulos e KPI); MobileLink/Onco+ via Playwright (`script_mobilelink.py`).
+
+## Regras de domínio que atravessam vários arquivos
+
+- **Silêncio da fonte (não vi ≠ não existe):** falha de rede, 403/404, timeout ou carga parcial nunca viram "não existe". Nada é apagado por ausência; só carga íntegra pode marcar ausência (`ausente_em`), e achado só é descartado com resposta válida da fonte. Ver `services/catmat_service.py`, `services/dados_publicos/repositorio.py`, `services/esfera_orgao.py`, `services/busca_por_orgao.py`.
+- **API do PNCP:** o filtro `ufs` vai repetido (`ufs=PB&ufs=RN`); separado por vírgula a API devolve 0 em silêncio. A busca é sempre por princípio ativo (molécula sem sal), nunca por marca; a chave do cruzamento é (CNPJ do órgão, princípio ativo).
+- **`services/molecula_norm.py` é a régua única de normalização de molécula.** Alterar uma constante invalida a comparação com as medições anteriores: re-meça a linha de base no mesmo commit e registre em `docs/PNCP_MELHORIAS_BUSCA.md`. A divergência com `pncp_service._norm` é deliberada — não unificar sem re-medir.
+- **Identidade dos registros:** vendas deduplicam por `hash_venda` (`services/utils.py`, versão no `app_meta`, índice UNIQUE + `INSERT OR IGNORE`); reservas por `COLUNAS_ESTAVEIS_RESERVA` (QTD e STATUS ficam fora de propósito). Travadas por `tests/test_chaves.py` e `tests/test_reservas.py`.
+- **Fuso:** `DATE('now')` do SQLite é UTC; o sistema trabalha no horário local. Já causou bug (ver `tests/*fuso*.py`).
+
+## Testes
+
+- São **testes de caracterização**: travam o comportamento atual. Quebrou = "mudei um comportamento de propósito?". Se sim, atualize o teste no mesmo commit e explique por quê. Valor esperado vem de **executar** a função, nunca escrito de cabeça; ao criar teste, quebre o código uma vez para ver o teste acusar.
+- Banco temporário: fixture `db_vazio`. O `conftest.py` desvia `logs/` para pasta temporária, desliga o contador `versao_dados` e põe raiz, `COMPRAS/monitor_pncp` e `web/backend` no `sys.path`.
+- O front é coberto por testes Python que leem os `.jsx`/`.js` (`test_frontend_*.py`, `test_ordenacao_e_filtros.py`, …) ou executam a função real via Node (`test_ficha_lab.py` → `scripts/ficha_lab_cli.mjs`; pula sem `node`). Esse último também lê linhas reais do `dados.db`, só leitura.
+- Teste de rota: `TestClient(app)` **sem** `with` + `app.dependency_overrides` para `get_backend` e o papel (modelo: `test_importar_contratos_rebuild.py`). Com `with`, o lifespan abre o `dados.db` real e dispara as rotinas diárias.
+- Mapa da suíte por área, lacunas conhecidas e onde colocar teste novo: `tests/README.md`.
+
+## Convenções
+
+- Commits: `tipo(escopo): descrição` em português — `feat(pncp): …`, `fix(telas): …`, `perf(banco): …`.
+- Comentários guardam o histórico da decisão com data ("CORRIGIDO em 30/07/2026: antes…, por isso…"). Leia antes de simplificar um trecho — muitos fecham bugs reais — e mantenha o padrão ao corrigir.
+- `.gitattributes`: LF em tudo, CRLF nos `.bat`.
+- Planilhas, CSVs de amostra, bancos e as pastas `Onco+/`, `Backups/`, `Temp/`, `logs/`, `LABORATORIOS - MOLECULAS/` na raiz são material de trabalho, não código.
