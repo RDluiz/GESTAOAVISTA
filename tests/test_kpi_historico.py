@@ -69,3 +69,25 @@ def test_atende_pedido_por_arquivo(db, tmp_path, monkeypatch):
 def test_sem_pasta_nao_faz_nada(db, tmp_path, monkeypatch):
     monkeypatch.setattr(H, "pasta", lambda: str(tmp_path / "nao_existe"))
     assert H.atender_pedidos(db) == []
+
+
+def test_historico_sem_data_do_fato_pede_reconstrucao(db, tmp_path):
+    """Histórico gravado antes de 09/11/2026 não tem data do fato: pede refazer, uma vez."""
+    from services import kpi_historico as H
+    from services import kpi_processos as K
+    db.get_meta = lambda k: db.meta.get(k)
+    K.garantir_tabelas(db)
+    assert H.precisa_preencher_data_do_fato(db) is None          # sem histórico
+    conn = db.get_connection()
+    conn.execute("INSERT INTO kpi_cargas (carimbo, arquivo, data_planilha, status) VALUES ('x','a','2026-10-01','ok')")
+    conn.execute("INSERT INTO kpi_mudancas (carga_id, aba, chave, tipo) VALUES (1,'cl','k','novo')")
+    conn.commit()
+    assert H.precisa_preencher_data_do_fato(db) == "2026-10-01"
+    (tmp_path / "h").mkdir()
+    import unittest.mock as um
+    with um.patch.object(H, "pasta", lambda: str(tmp_path / "h")), \
+         um.patch.object(H, "reconstruir", lambda *a, **k: {"cargas": []}):
+        H.atender_pedidos(db)
+    assert db.meta.get(H.META_DATA_FATO)                          # uma vez só
+    assert H.precisa_preencher_data_do_fato(db) is None
+    conn.close()

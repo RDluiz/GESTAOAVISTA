@@ -114,6 +114,27 @@ def reconstruir(db, desde: str, arquivos: list[tuple[str, str]], callback=None) 
             "cargas": cargas, "derivadas": derivadas, "segundos": round(time.time() - t0, 1)}
 
 
+META_DATA_FATO = "kpi_data_fato_preenchida"
+
+
+def precisa_preencher_data_do_fato(db) -> str | None:
+    """Data da 1ª planilha, se há histórico e nenhuma mudança tem data do fato.
+    Uma vez só: grava `kpi_data_fato_preenchida` no app_meta ao disparar."""
+    ler = getattr(db, "get_meta", None)
+    if ler is None or ler(META_DATA_FATO):
+        return None
+    K.garantir_tabelas(db)
+    conn = db.get_connection()
+    try:
+        n, com = conn.execute("SELECT COUNT(*), COUNT(data_fato) FROM kpi_mudancas").fetchone()
+        if not n or com:
+            return None
+        r = conn.execute("SELECT MIN(data_planilha) FROM kpi_cargas WHERE status='ok'").fetchone()
+        return r[0] if r else None
+    finally:
+        conn.close()
+
+
 def atender_pedidos(db) -> list[str]:
     """Chamado pela rotina do KPI. Nunca levanta exceção."""
     feitos = []
@@ -135,8 +156,19 @@ def atender_pedidos(db) -> list[str]:
             _escrever(os.path.join(p, "resultado_baixar.json"), {"erro": str(e)})
         _marcar_feito(ped)
         feitos.append("baixar")
-    # 2) reconstruir
+    # 1b) data do fato (09/11/2026): histórico gravado antes da coluna existir
+    # fica sem data do fato. Uma única vez, refaz a cadeia desde a 1ª planilha.
     ped = os.path.join(p, "pedido_reconstruir.json")
+    if not os.path.exists(ped):
+        desde = precisa_preencher_data_do_fato(db)
+        if desde:
+            logger.info("KPI histórico: preenchendo a data do fato — reconstruindo desde %s", desde)
+            _escrever(ped, {"desde": desde, "motivo": "data do fato"})
+            try:
+                db.set_meta(META_DATA_FATO, datetime.now().isoformat(timespec="seconds"))
+            except Exception:  # noqa: BLE001
+                pass
+    # 2) reconstruir
     if os.path.exists(ped):
         try:
             cfg = json.load(open(ped, encoding="utf-8"))

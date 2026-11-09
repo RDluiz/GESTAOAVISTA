@@ -436,8 +436,12 @@ só a mais nova pelo botão"). `buracos` = dias úteis sem planilha no meio do
 histórico → listados na aba Importação. O resultado da importação mostra cada
 planilha recuperada ou não achada no Outlook.
 
-Produção: histórico reconstruído desde 01/10 para preencher a data do fato das
-mudanças antigas.
+Produção: o histórico antigo não tem data do fato. Na primeira rotina com o
+código novo, `kpi_historico.precisa_preencher_data_do_fato` cria sozinho um
+pedido de reconstrução desde a 1ª planilha (uma vez só; marca
+`kpi_data_fato_preenchida` no app_meta). Observação de 09/11: o backend em
+produção roda SEM `--reload` (iniciado 10:10) — código novo só vale depois de
+reiniciá-lo.
 
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
