@@ -443,6 +443,36 @@ pedido de reconstrução desde a 1ª planilha (uma vez só; marca
 produção roda SEM `--reload` (iniciado 10:10) — código novo só vale depois de
 reiniciá-lo.
 
+## Nova capa e abas reorganizadas (09/11/2026)
+
+Pedido do Luiz: a página estava difícil para quem conhece a planilha. A capa
+passa a ser um painel na linguagem da dinâmica "ACOMPANHAMENTO CHECKLIST".
+
+**Backend** — `services/kpi_dashboard.py`:
+- `painel()` → números, status, autorização (s/n/ag), modalidade, equipe,
+  indústria (% sim/não/aguardando, LD TIME LAB e ABERTURA X RET LAB),
+  analista (= Responsável Captação, LD TIME LANÇ), ano de abertura, funil
+  captado → proposta → ganho → vendeu, "solicitados há mais de 7 dias" e as
+  opções das segmentações.
+- `itens()` → lista da aba Checklist (busca por cliente/produto/molécula/código).
+- `proposta()` → aba Proposta: status da proposta (por proposta), resultado do
+  item, fabricante com % de ganho, concorrentes nos itens perdidos, lista.
+- Regras conferidas contra a dinâmica (NE - LUIZ, PB, 2025–2026): 611 itens,
+  320 editais, R$ 753,09 mi; status, autorização (58,8/38,8/2,5%), anos
+  (376/235) e LD por indústria idênticos. "Editais" = checklists distintos;
+  LD = média.
+- Rotas: `/api/kpi/dashboard`, `/api/kpi/checklist_itens`,
+  `/api/kpi/proposta_resumo`. Segmentações em listas separadas por `|`
+  (`_valores`; atenção: `_lista`, com vírgula, já existia no router para UFs —
+  redefinir quebrou o filtro de UF, pego pelo teste).
+
+**Frontend** — `components/KpiPainel.jsx`; abas: Painel · Checklist · Proposta ·
+Dispensas (ganhas sem venda | andamento no PNCP) · Não captados · Contratos e
+vendas (indicadores de venda + saldo a vencer) · Histórico · Importação (só
+admin). Filtros gerais recolhidos num botão; segmentações (ano, equipe,
+analista, indústria, modalidade, status, autorização) no topo do Painel e do
+Checklist; clicar em qualquer linha do painel abre o Checklist filtrado.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

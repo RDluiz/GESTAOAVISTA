@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiOpcoes, getKpiPainel } from '../api/kpi'
 import { AndamentoDl, BarraFiltros, Dispensas, Mudancas, QualidadeDados, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
 import { useConsultor } from '../hooks/useConsultor'
+import { CAPA_VAZIA, ChecklistLista, Painel, PropostaResumo } from '../components/KpiPainel'
 
 /**
  * Processos KPI — fase 1: importação diária da planilha "KPI DE PROCESSOS DIÁRIO".
@@ -64,7 +65,13 @@ export default function KpiProcessosPage() {
   // Abas (fases 3 e 4) e filtros. Os filtros ficam no navegador; o consultor
   // começa no escolhido no menu lateral (useConsultor).
   const { consultor: consultorGlobal, setorFixo } = useConsultor()
-  const [aba, setAba] = useState('geral')
+  const [aba, setAba] = useState('painel')
+  const [subDl, setSubDl] = useState('sem_venda')
+  // Segmentações da capa (ano, equipe, analista...): valem para Painel e Checklist;
+  // a aba Proposta tem as suas (lá status/indústria significam outra coluna).
+  const [capa, setCapa] = useState(CAPA_VAZIA)
+  const [capaPr, setCapaPr] = useState(CAPA_VAZIA)
+  const [verFiltros, setVerFiltros] = useState(false)
   const [filtros, setFiltros] = useState(() => {
     let salvo = null
     try { salvo = JSON.parse(localStorage.getItem('kpi_filtros') || 'null') } catch { /* sem storage */ }
@@ -184,19 +191,26 @@ export default function KpiProcessosPage() {
         </div>
       )}
 
-      {ult && aba !== 'importacao' && (
-        <BarraFiltros opcoes={opcoes} filtros={filtros} mudar={setFiltros} setorFixo={setorFixo} />
-      )}
+      {ult && aba !== 'importacao' && (verFiltros
+        ? <div className="flex flex-col gap-1">
+            <BarraFiltros opcoes={opcoes} filtros={filtros} mudar={setFiltros} setorFixo={setorFixo} />
+            <button type="button" onClick={() => setVerFiltros(false)} className="self-start text-xs text-gray-600 underline">esconder filtros gerais</button>
+          </div>
+        : <button type="button" onClick={() => setVerFiltros(true)}
+            className="self-start text-sm px-3 h-9 rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50">
+            Filtros gerais: {[filtros.consultor, filtros.regional, filtros.ufs.length ? filtros.ufs.join(', ') : '', filtros.clientes.length ? `${filtros.clientes.length} cliente(s)` : '', filtros.cliente, filtros.produto, filtros.de || filtros.ate ? `abertura ${fmtDia(filtros.de)} a ${fmtDia(filtros.ate)}` : ''].filter(Boolean).join(' · ') || 'nenhum'} — alterar
+          </button>)}
 
       <nav className="flex flex-wrap border-b border-gray-200 -mb-2" role="tablist">
         {[
-          ['geral', 'Visão geral', null],
-          ['mudou', 'O que mudou', null],
+          ['painel', 'Painel', null],
+          ['checklist', 'Checklist', null],
+          ['proposta', 'Proposta', null],
           ['dl', 'Dispensas', painel?.dl_sem_venda?.total],
-          ['andamento', 'Andamento DL', null],
           ['nc', 'Não captados', painel?.nao_captados?.total],
-          ['saldo', 'Saldo a vencer', painel?.saldo?.total],
-          ['importacao', 'Importação', null],
+          ['vendas', 'Contratos e vendas', painel?.saldo?.total],
+          ['mudou', 'Histórico', null],
+          ...(isAdmin ? [['importacao', 'Importação', null]] : []),
         ].map(([id, rot, n]) => (
           <button key={id} type="button" role="tab" aria-selected={aba === id} onClick={() => setAba(id)}
             className={`px-3.5 min-h-[44px] flex items-center gap-2 text-sm border-b-[3px] ${aba === id ? 'border-brand-600 text-brand-900 font-semibold' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>
@@ -211,14 +225,25 @@ export default function KpiProcessosPage() {
           Nenhuma carga ainda — veja a aba Importação.
         </div>
       )}
-      {aba === 'geral' && ult && (erroPainel
-        ? <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erroPainel}</div>
-        : <VisaoGeral dados={painel} irPara={setAba} />)}
-      {aba === 'mudou' && ult && <Mudancas filtros={filtros} />}
-      {aba === 'dl' && ult && <Dispensas filtros={filtros} />}
-      {aba === 'andamento' && ult && <AndamentoDl filtros={filtros} />}
+      {aba === 'painel' && ult && <Painel filtros={filtros} capa={capa} mudarCapa={setCapa} irPara={setAba} painelAntigo={painel} />}
+      {aba === 'checklist' && ult && <ChecklistLista filtros={filtros} capa={capa} mudarCapa={setCapa} />}
+      {aba === 'proposta' && ult && <PropostaResumo filtros={filtros} capa={capaPr} mudarCapa={setCapaPr} />}
+      {aba === 'dl' && ult && (<>
+        <div className="flex gap-2">
+          {[['sem_venda', 'Ganhas sem venda'], ['andamento', 'Andamento no PNCP']].map(([id, rot]) => (
+            <button key={id} type="button" onClick={() => setSubDl(id)}
+              className={`h-9 px-3 rounded-lg border text-sm ${subDl === id ? 'border-brand-600 bg-brand-700 text-white' : 'border-gray-300 bg-white text-gray-700'}`}>{rot}</button>))}
+        </div>
+        {subDl === 'sem_venda' ? <Dispensas filtros={filtros} /> : <AndamentoDl filtros={filtros} />}
+      </>)}
       {aba === 'nc' && ult && <NaoCaptados filtros={filtros} />}
-      {aba === 'saldo' && ult && <SaldoVencer filtros={filtros} />}
+      {aba === 'vendas' && ult && (<>
+        {erroPainel
+          ? <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erroPainel}</div>
+          : <VisaoGeral dados={painel} irPara={(a) => setAba({ geral: 'painel', saldo: 'vendas', andamento: 'dl' }[a] || a)} />}
+        <SaldoVencer filtros={filtros} />
+      </>)}
+      {aba === 'mudou' && ult && <Mudancas filtros={filtros} />}
 
       {aba === 'importacao' && (<>
 

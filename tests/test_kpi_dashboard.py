@@ -1,0 +1,74 @@
+"""Capa do KPI (09/11/2026): números iguais aos da dinâmica 'Acompanhamento checklist'."""
+from datetime import date, datetime
+
+from services import kpi_dashboard as D
+from services import kpi_processos as K
+from tests.test_kpi_processos import DB, _linha_cl, _linha_pr, _xlsx
+
+import pytest
+
+
+@pytest.fixture
+def db(tmp_path):
+    d = DB(tmp_path / "t.db")
+    linhas = [
+        _linha_cl(**{"Código": 1, "Seq.": "01", "ID Item": "1", "Status Checklist": "Proposta", "Autoriz.": "s",
+                     "INDUSTRIA": "NOVARTIS", "EQUIPE": "DISPENSA", "Responsavel Captação": "FELLIPE",
+                     "Valor Total": 100.0, "ANO": 2026, "LD TIME LAB": 4}),
+        _linha_cl(**{"Código": 1, "Seq.": "02", "ID Item": "2", "Status Checklist": "Negado", "Autoriz.": "n",
+                     "INDUSTRIA": "NOVARTIS", "EQUIPE": "DISPENSA", "Responsavel Captação": "FELLIPE",
+                     "Valor Total": 50.0, "ANO": 2026, "LD TIME LAB": 6}),
+        _linha_cl(**{"Código": 2, "Seq.": "01", "ID Item": "3", "Status Checklist": "Solicitado", "Autoriz.": "ag",
+                     "INDUSTRIA": "ROCHE", "EQUIPE": "PROCESSOS", "Responsavel Captação": "ISABELLA",
+                     "Valor Total": 10.0, "ANO": 2025, "Data Solicitação": "01/11/2026"}),
+    ]
+    K.importar_arquivo(d, _xlsx(tmp_path / "a.xlsx", linhas, [_linha_pr(**{"Checklist Origem": 1.0})]),
+                       origem="teste", nome_arquivo="KPI PROCESSOS 09.11.2026.xlsx")
+    return d
+
+
+def test_capa_conta_como_a_dinamica(db):
+    p = D.painel(db, hoje=date(2026, 11, 9))
+    k = p["kpis"]
+    assert (k["itens"], k["editais"], k["valor"], k["proposta"]) == (3, 2, 160.0, 1)
+    assert {s["nome"]: s["itens"] for s in p["status"]} == {"Proposta": 1, "Negado": 1, "Solicitado": 1}
+    a = p["autorizacao"]
+    assert (a["sim"], a["nao"], a["aguardando"]) == (1, 1, 1)
+    nov = next(i for i in p["industria"] if i["nome"] == "NOVARTIS")
+    assert (nov["itens"], nov["editais"], nov["sim"], nov["ld_lab"]) == (2, 1, 50.0, 5.0)   # LD = média
+    assert {x["ano"]: x["itens"] for x in p["por_ano"]} == {2025: 1, 2026: 2}
+    assert p["atencao"]["solicitados_parados"] == 1       # solicitado em 01/11, hoje 09/11
+
+
+def test_filtros_da_capa(db):
+    assert D.painel(db, equipe=["DISPENSA"], anos=[2026])["kpis"]["itens"] == 2
+    p = D.painel(db, equipe=["DISPENSA"])
+    assert "PROCESSOS" in p["opcoes"]["equipe"], "as opções não somem ao filtrar"
+    assert D.painel(db, analista=["ISABELLA"])["kpis"]["itens"] == 1
+    assert D.itens(db, busca="sesa")["total"] == 3
+    assert D.itens(db, status=["Negado"])["total"] == 1
+
+
+def test_resumo_da_proposta(db):
+    r = D.proposta(db)
+    assert r["kpis"]["ganhos"] == 1 and r["kpis"]["pct_ganho"] == 100.0
+    assert r["resultado"][0]["nome"] == "Ganho"
+
+
+def test_rotas_da_capa_registradas():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.main import app
+    paths = app.openapi()["paths"]
+    for r in ("/api/kpi/dashboard", "/api/kpi/checklist_itens", "/api/kpi/proposta_resumo"):
+        assert r in paths
+
+
+def test_filtro_por_valores_usa_barra_e_nao_some_com_o_de_virgula():
+    """'_lista' (vírgula) já existia no router — a capa usa '_valores' (barra),
+    porque nomes de indústria/analista podem ter vírgula."""
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.routers import kpi as R
+    assert R._valores("A, B|C") == ["A, B", "C"]
+    assert R._lista("pb, ce") != ["pb, ce"]

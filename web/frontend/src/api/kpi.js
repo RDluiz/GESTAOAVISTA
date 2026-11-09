@@ -33,3 +33,8 @@ export const getKpiMudancas = (params = {}) => api.get('/kpi/mudancas', { params
 export const getKpiMudancasCargas = () => api.get('/kpi/mudancas/cargas').then(r => r.data)
 export const getKpiMudancasItem = (aba, chave) => api.get('/kpi/mudancas/item', { params: { aba, chave } }).then(r => r.data)
 export const getKpiQualidade = () => api.get('/kpi/qualidade').then(r => r.data)
+
+// Capa (09/11/2026) — a dinâmica "Acompanhamento checklist" + funil (services/kpi_dashboard.py).
+export const getKpiDashboard = (params = {}) => api.get('/kpi/dashboard', { params, timeout: 180000 }).then(r => r.data)
+export const getKpiChecklistItens = (params = {}) => api.get('/kpi/checklist_itens', { params, timeout: 180000 }).then(r => r.data)
+export const getKpiPropostaResumo = (params = {}) => api.get('/kpi/proposta_resumo', { params, timeout: 180000 }).then(r => r.data)

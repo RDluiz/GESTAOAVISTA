@@ -58,18 +58,18 @@ export function Secao({ titulo, sub, acao, children }) {
   )
 }
 
-const BotaoCsv = ({ onClick }) => (
+export const BotaoCsv = ({ onClick }) => (
   <button type="button" onClick={onClick} className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg border border-gray-300 bg-white text-sm text-gray-700 hover:bg-gray-50">
     <Download size={14} /> Exportar
   </button>
 )
 
-function Carregando({ erro }) {
+export function Carregando({ erro }) {
   if (erro) return <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erro}</div>
   return <div className="px-4 py-6 text-sm text-gray-600">Carregando...</div>
 }
 
-function Card({ rotulo, valor, detalhe, tom }) {
+export function Card({ rotulo, valor, detalhe, tom }) {
   const cor = tom === 'ruim' ? 'text-red-700' : tom === 'alerta' ? 'text-amber-700' : 'text-brand-900'
   return (
     <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 flex flex-col gap-1">
@@ -80,7 +80,7 @@ function Card({ rotulo, valor, detalhe, tom }) {
   )
 }
 
-function Barra({ rotulo, valor, pct, largura, cor = '#0284c7' }) {
+export function Barra({ rotulo, valor, pct, largura, cor = '#0284c7' }) {
   return (
     <div className="grid items-center gap-3" style={{ gridTemplateColumns: 'minmax(120px, 160px) 1fr 120px' }}>
       <span className="text-sm text-gray-700">{rotulo}</span>

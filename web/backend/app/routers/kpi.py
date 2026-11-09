@@ -52,6 +52,7 @@ from services import kpi_nao_captados as NC
 from services import kpi_produtos as KP
 from services import kpi_dl_andamento as DLA
 from services import kpi_mudancas as MUD
+from services import kpi_dashboard as DASH
 from services import kpi_qualidade as QL
 from services import kpi_painel as P
 from services import kpi_processos as K
@@ -483,6 +484,67 @@ def _base(backend, current_user, regional, consultor, ufs, cliente, clientes=Non
     db = backend.db
     v = _vinculos(db)
     return db, v, _filtro(current_user, v, regional, consultor, ufs, cliente, clientes, db=db, produto=produto)
+
+
+def _valores(s: str | None) -> list[str] | None:
+    """'a|b' → ['a', 'b'] (valores podem ter vírgula; o separador é '|')."""
+    return [x for x in s.split("|") if x] if s else None
+
+
+def _sel(equipe, analista, industria, modalidade, status, autoriz=None, resultado=None) -> dict:
+    return {"equipe": _valores(equipe), "analista": _valores(analista), "industria": _valores(industria),
+            "modalidade": _valores(modalidade), "status": _valores(status), "autoriz": _valores(autoriz),
+            "resultado": _valores(resultado)}
+
+
+@router.get("/dashboard")
+def kpi_dashboard(regional: str | None = Query(None), consultor: str | None = Query(None),
+                  ufs: str | None = Query(None), cliente: str | None = Query(None),
+                  clientes: str | None = Query(None), produto: str | None = Query(None),
+                  de: str | None = Query(None), ate: str | None = Query(None), anos: str | None = Query(None),
+                  equipe: str | None = Query(None), analista: str | None = Query(None),
+                  industria: str | None = Query(None), modalidade: str | None = Query(None),
+                  status: str | None = Query(None), autoriz: str | None = Query(None),
+                  current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    """Capa (09/11/2026): a dinâmica 'Acompanhamento checklist' + funil até a venda."""
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
+    sel = _sel(equipe, analista, industria, modalidade, status, autoriz)
+    sel.pop("resultado")
+    return DASH.painel(db, filtrar=f, de=de, ate=ate, anos=_valores(anos), **sel)
+
+
+@router.get("/checklist_itens")
+def kpi_checklist_itens(regional: str | None = Query(None), consultor: str | None = Query(None),
+                        ufs: str | None = Query(None), cliente: str | None = Query(None),
+                        clientes: str | None = Query(None), produto: str | None = Query(None),
+                        de: str | None = Query(None), ate: str | None = Query(None), anos: str | None = Query(None),
+                        equipe: str | None = Query(None), analista: str | None = Query(None),
+                        industria: str | None = Query(None), modalidade: str | None = Query(None),
+                        status: str | None = Query(None), autoriz: str | None = Query(None),
+                        busca: str | None = Query(None), limite: int = Query(500, ge=1, le=30000),
+                        offset: int = Query(0, ge=0),
+                        current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
+    sel = _sel(equipe, analista, industria, modalidade, status, autoriz)
+    sel.pop("resultado")
+    return DASH.itens(db, filtrar=f, de=de, ate=ate, anos=_valores(anos), limite=limite, offset=offset,
+                      busca=busca, **sel)
+
+
+@router.get("/proposta_resumo")
+def kpi_proposta_resumo(regional: str | None = Query(None), consultor: str | None = Query(None),
+                        ufs: str | None = Query(None), cliente: str | None = Query(None),
+                        clientes: str | None = Query(None), produto: str | None = Query(None),
+                        de: str | None = Query(None), ate: str | None = Query(None), anos: str | None = Query(None),
+                        equipe: str | None = Query(None), analista: str | None = Query(None),
+                        industria: str | None = Query(None), modalidade: str | None = Query(None),
+                        status: str | None = Query(None), resultado: str | None = Query(None),
+                        busca: str | None = Query(None), limite: int = Query(500, ge=1, le=30000),
+                        current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
+    sel = _sel(equipe, analista, industria, modalidade, status, None, resultado)
+    sel.pop("autoriz")
+    return DASH.proposta(db, filtrar=f, de=de, ate=ate, anos=_valores(anos), limite=limite, busca=busca, **sel)
 
 
 @router.get("/painel")
