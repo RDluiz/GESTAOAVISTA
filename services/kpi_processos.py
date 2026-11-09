@@ -972,10 +972,66 @@ def importar_do_outlook(db, destino_dir: str, desde: datetime | None = None, cal
         except OSError:
             pass
         raise ErroCarga(f"Planilha de hoje ainda não chegou (último anexo: {nome}).")
+    lacunas = recuperar_lacunas(db, destino_dir, data_do_arquivo(nome), callback)
     if callback:
         callback("Lendo a planilha (pode levar 1 a 2 minutos)...")
-    return importar_arquivo(db, caminho, origem="outlook", nome_arquivo=nome,
-                            email_recebido_em=recebido.isoformat(timespec="minutes"))
+    r = importar_arquivo(db, caminho, origem="outlook", nome_arquivo=nome,
+                         email_recebido_em=recebido.isoformat(timespec="minutes"))
+    r["lacunas_recuperadas"] = lacunas
+    return r
+
+
+def recuperar_lacunas(db, destino_dir: str, data_nova: str | None, callback=None) -> list[dict]:
+    """Importa, em ordem, as planilhas que faltaram entre a última carga e `data_nova`.
+
+    Caso real (09/11/2026): o backend não rodou em 31/10, 04/11, 05/11 e 06/11.
+    A planilha de 09/11 foi comparada direto com a de 03/11 — o CABOMETYX
+    lançado em 04/11 "entrou" em 09/11 e as etapas do meio se perderam. Depois
+    que a planilha mais nova entra, as mais velhas não podem mais entrar (regra
+    da planilha mais antiga), então a recuperação tem de vir ANTES.
+
+    Baixa do Outlook os anexos dos dias que faltam e importa cada um sem
+    recalcular as derivadas (a carga do dia recalcula tudo logo em seguida).
+    Nunca levanta exceção: sem Outlook ou sem e-mail daquele dia, segue.
+    """
+    if not data_nova:
+        return []
+    garantir_tabelas(db)
+    conn = db.get_connection()
+    try:
+        r = conn.execute("SELECT MAX(data_planilha) FROM kpi_cargas WHERE status='ok'").fetchone()
+    finally:
+        conn.close()
+    ultima = r[0] if r else None
+    if not ultima:
+        return []
+    d0 = date.fromisoformat(ultima) + timedelta(days=1)
+    d1 = date.fromisoformat(data_nova) - timedelta(days=1)
+    uteis = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)
+             if (d0 + timedelta(days=i)).weekday() < 5] if d1 >= d0 else []
+    if not uteis:
+        return []
+    if callback:
+        callback(f"Faltam planilhas entre {ultima} e {data_nova}; procurando no Outlook...")
+    pasta = os.path.join(destino_dir, "historico")
+    try:
+        baixadas = baixar_anexos_periodo(pasta, d0, d1, callback)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("KPI: não deu para recuperar as planilhas que faltaram (%s)", e)
+        return [{"erro": str(e)}]
+    feitas = []
+    for b in sorted((x for x in baixadas if x.get("caminho")), key=lambda x: x["data"]):
+        try:
+            res = importar_arquivo(db, b["caminho"], origem="outlook-lacuna", nome_arquivo=b["arquivo"],
+                                   email_recebido_em=b.get("recebido_em"), derivadas=False)
+        except Exception as e:  # noqa: BLE001
+            res = {"status": "erro", "mensagem": str(e)}
+        feitas.append({"data": b["data"], "status": res.get("status"), "mensagem": res.get("mensagem")})
+        logger.info("KPI: planilha que faltou (%s) importada: %s", b["data"], res.get("status"))
+    sem_email = sorted({d.isoformat() for d in uteis} - {x["data"] for x in baixadas})
+    if sem_email:
+        logger.info("KPI: sem e-mail do KPI nos dias úteis %s (feriado ou não enviado).", sem_email)
+    return feitas
 
 
 def baixar_anexos_periodo(destino_dir: str, desde: date, ate: date | None = None, callback=None) -> list[dict]:

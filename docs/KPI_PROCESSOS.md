@@ -355,6 +355,40 @@ Ex. real (NE-Luiz, "keytruda"): 7 itens de DL, 42,9% viraram venda; 2 DL ganhas 
 (R$ 17,8 mi); 4 não captados de pembrolizumabe (SES-MA, SESAP-RN…); 1 saldo a vencer (R$ 1,64 mi).
 Testes: `test_filtro_produto_*` em `tests/test_kpi_painel.py`.
 
+## Dias sem planilha — recuperação automática (09/11/2026)
+
+**Ocorrência.** O item 36182 (SES-PB, CABOMETYX 60MG, dispensa 2026/40294,
+lançado em 04/11/2026 14:18, abertura 06/11) aparecia em "O que mudou" como
+"Entrou 09/11/2026", comparado com 03/11. Causa: o backend não rodou em 31/10,
+04/11, 05/11 e 06/11 (não há log desses dias), então essas planilhas nunca
+foram importadas. A de 09/11 foi comparada direto com a de 03/11 — tudo o que
+aconteceu entre elas apareceu junto, e as etapas intermediárias se perderam.
+"Entrou" significa "primeira planilha importada em que o item aparece", não
+data de lançamento.
+
+**Correções.**
+1. `kpi_processos.recuperar_lacunas` — chamada por `importar_do_outlook`
+   (rotina e botão) ANTES de importar a planilha nova: se há dias úteis sem
+   carga entre a última carga ok e a data do anexo, baixa esses anexos do
+   Outlook para `Temp/KPI/historico` e importa em ordem (origem
+   `outlook-lacuna`, sem recalcular derivadas; a carga do dia recalcula).
+   Tem de ser antes porque, depois que a planilha mais nova entra, as mais
+   velhas são recusadas. Dia sem e-mail (feriado) é só registrado no log.
+   O retorno traz `lacunas_recuperadas`.
+2. "O que mudou": aviso amarelo listando os dias úteis sem planilha entre as
+   duas comparadas (`kpi_mudancas.dias_sem_planilha`; feriado também aparece,
+   não há calendário) e, em cada item que entrou/saiu, a data de lançamento e
+   de abertura (proposta: sessão). CSV ganhou as duas colunas.
+3. Produção: pedido de baixa 31/10→06/11 + reconstrução desde 01/10 (fluxo
+   "pedido por arquivo" em `Temp/KPI/historico`).
+
+**Limite.** A recuperação depende do PC/backend e do Outlook abertos no dia
+seguinte; se o e-mail daquele dia foi apagado, o dia continua sem planilha e o
+aviso na tela continua aparecendo.
+
+Testes: `test_importar_do_outlook_recupera_os_dias_que_faltaram`,
+`test_sem_lacuna_nao_procura_nada`, `test_dias_sem_planilha_entre_as_comparadas`.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

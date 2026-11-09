@@ -48,9 +48,10 @@ def cargas(db, limite: int = 60) -> list[dict]:
 def _contexto(conn, df: pd.DataFrame) -> pd.DataFrame:
     """Junta cliente, UF, regional, CNPJ, edital e produto a cada mudança."""
     cl = _q(conn, """SELECT chave, codigo, cliente, uf, regional, cnpj_dig AS cnpj, cod_edital, produto,
-                            modalidade FROM kpi_checklist""")
+                            modalidade, data_lancamento, data_abertura FROM kpi_checklist""")
     pr = _q(conn, """SELECT chave, checklist_origem AS codigo, cliente, uf, regional, edital AS cod_edital,
-                            nome_item AS produto, modalidade FROM kpi_proposta""")
+                            nome_item AS produto, modalidade,
+                            data_sessao AS data_abertura FROM kpi_proposta""")
     if not pr.empty:
         pr["codigo"] = pr.codigo.astype(str).str.replace(r"\.0$", "", regex=True)
         if not cl.empty:   # CNPJ da proposta vem do checklist de origem
@@ -65,6 +66,21 @@ def _contexto(conn, df: pd.DataFrame) -> pd.DataFrame:
     a = df[df.aba == "cl"].merge(cl, on="chave", how="left") if not cl.empty else df[df.aba == "cl"]
     b = df[df.aba == "pr"].merge(pr, on="chave", how="left") if not pr.empty else df[df.aba == "pr"]
     return pd.concat([a, b], ignore_index=True)
+
+
+def dias_sem_planilha(antes: str | None, depois: str | None) -> list[str]:
+    """Dias úteis (seg–sex) entre duas planilhas comparadas que não têm planilha.
+
+    Quando há buraco, tudo o que aconteceu nesses dias aparece junto na planilha
+    seguinte — um item lançado em 04/11 'entra' em 09/11 se 04 a 06/11 faltaram.
+    Feriado também aparece aqui (não há calendário de feriados): a tela avisa.
+    """
+    from datetime import date, timedelta
+    if not antes or not depois:
+        return []
+    a, b = date.fromisoformat(antes[:10]), date.fromisoformat(depois[:10])
+    return [(a + timedelta(days=i)).isoformat() for i in range(1, (b - a).days)
+            if (a + timedelta(days=i)).weekday() < 5]
 
 
 def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None, tipo: str | None = None,
@@ -85,7 +101,8 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
     finally:
         conn.close()
     base = {"carga": {"id": info[0], "data_planilha": info[1], "carimbo": info[2]} if info else {"id": carga_id},
-            "comparada_com": anterior[0] if anterior else None}
+            "comparada_com": anterior[0] if anterior else None,
+            "dias_sem_planilha": dias_sem_planilha(anterior[0] if anterior else None, info[1] if info else None)}
     if df.empty:
         return {**base, "total": 0, "itens": [], "por_tipo": {}, "transicoes": [], "campos": {}}
     for c in ("uf", "cliente", "regional", "cnpj"):
@@ -119,7 +136,8 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
         sel = sel[sel.para.fillna("") == para]
     sel = sel.sort_values(["aba", "cliente", "codigo"], na_position="last")
     cols = [c for c in ["aba", "chave", "tipo", "campo", "de", "para", "codigo", "cliente", "uf", "regional",
-                        "cod_edital", "produto", "modalidade"] if c in sel.columns]
+                        "cod_edital", "produto", "modalidade", "data_lancamento", "data_abertura"]
+            if c in sel.columns]
     itens = sel[cols].head(limite)
     itens = itens.astype(object).where(pd.notna(itens), None).to_dict(orient="records")
     for i in itens:

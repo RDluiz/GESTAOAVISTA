@@ -347,6 +347,48 @@ def test_botao_manual_aceita_anexo_de_outro_dia(monkeypatch, db, tmp_path):
     assert r["status"] == "ok"
 
 
+def test_importar_do_outlook_recupera_os_dias_que_faltaram(monkeypatch, db, tmp_path):
+    """Caso real de 09/11/2026: o backend ficou desligado em 04, 05 e 06/11.
+    Ao importar a planilha de 09/11, as que faltaram são baixadas e entram
+    ANTES, em ordem — o item lançado em 04/11 'entra' em 04/11, não em 09/11."""
+    import shutil
+    base = tmp_path / "fontes"; base.mkdir()
+    # 03/11 já está no banco
+    K.importar_arquivo(db, _xlsx(base / "KPI PROCESSOS 03.11.2026.xlsx", [_linha_cl()], [_linha_pr()]),
+                       origem="teste", nome_arquivo="KPI PROCESSOS 03.11.2026.xlsx")
+    novo = _linha_cl(**{"Código": 200, "Status Checklist": "Solicitado"})
+    fontes = {
+        "04.11": _xlsx(base / "04.xlsx", [_linha_cl(), novo], [_linha_pr()]),
+        "05.11": _xlsx(base / "05.xlsx", [_linha_cl(), {**novo, "Status Checklist": "Em análise"}], [_linha_pr()]),
+        # 06/11 não veio por e-mail (feriado/não enviado): segue sem ele
+        "09.11": _xlsx(base / "09.xlsx", [_linha_cl(), {**novo, "Status Checklist": "Proposta"}], [_linha_pr()]),
+    }
+    msgs = [_Msg(datetime(2026, 11, int(d[:2]), 8, 20), "KPI DE PROCESSOS DIÁRIO",
+                 [f"KPI PROCESSOS {d}.2026.xlsx"]) for d in fontes]
+    _outlook_falso(monkeypatch, msgs)
+    monkeypatch.setattr(_Att, "SaveAsFile",
+                        lambda self, p: shutil.copy(fontes[self.FileName[14:19]], p))
+    r = K.importar_do_outlook(db, str(tmp_path / "anexos"))
+    assert r["status"] == "ok"
+    assert [x["data"] for x in r["lacunas_recuperadas"]] == ["2026-11-04", "2026-11-05"]
+    datas = [c["data_planilha"] for c in K.listar_cargas(db) if c["status"] == "ok"]
+    assert sorted(datas) == ["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-09"]
+    conn = db.get_connection()
+    try:
+        prim = conn.execute("SELECT c.data_planilha FROM kpi_checklist k JOIN kpi_cargas c "
+                            "ON c.id = k.primeira_carga WHERE k.codigo = '200'").fetchone()[0]
+        mud = conn.execute("SELECT COUNT(*) FROM kpi_mudancas WHERE chave LIKE '200|%' "
+                           "AND campo LIKE '%status%'").fetchone()[0]
+    finally:
+        conn.close()
+    assert prim == "2026-11-04"
+    assert mud >= 2, "Solicitado → Em análise → Proposta ficam no histórico"
+
+
+def test_sem_lacuna_nao_procura_nada(db):
+    assert K.recuperar_lacunas(db, "/nao/existe", "2026-11-09") == []
+
+
 def test_vigia_repete_a_rotina_no_modo_padrao(monkeypatch):
     """Modo padrão: a API só rodava as rotinas no boot (08:24), e o e-mail chega
     ~8h30 — a planilha do dia esperava o próximo reinício. A vigia repete."""

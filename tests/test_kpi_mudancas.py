@@ -159,3 +159,11 @@ def test_relatorio_de_qualidade(db, tmp_path):
     assert r["proposta_sem_checklist"]["n"] == 1                       # checklist 999 não existe
     assert r["proposta_sem_linha"]["n"] == 1 and r["proposta_sem_linha"]["total"] == 3   # 101 seq 2
     assert all(not i["tratado"] for i in QL.relatorio(db)["itens"] if i["id"] in ("proposta_sem_linha",))
+
+
+def test_dias_sem_planilha_entre_as_comparadas():
+    """09/11 comparada com 03/11: faltam 04, 05 e 06/11 (sábado e domingo não contam)."""
+    from services.kpi_mudancas import dias_sem_planilha
+    assert dias_sem_planilha("2026-11-03", "2026-11-09") == ["2026-11-04", "2026-11-05", "2026-11-06"]
+    assert dias_sem_planilha("2026-11-06", "2026-11-09") == []
+    assert dias_sem_planilha(None, "2026-11-09") == []

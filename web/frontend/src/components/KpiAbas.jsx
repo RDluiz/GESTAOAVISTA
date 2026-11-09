@@ -844,8 +844,8 @@ export function Mudancas({ filtros }) {
   const n = (k) => pt[k] || 0
   const ativo = Object.keys(sel).length > 0
   const exportar = () => baixarCsv(`kpi_mudancas_${d?.carga?.data_planilha || ''}.csv`,
-    ['Planilha', 'O quê', 'Campo', 'De', 'Para', 'Checklist', 'Cliente', 'UF', 'Edital', 'Produto', 'Modalidade'],
-    (d?.itens || []).map(x => [ROTULO_ABA[x.aba], ROTULO_TIPO[x.tipo], x.rotulo_campo, x.de, x.para, x.codigo, x.cliente, x.uf, x.cod_edital, x.produto, x.modalidade]))
+    ['Planilha', 'O quê', 'Campo', 'De', 'Para', 'Checklist', 'Cliente', 'UF', 'Edital', 'Produto', 'Modalidade', 'Lançamento', 'Abertura/Sessão'],
+    (d?.itens || []).map(x => [ROTULO_ABA[x.aba], ROTULO_TIPO[x.tipo], x.rotulo_campo, x.de, x.para, x.codigo, x.cliente, x.uf, x.cod_edital, x.produto, x.modalidade, x.data_lancamento, x.data_abertura]))
   const semHistorico = cargas && cargas.every(c => !c.mudancas)
   return (
     <div className="flex flex-col gap-4">
@@ -858,6 +858,14 @@ export function Mudancas({ filtros }) {
         </label>
         {d?.carga?.data_planilha && <p className="text-sm text-gray-700 pb-2">Planilha de <b>{fmtDia(d.carga.data_planilha)}</b> comparada com a de <b>{fmtDia(d.comparada_com)}</b>.</p>}
       </div>
+
+      {d?.dias_sem_planilha?.length > 0 && (
+        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">
+          Sem planilha importada em <b>{d.dias_sem_planilha.map(fmtDia).join(', ')}</b> (sistema desligado, feriado ou e-mail não enviado).
+          O que mudou nesses dias aparece junto aqui: um item lançado num desses dias consta como "Entrou" em {fmtDia(d.carga?.data_planilha)}, e as etapas intermediárias não ficam registradas.
+          Veja a data de lançamento na coluna "O que mudou".
+        </div>
+      )}
 
       {semHistorico && (
         <div className="px-4 py-3 rounded-lg bg-sky-50 border border-sky-200 text-sm text-sky-900">
@@ -914,7 +922,10 @@ export function Mudancas({ filtros }) {
                   <td className="px-3 py-2 min-w-[180px]">{x.produto || '—'}<div className="text-xs text-gray-500">{x.modalidade || ''}</div></td>
                   <td className="px-3 py-2 min-w-[220px]">{x.tipo === 'alterado'
                     ? <><span className="text-xs text-gray-500">{x.rotulo_campo}</span><div>{x.de ?? '(vazio)'} → <b>{x.para ?? '(vazio)'}</b></div></>
-                    : <Pill tom={x.tipo === 'saiu' ? 'alerta' : x.tipo === 'novo' ? 'ok' : 'info'}>{ROTULO_TIPO[x.tipo]}</Pill>}</td>
+                    : <><Pill tom={x.tipo === 'saiu' ? 'alerta' : x.tipo === 'novo' ? 'ok' : 'info'}>{ROTULO_TIPO[x.tipo]}</Pill>
+                      {(x.data_lancamento || x.data_abertura) && <div className="text-xs text-gray-500 mt-1">
+                        {x.data_lancamento && <>Lançado em {fmtDia(x.data_lancamento)}</>}{x.data_lancamento && x.data_abertura && ' · '}
+                        {x.data_abertura && <>{x.aba === 'pr' ? 'Sessão' : 'Abertura'} {fmtDia(x.data_abertura)}</>}</div>}</>}</td>
                   <td className="px-4 py-2 min-w-[220px]">{aberto === `${x.aba}|${x.chave}`
                     ? <LinhaDoTempo aba={x.aba} chave={x.chave} />
                     : <button type="button" onClick={() => setAberto(`${x.aba}|${x.chave}`)} className="text-xs text-brand-700 underline">ver linha do tempo</button>}</td>
