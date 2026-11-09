@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from services.kpi_processos import ROTULO_FONTE_FATO
+
 #: Rótulos para a tela.
 ROTULO_CAMPO = {
     "id_item": "Código do item",
@@ -83,8 +85,37 @@ def dias_sem_planilha(antes: str | None, depois: str | None) -> list[str]:
             if (a + timedelta(days=i)).weekday() < 5]
 
 
+def _planilhas(conn) -> tuple[dict, dict]:
+    """carga_id -> data da planilha e -> data da planilha ok anterior."""
+    rows = conn.execute("SELECT id, data_planilha FROM kpi_cargas WHERE status='ok' ORDER BY id").fetchall()
+    cur = {i: d for i, d in rows}
+    ant, ultima = {}, None
+    for i, d in rows:
+        ant[i] = ultima
+        ultima = d
+    return cur, ant
+
+
+def _quando(df: pd.DataFrame, cur: dict, ant: dict) -> pd.DataFrame:
+    """Colunas visto_em (planilha onde apareceu) e visto_desde (planilha anterior):
+    sem data do fato, o acontecimento está entre as duas."""
+    df["visto_em"] = df.carga_id.map(cur)
+    df["visto_desde"] = df.carga_id.map(ant)
+    if "data_fato" not in df.columns:
+        df["data_fato"] = None
+    if "fonte_fato" not in df.columns:
+        df["fonte_fato"] = None
+    df["rotulo_fonte"] = df.fonte_fato.map(lambda f: ROTULO_FONTE_FATO.get(f, f) if f else None)
+    return df
+
+
 def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None, tipo: str | None = None,
-           campo: str | None = None, de: str | None = None, para: str | None = None, limite: int = 2000) -> dict:
+           campo: str | None = None, de: str | None = None, para: str | None = None, limite: int = 2000,
+           fato_de: str | None = None, fato_ate: str | None = None) -> dict:
+    """Mudanças de UMA planilha (carga_id) ou, com `fato_de`/`fato_ate`, de um
+    PERÍODO pela data do fato (sem data do fato, vale a data da planilha)."""
+    if fato_de or fato_ate:
+        return _resumo_periodo(db, fato_de, fato_ate, filtrar, aba, tipo, campo, de, para, limite)
     conn = db.get_connection()
     try:
         if carga_id is None:
@@ -97,12 +128,32 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
                                 "ORDER BY id DESC LIMIT 1", (carga_id,)).fetchone()
         df = _q(conn, "SELECT * FROM kpi_mudancas WHERE carga_id = ?", (carga_id,))
         if not df.empty:
-            df = _contexto(conn, df)
+            df = _quando(_contexto(conn, df), *_planilhas(conn))
     finally:
         conn.close()
     base = {"carga": {"id": info[0], "data_planilha": info[1], "carimbo": info[2]} if info else {"id": carga_id},
             "comparada_com": anterior[0] if anterior else None,
             "dias_sem_planilha": dias_sem_planilha(anterior[0] if anterior else None, info[1] if info else None)}
+    return _montar(df, base, filtrar, aba, tipo, campo, de, para, limite)
+
+
+def _resumo_periodo(db, fato_de, fato_ate, filtrar, aba, tipo, campo, de, para, limite) -> dict:
+    conn = db.get_connection()
+    try:
+        cur, ant = _planilhas(conn)
+        df = _q(conn, """SELECT m.* FROM kpi_mudancas m JOIN kpi_cargas c ON c.id = m.carga_id
+                         WHERE COALESCE(substr(m.data_fato, 1, 10), c.data_planilha) BETWEEN ? AND ?""",
+                (fato_de or "0000-00-00", fato_ate or "9999-99-99"))
+        if not df.empty:
+            df = _quando(_contexto(conn, df), cur, ant)
+    finally:
+        conn.close()
+    base = {"carga": None, "comparada_com": None, "dias_sem_planilha": [],
+            "periodo": {"de": fato_de, "ate": fato_ate}}
+    return _montar(df, base, filtrar, aba, tipo, campo, de, para, limite)
+
+
+def _montar(df, base, filtrar, aba, tipo, campo, de, para, limite) -> dict:
     if df.empty:
         return {**base, "total": 0, "itens": [], "por_tipo": {}, "transicoes": [], "campos": {}}
     for c in ("uf", "cliente", "regional", "cnpj"):
@@ -135,8 +186,11 @@ def resumo(db, carga_id: int | None = None, filtrar=None, aba: str | None = None
     if para is not None:
         sel = sel[sel.para.fillna("") == para]
     sel = sel.sort_values(["aba", "cliente", "codigo"], na_position="last")
+    if base.get("periodo"):   # período: mais recente primeiro, pela data do fato
+        sel = sel.assign(_q=sel.data_fato.fillna(sel.visto_em)).sort_values("_q", ascending=False)
     cols = [c for c in ["aba", "chave", "tipo", "campo", "de", "para", "codigo", "cliente", "uf", "regional",
-                        "cod_edital", "produto", "modalidade", "data_lancamento", "data_abertura"]
+                        "cod_edital", "produto", "modalidade", "data_lancamento", "data_abertura",
+                        "data_fato", "fonte_fato", "rotulo_fonte", "visto_em", "visto_desde"]
             if c in sel.columns]
     itens = sel[cols].head(limite)
     itens = itens.astype(object).where(pd.notna(itens), None).to_dict(orient="records")
@@ -160,9 +214,12 @@ def linha_do_tempo(db, aba: str, chave: str) -> list[dict]:
                     chaves.append(velha)
                     fila.append(velha)
         marcas = ",".join("?" * len(chaves))
-        df = _q(conn, f"""SELECT m.carga_id, c.data_planilha, m.tipo, m.campo, m.de, m.para, m.chave
+        df = _q(conn, f"""SELECT m.carga_id, c.data_planilha, m.tipo, m.campo, m.de, m.para, m.chave,
+                                 m.data_fato, m.fonte_fato
                           FROM kpi_mudancas m JOIN kpi_cargas c ON c.id = m.carga_id
                           WHERE m.aba = ? AND m.chave IN ({marcas}) ORDER BY m.carga_id, m.id""", (aba, *chaves))
+        if not df.empty:
+            df = _quando(df, *_planilhas(conn))
     finally:
         conn.close()
     df = df.astype(object).where(pd.notna(df), None)

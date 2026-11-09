@@ -389,6 +389,56 @@ aviso na tela continua aparecendo.
 Testes: `test_importar_do_outlook_recupera_os_dias_que_faltaram`,
 `test_sem_lacuna_nao_procura_nada`, `test_dias_sem_planilha_entre_as_comparadas`.
 
+## Data do fato e aviso de cadeia (09/11/2026)
+
+Pedido do Luiz: se o sistema ficar dias sem importar, avisar que vai importar
+a cadeia inteira; e usar as datas que a própria planilha traz (lançamento,
+solicitação, retorno do laboratório...) como data do acontecimento.
+
+**Medição (26 planilhas, 01/10–09/11), data da coluna × janela entre a planilha
+anterior e a atual:** Data Lançamento 83% dos itens novos (o resto ~7 dias
+antes: lançado com atraso); Data Solicitação 87%; Data Retorno Lab 77% em
+"Solicitado → Negado", 37–40% em "→ Liberado/Proposta" (resto, antes); Data
+Sessão 80% em "→ Em Sessão" e 90%+ em Ganho/Perdido/Fracassado do item.
+Mudanças sem coluna correspondente ("Liberado → Proposta", "Adjudicado →
+Pendente de Resultado") não ganham data.
+
+**Regra** (`kpi_processos.data_do_fato` / `_colunas_do_fato`):
+
+| Mudança | Coluna |
+|---|---|
+| Checklist: entrou | Data Lançamento, senão Data Solicitação |
+| Checklist: → Solicitado | Data Solicitação |
+| Checklist: Solicitado → qualquer | Data Retorno Lab |
+| Checklist: mudou Data Retorno Lab / Solicitação | o próprio valor novo |
+| Proposta: entrou | Data Proposta |
+| Proposta: → Em Sessão / Aguardando Adjudicação | Data Sessão |
+| Proposta: → Adjudicado (Parcial) | Data Adjudicação |
+| Proposta: → Homologado | Data Homologação |
+| Item: → Ganho / Perdido / Fracassado | Data Sessão |
+| Proposta: mudou Data Adjudicação / Homologação / Liberação | o próprio valor novo |
+
+A data só vale se estiver entre (planilha anterior − 30 dias) e a planilha
+atual; futura ou velha demais é descartada. Sem data: a tela mostra "entre
+DD/MM e DD/MM" (planilha anterior e atual) — nunca se inventa. Gravada em
+`kpi_mudancas.data_fato` / `fonte_fato` no momento da carga, com os valores
+daquela planilha.
+
+**Tela "O que mudou":** cada mudança mostra "em DD/MM HH:MM (coluna)" ou o
+intervalo; novo modo "Ver por: Data do acontecimento (período)" filtra todas
+as cargas por `COALESCE(data_fato, data_planilha)`; linha do tempo e CSV
+trazem as duas datas.
+
+**Cadeia** (`kpi_processos.cadeia`, em `/api/kpi/status`): `faltando` = dias
+úteis entre a última planilha e ontem → aviso amarelo no topo do KPI ("faltam
+N dias; na próxima importação pelo Outlook entram todas em sequência; não envie
+só a mais nova pelo botão"). `buracos` = dias úteis sem planilha no meio do
+histórico → listados na aba Importação. O resultado da importação mostra cada
+planilha recuperada ou não achada no Outlook.
+
+Produção: histórico reconstruído desde 01/10 para preencher a data do fato das
+mudanças antigas.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

@@ -275,6 +275,10 @@ def garantir_tabelas(db) -> None:
                 chave TEXT NOT NULL,
                 tipo TEXT NOT NULL,           -- novo | saiu | voltou | alterado | trocou_item
                 campo TEXT, de TEXT, para TEXT)""")
+        mcols = {r[1] for r in cur.execute("PRAGMA table_info(kpi_mudancas)")}
+        for c in ("data_fato", "fonte_fato"):   # 09/11/2026: data real do acontecimento
+            if c not in mcols:
+                cur.execute(f"ALTER TABLE kpi_mudancas ADD COLUMN {c} TEXT")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_carga ON kpi_mudancas(carga_id, aba, campo)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_chave ON kpi_mudancas(aba, chave)")
         conn.commit()
@@ -519,6 +523,78 @@ def _txt(v) -> str | None:
     return s or None
 
 
+#: Data do fato (09/11/2026, pedido do Luiz): a planilha traz a data real de
+#: vários acontecimentos. Cada mudança do histórico guarda, além da planilha em
+#: que apareceu, a data tirada da coluna certa — quando existe e é plausível.
+#: Medido em out–nov/2026 (26 planilhas): Data Lançamento cai entre a planilha
+#: anterior e a atual em 83% dos itens novos; Data Retorno Lab em 77% dos
+#: "Solicitado → Negado"; quando não cai, quase sempre é ANTERIOR (~7 dias:
+#: lançado com atraso). Mudança sem coluna correspondente (ex.: "Liberado →
+#: Proposta", "Adjudicado → Pendente de Resultado") fica sem data do fato: a
+#: tela mostra o intervalo entre as duas planilhas — nunca se inventa data.
+#: Regra: (aba, tipo, campo, para, de) → colunas candidatas, em ordem.
+FATO_TOLERANCIA_DIAS = 30   # aceita data até 30 dias antes da planilha anterior
+
+
+def _colunas_do_fato(aba: str, tipo: str, campo, de, para) -> list[str]:
+    if tipo == "novo":
+        return ["data_lancamento", "data_solicitacao"] if aba == "cl" else ["data_proposta"]
+    if tipo != "alterado":
+        return []
+    if aba == "cl":
+        if campo == "status_checklist":
+            if para == "Solicitado":
+                return ["data_solicitacao"]
+            if de == "Solicitado":       # o laboratório respondeu
+                return ["data_retorno_lab"]
+            return []
+        if campo in ("data_retorno_lab", "data_solicitacao"):
+            return ["@para"]
+        return []
+    if campo == "status":
+        return {"Em Sessão": ["data_sessao"], "Aguardando Adjudicação": ["data_sessao"],
+                "Adjudicado": ["data_adjudicacao"], "Adjudicado Parcial": ["data_adjudicacao"],
+                "Homologado": ["data_homolog"]}.get(para, [])
+    if campo == "status_item" and para in ("Ganho", "Perdido", "Fracassado"):
+        return ["data_sessao"]
+    if campo in ("data_adjudicacao", "data_homolog", "data_liber_contrato"):
+        return ["@para"]
+    return []
+
+
+ROTULO_FONTE_FATO = {
+    "data_lancamento": "Data Lançamento", "data_solicitacao": "Data Solicitação",
+    "data_retorno_lab": "Data Retorno Lab", "data_proposta": "Data Proposta",
+    "data_sessao": "Data Sessão", "data_adjudicacao": "Data Adjudicação",
+    "data_homolog": "Data Homologação", "data_liber_contrato": "Data Liberação Contrato",
+}
+
+
+def data_do_fato(aba, tipo, campo, de, para, reg: dict | None, ant: str | None, cur: str | None):
+    """(data_fato, fonte) ou (None, None). `ant`/`cur`: datas das planilhas comparadas."""
+    if not cur:
+        return None, None
+    try:
+        lim_sup = date.fromisoformat(cur[:10])
+        lim_inf = (date.fromisoformat(ant[:10]) if ant else lim_sup) - timedelta(days=FATO_TOLERANCIA_DIAS)
+    except ValueError:
+        return None, None
+    for col in _colunas_do_fato(aba, tipo, campo, de, para):
+        v = para if col == "@para" else (reg or {}).get(col)
+        fonte = campo if col == "@para" else col
+        if v is None or v != v:
+            continue
+        txt = v.isoformat(sep=" ", timespec="minutes") if isinstance(v, datetime) else str(v).strip()
+        try:
+            d = date.fromisoformat(txt[:10])
+        except ValueError:
+            continue
+        if lim_inf <= d <= lim_sup:
+            hora = txt[11:16] if len(txt) >= 16 and txt[11:16] != "00:00" else ""
+            return (f"{d.isoformat()} {hora}".strip(), fonte)
+    return None, None
+
+
 def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool) -> dict:
     t = TABELA[aba]
     cols = COLUNAS[aba] + DERIVADAS[aba]
@@ -528,6 +604,9 @@ def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool
         f"SELECT chave, ausente_desde_carga FROM {t} WHERE ativo = 0")}
     r_ant = conn.execute("SELECT MAX(id) FROM kpi_cargas WHERE status='ok' AND id < ?", (carga_id,)).fetchone()
     carga_anterior = r_ant[0] if r_ant else None
+    _d = lambda i: (conn.execute("SELECT data_planilha FROM kpi_cargas WHERE id=?", (i,)).fetchone() or [None])[0] \
+        if i is not None else None
+    data_cur, data_ant = _d(carga_id), _d(carga_anterior)
     antes = {}
     if mon:
         antes = {r[0]: r[1:] for r in conn.execute(f"SELECT chave, {', '.join(mon)} FROM {t}")}
@@ -622,8 +701,12 @@ def _gravar_aba(conn, aba: str, regs: dict, carga_id: int, marcar_ausentes: bool
             if not atuais[k][1] and not piscou(k):   # estava ausente e voltou já mudado
                 historico.append((carga_id, aba, k, "voltou", None, None, None))
     if historico:
-        conn.executemany("INSERT INTO kpi_mudancas (carga_id, aba, chave, tipo, campo, de, para) "
-                         "VALUES (?,?,?,?,?,?,?)", historico)
+        por_chave = {k: r for k, r, _ in novos}
+        por_chave.update({k: r for k, r, _ in alterados})
+        linhas = [(*h, *data_do_fato(h[1], h[3], h[4], h[5], h[6], por_chave.get(h[2]), data_ant, data_cur))
+                  for h in historico]
+        conn.executemany("INSERT INTO kpi_mudancas (carga_id, aba, chave, tipo, campo, de, para, "
+                         "data_fato, fonte_fato) VALUES (?,?,?,?,?,?,?,?,?)", linhas)
     return {"novos": len(novos), "alterados": len(alterados), "reativados": len(reativados),
             "iguais": len(iguais), "ausentes": len(ausentes) if marcar_ausentes else 0,
             "ausentes_nao_marcados": 0 if marcar_ausentes else len(ausentes),
@@ -829,7 +912,40 @@ def status(db) -> dict:
     ok = [c for c in listar_cargas(db, 30) if c["status"] == "ok"]
     return {"totais": tot, "checklist_por_status": por_status,
             "ultima_carga": cargas[0] if cargas else None,
-            "ultima_carga_ok": ok[0] if ok else None}
+            "ultima_carga_ok": ok[0] if ok else None,
+            "cadeia": cadeia(db)}
+
+
+def _dias_uteis(d0: date, d1: date) -> list[date]:
+    """Dias seg–sex em [d0, d1]."""
+    return [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1) if (d0 + timedelta(days=i)).weekday() < 5]
+
+
+def cadeia(db, hoje: date | None = None) -> dict:
+    """Continuidade das planilhas (09/11/2026, pedido do Luiz).
+
+    - `faltando`: dias úteis depois da última planilha e antes de hoje — serão
+      buscados no Outlook e importados em sequência na próxima importação
+      (`recuperar_lacunas`). Enquanto isso, a comparação do dia junta tudo.
+    - `buracos`: dias úteis SEM planilha no meio do histórico (o e-mail não foi
+      achado — feriado, não enviado ou apagado). Não há calendário de feriados.
+    """
+    hoje = hoje or date.today()
+    garantir_tabelas(db)
+    conn = db.get_connection()
+    try:
+        datas = sorted({r[0] for r in conn.execute(
+            "SELECT data_planilha FROM kpi_cargas WHERE status='ok' AND data_planilha IS NOT NULL")})
+    finally:
+        conn.close()
+    if not datas:
+        return {"ultima": None, "faltando": [], "buracos": []}
+    tem = set(datas)
+    ult = date.fromisoformat(datas[-1])
+    faltando = [d.isoformat() for d in _dias_uteis(ult + timedelta(days=1), hoje - timedelta(days=1))]
+    ini = date.fromisoformat(datas[0])
+    buracos = [d.isoformat() for d in _dias_uteis(ini, ult) if d.isoformat() not in tem]
+    return {"ultima": datas[-1], "primeira": datas[0], "faltando": faltando, "buracos": buracos}
 
 
 # ── Outlook ─────────────────────────────────────────────────────────────────
@@ -1020,7 +1136,11 @@ def recuperar_lacunas(db, destino_dir: str, data_nova: str | None, callback=None
         logger.warning("KPI: não deu para recuperar as planilhas que faltaram (%s)", e)
         return [{"erro": str(e)}]
     feitas = []
+    if callback and baixadas:
+        callback(f"Importando em sequência {len(baixadas)} planilha(s) que faltaram...")
     for b in sorted((x for x in baixadas if x.get("caminho")), key=lambda x: x["data"]):
+        if callback:
+            callback(f"Importando a planilha de {b['data']} (que faltou)...")
         try:
             res = importar_arquivo(db, b["caminho"], origem="outlook-lacuna", nome_arquivo=b["arquivo"],
                                    email_recebido_em=b.get("recebido_em"), derivadas=False)
@@ -1031,7 +1151,11 @@ def recuperar_lacunas(db, destino_dir: str, data_nova: str | None, callback=None
     sem_email = sorted({d.isoformat() for d in uteis} - {x["data"] for x in baixadas})
     if sem_email:
         logger.info("KPI: sem e-mail do KPI nos dias úteis %s (feriado ou não enviado).", sem_email)
-    return feitas
+        if callback:
+            callback(f"Sem e-mail do KPI em: {', '.join(sem_email)} (feriado, não enviado ou apagado).")
+    feitas += [{"data": d, "status": "nao_encontrada", "mensagem": "Sem e-mail do KPI neste dia"}
+               for d in sem_email]
+    return sorted(feitas, key=lambda x: x["data"])
 
 
 def baixar_anexos_periodo(destino_dir: str, desde: date, ate: date | None = None, callback=None) -> list[dict]:

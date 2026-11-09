@@ -167,3 +167,26 @@ def test_dias_sem_planilha_entre_as_comparadas():
     assert dias_sem_planilha("2026-11-03", "2026-11-09") == ["2026-11-04", "2026-11-05", "2026-11-06"]
     assert dias_sem_planilha("2026-11-06", "2026-11-09") == []
     assert dias_sem_planilha(None, "2026-11-09") == []
+
+
+def test_data_do_fato_pela_coluna_da_planilha():
+    """09/11/2026: o CABOMETYX lançado em 04/11 14:18 e visto na planilha de
+    05/11 'aconteceu' em 04/11 — a data vem da Data Lançamento."""
+    from services.kpi_processos import data_do_fato
+    reg = {"data_lancamento": "2026-11-04 14:18:00", "data_solicitacao": "2026-11-04"}
+    assert data_do_fato("cl", "novo", None, None, None, reg, "2026-11-04", "2026-11-05") == \
+        ("2026-11-04 14:18", "data_lancamento")
+    # laboratório respondeu: Data Retorno Lab
+    reg = {"data_retorno_lab": "2026-11-05"}
+    assert data_do_fato("cl", "alterado", "status_checklist", "Solicitado", "Proposta", reg,
+                        "2026-11-05", "2026-11-06") == ("2026-11-05", "data_retorno_lab")
+    # data no futuro ou velha demais não vale; mudança sem coluna fica sem data
+    assert data_do_fato("cl", "novo", None, None, None, {"data_lancamento": "2026-12-01"},
+                        "2026-11-04", "2026-11-05") == (None, None)
+    assert data_do_fato("cl", "novo", None, None, None, {"data_lancamento": "2025-01-01"},
+                        "2026-11-04", "2026-11-05") == (None, None)
+    assert data_do_fato("cl", "alterado", "status_checklist", "Liberado", "Proposta", {},
+                        "2026-11-04", "2026-11-05") == (None, None)
+    # campo de data que mudou: o próprio valor novo
+    assert data_do_fato("pr", "alterado", "data_homolog", None, "2026-11-03", {},
+                        "2026-11-03", "2026-11-04") == ("2026-11-03", "data_homolog")

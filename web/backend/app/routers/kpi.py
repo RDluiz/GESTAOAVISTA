@@ -674,10 +674,12 @@ def kpi_mudancas(carga_id: int | None = Query(None), aba: str | None = Query(Non
                  regional: str | None = Query(None), consultor: str | None = Query(None),
                  ufs: str | None = Query(None), cliente: str | None = Query(None), clientes: str | None = Query(None), produto: str | None = Query(None),
                  limite: int = Query(2000, ge=1, le=20000),
+                 fato_de: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+                 fato_ate: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
                  current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
     return MUD.resumo(db, carga_id=carga_id, filtrar=f, aba=aba, tipo=tipo, campo=campo,
-                      de=de_valor, para=para_valor, limite=limite)
+                      de=de_valor, para=para_valor, limite=limite, fato_de=fato_de, fato_ate=fato_ate)
 
 
 @router.get("/mudancas/item")

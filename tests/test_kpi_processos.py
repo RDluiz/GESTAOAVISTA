@@ -370,7 +370,8 @@ def test_importar_do_outlook_recupera_os_dias_que_faltaram(monkeypatch, db, tmp_
                         lambda self, p: shutil.copy(fontes[self.FileName[14:19]], p))
     r = K.importar_do_outlook(db, str(tmp_path / "anexos"))
     assert r["status"] == "ok"
-    assert [x["data"] for x in r["lacunas_recuperadas"]] == ["2026-11-04", "2026-11-05"]
+    assert [(x["data"], x["status"]) for x in r["lacunas_recuperadas"]] == [
+        ("2026-11-04", "ok"), ("2026-11-05", "ok"), ("2026-11-06", "nao_encontrada")]
     datas = [c["data_planilha"] for c in K.listar_cargas(db) if c["status"] == "ok"]
     assert sorted(datas) == ["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-09"]
     conn = db.get_connection()
@@ -408,3 +409,29 @@ def test_vigia_sobrevive_a_excecao(monkeypatch):
     monkeypatch.setattr(R, "executar_com_trava", explode)
     R._vigia("kpi_processos", None, None, 3600, 1, _dormir=lambda s: None, _voltas=2)
     assert len(n) == 2
+
+
+def test_cadeia_aponta_dias_faltando_e_buracos(db, tmp_path):
+    from datetime import date as _date
+    for d in ("03.11", "05.11"):
+        K.importar_arquivo(db, _xlsx(tmp_path / f"{d}.xlsx", [_linha_cl(**{"Valor Total": d})], [_linha_pr()]),
+                           origem="teste", nome_arquivo=f"KPI PROCESSOS {d}.2026.xlsx")
+    c = K.cadeia(db, hoje=_date(2026, 11, 11))
+    assert c["ultima"] == "2026-11-05"
+    assert c["faltando"] == ["2026-11-06", "2026-11-09", "2026-11-10"]   # fim de semana não conta
+    assert c["buracos"] == ["2026-11-04"]
+
+
+def test_mudanca_grava_data_do_fato(db, tmp_path):
+    K.importar_arquivo(db, _xlsx(tmp_path / "a.xlsx", [_linha_cl()], [_linha_pr()]),
+                       origem="teste", nome_arquivo="KPI PROCESSOS 04.11.2026.xlsx")
+    novo = _linha_cl(**{"Código": 200, "Data Lançamento": datetime(2026, 11, 4, 14, 18)})
+    K.importar_arquivo(db, _xlsx(tmp_path / "b.xlsx", [_linha_cl(), novo], [_linha_pr()]),
+                       origem="teste", nome_arquivo="KPI PROCESSOS 05.11.2026.xlsx")
+    conn = db.get_connection()
+    try:
+        r = conn.execute("SELECT data_fato, fonte_fato FROM kpi_mudancas WHERE chave LIKE '200|%' "
+                         "AND tipo='novo'").fetchone()
+    finally:
+        conn.close()
+    assert tuple(r) == ("2026-11-04 14:18", "data_lancamento")

@@ -174,6 +174,16 @@ export default function KpiProcessosPage() {
 
       {erro && <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">{erro}</div>}
 
+      {status?.cadeia?.faltando?.length > 0 && (
+        <div className="px-4 py-3 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900">
+          <b>Planilhas atrasadas.</b> A última importada é de <b>{fmtDia(status.cadeia.ultima)}</b> e faltam {status.cadeia.faltando.length} dia(s) útil(eis):
+          {' '}{status.cadeia.faltando.map(fmtDia).join(', ')}.
+          {' '}Na próxima importação pelo Outlook (automática ou pelo botão), o sistema busca <b>todas</b> e importa em sequência, da mais antiga para a mais nova.
+          {' '}Até lá, os números estão parados em {fmtDia(status.cadeia.ultima)}.
+          {' '}<b>Não envie só a planilha mais nova pelo botão "Enviar planilha"</b>: depois dela as anteriores não entram mais, e as mudanças desses dias aparecem juntas, sem as etapas do meio.
+        </div>
+      )}
+
       {ult && aba !== 'importacao' && (
         <BarraFiltros opcoes={opcoes} filtros={filtros} mudar={setFiltros} setorFixo={setorFixo} />
       )}
@@ -222,10 +232,21 @@ export default function KpiProcessosPage() {
               {' '}{fmtInt(resultado.resultado?.cl?.alterados)} alterados; propostas {fmtInt(resultado.resultado?.pr?.novos)} novas,
               {' '}{fmtInt(resultado.resultado?.pr?.alterados)} alteradas.</div>
           )}
+          {resultado?.lacunas_recuperadas?.length > 0 && (
+            <div className="text-sm text-gray-700">Planilhas que faltavam:{' '}
+              {resultado.lacunas_recuperadas.map(l => `${fmtDia(l.data)} ${l.status === 'ok' ? 'importada' : l.status === 'nao_encontrada' ? 'não achada no Outlook' : `(${l.mensagem || l.status})`}`).join(' · ')}</div>
+          )}
           {resultado?.status === 'ja_importado' && <div className="text-sm text-gray-700">{resultado.mensagem}</div>}
           {resultado?.status === 'erro' && (
             <div className="text-sm text-red-800 flex items-center gap-2"><XCircle size={16} /> {resultado.mensagem}</div>
           )}
+        </div>
+      )}
+
+      {status?.cadeia?.buracos?.length > 0 && (
+        <div className="px-4 py-3 rounded-lg bg-gray-50 border border-gray-200 text-sm text-gray-700">
+          <b>Dias úteis sem planilha</b> desde {fmtDia(status.cadeia.primeira)} (feriado, e-mail não enviado ou apagado):
+          {' '}{status.cadeia.buracos.map(fmtDia).join(', ')}. Mudanças desses dias aparecem na planilha seguinte; quando a planilha traz a data do acontecimento, ela é usada.
         </div>
       )}
 
