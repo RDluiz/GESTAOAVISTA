@@ -1631,48 +1631,11 @@ class DatabaseManager:
         # sem truncar. Carga parcial não tem opinião sobre o que não olhou, e
         # portanto não marca nada. Item que reaparece tem `ausente_em`
         # zerado. Nenhum caminho desta tabela executa DELETE.
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS catmat_itens (
-                codigo_item      INTEGER PRIMARY KEY,
-                codigo_pdm       INTEGER,
-                nome_pdm         TEXT DEFAULT '',
-                codigo_classe    INTEGER,
-                codigo_grupo     INTEGER,
-                descricao_item   TEXT DEFAULT '',
-                status_item      INTEGER DEFAULT 1,
-                codigo_ncm       TEXT DEFAULT '',
-                -- dataHoraAtualizacao da própria API, não a nossa.
-                atualizado_fonte TEXT DEFAULT '',
-                coletado_em      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                visto_em         TIMESTAMP,
-                ausente_em       TIMESTAMP
-            )
-        ''')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_pdm ON catmat_itens(codigo_pdm)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_classe ON catmat_itens(codigo_classe)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_status ON catmat_itens(status_item)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_it_ausente ON catmat_itens(ausente_em)')
-
-        # O PDM tem tabela própria (e não só a coluna desnormalizada no item)
-        # por duas razões medidas em 02/09/2026: o endpoint de PDM devolve os
-        # 1.892 PDMs da classe INCLUSIVE os que não têm item, e só ele traz
-        # `statusPdm` — o item não carrega o status do seu PDM.
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS catmat_pdm (
-                codigo_pdm       INTEGER PRIMARY KEY,
-                nome_pdm         TEXT DEFAULT '',
-                codigo_classe    INTEGER,
-                codigo_grupo     INTEGER,
-                status_pdm       INTEGER DEFAULT 1,
-                atualizado_fonte TEXT DEFAULT '',
-                coletado_em      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                visto_em         TIMESTAMP,
-                ausente_em       TIMESTAMP
-            )
-        ''')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_pdm_nome ON catmat_pdm(nome_pdm)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_pdm_classe ON catmat_pdm(codigo_classe)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_catmat_pdm_status ON catmat_pdm(status_pdm)')
+        # ADICIONADO em 10/11/2026 (Tarefa B1): catmat_itens e catmat_pdm foram
+        # substituídas por dp_catalogo_item e dp_catalogo_pdm (services/dados_publicos/catalogo.py).
+        # Os comentários históricos acima ficam preservados como registro da medição de 02/09/2026.
+        cursor.execute('DROP TABLE IF EXISTS catmat_itens')
+        cursor.execute('DROP TABLE IF EXISTS catmat_pdm')
 
         try:
             conn.commit()
