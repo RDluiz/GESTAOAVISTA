@@ -125,6 +125,8 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
   //: Esfera do órgão publicador (30/10/2026) — filtro de servidor.
   const [esferas, setEsferas] = useState(TODAS_ESFERAS)
   const [contagemEsfera, setContagemEsfera] = useState(null)
+  // ADICIONADO em 10/11/2026: aviso quando o teto de 5.000 corta a listagem.
+  const [corte, setCorte]     = useState({ truncado: false, total: 0, total_sem_limite: 0 })
 
   const [filtros, setFiltros] = useState({ uf: '', principio_ativo: '', cliente: '', status: '', tipo: '', empresa: '', faixa: '' })
   const [config, setConfig]   = useState({
@@ -158,6 +160,12 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
       .then(([cruz, res]) => {
         setRows(cruz.cruzamentos ?? [])
         setContagemEsfera(cruz.contagem_esfera ?? null)
+        // ADICIONADO em 10/11/2026: estado de corte da listagem (Tarefa A1).
+        setCorte({
+          truncado: Boolean(cruz.truncado),
+          total: cruz.total ?? (cruz.cruzamentos?.length ?? 0),
+          total_sem_limite: cruz.total_sem_limite ?? (cruz.total ?? 0),
+        })
         setResumo(res)
         if (cruz.erro) setError(cruz.erro)
       })
@@ -597,6 +605,12 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
         )}
         {varredura && !varredura.rodando && varredura.erro && (
           <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg px-4 py-3">{varredura.erro}</div>
+        )}
+        {/* ADICIONADO em 10/11/2026: aviso quando o limite corta a listagem */}
+        {corte.truncado && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-lg px-4 py-3">
+            ⚠ Mostrando {corte.total.toLocaleString('pt-BR')} de {corte.total_sem_limite.toLocaleString('pt-BR')} achados — a lista e a exportação estão cortadas; filtre por UF, molécula ou cliente para ver o resto.
+          </div>
         )}
       </div>
 

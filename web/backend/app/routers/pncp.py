@@ -170,9 +170,18 @@ def listar_cruzamentos(
             esferas=_ler_esferas(esferas),
         )
         cont = df.attrs.get("contagem_esfera", {})
+        # ADICIONADO em 10/11/2026: avisa a tela quando a lista foi cortada pelo
+        # limite (Foco 1: exatamente 5.000 sem sobra NÃO é truncado).
+        total = len(df)
+        total_sem_limite = int(df.attrs.get("total_sem_limite", total))
+        truncado = total_sem_limite > total
         if df.empty:
-            return {"total": 0, "cruzamentos": [], "contagem_esfera": cont}
-        return {"total": len(df), "cruzamentos": df.fillna("").to_dict(orient="records"),
+            return {"total": 0, "total_sem_limite": total_sem_limite,
+                    "truncado": truncado, "cruzamentos": [],
+                    "contagem_esfera": cont}
+        return {"total": total, "total_sem_limite": total_sem_limite,
+                "truncado": truncado,
+                "cruzamentos": df.fillna("").to_dict(orient="records"),
                 "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro em listar_cruzamentos")

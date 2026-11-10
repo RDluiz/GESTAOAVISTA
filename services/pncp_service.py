@@ -2941,12 +2941,16 @@ def carregar_cruzamentos(
             params += p_esf
 
     tem_empresa = bool((empresa or "").strip())
+    # ADICIONADO em 10/11/2026: guarda where/params antes do LIMIT para contar
+    # `total_sem_limite` e avisar quando o teto de 5.000 corta a listagem.
+    clausula_where = " AND ".join(where)
+    params_where = list(params)
     # Com `empresa`, o LIMIT sai do SQL: o filtro por fornecedor acontece em
     # pandas (nome sujo), depois do SELECT já ordenado; o limite é reaplicado
     # via head(). Sem `empresa`, o caminho continua byte a byte o de antes.
     sql = f"""
         SELECT * FROM pncp_cruzamentos
-        WHERE {' AND '.join(where)}
+        WHERE {clausula_where}
         ORDER BY CASE status WHEN 'ABERTO' THEN 0 WHEN 'CONCORRENTE' THEN 1
                              WHEN 'INDEFINIDO' THEN 2 ELSE 3 END,
                  data_publicacao DESC
@@ -2957,10 +2961,17 @@ def carregar_cruzamentos(
 
     conn = db.get_connection()
     try:
+        if not tem_empresa:
+            total_sem_limite = int(conn.execute(
+                f"SELECT COUNT(*) FROM pncp_cruzamentos WHERE {clausula_where}",
+                params_where,
+            ).fetchone()[0] or 0)
         df = pd.read_sql_query(sql, conn, params=params)
         if tem_empresa:
             df = _filtrar_por_empresa(df, empresa)
+            total_sem_limite = int(len(df))
             df = df.head(int(limite))
+        df.attrs["total_sem_limite"] = total_sem_limite
         df.attrs["contagem_esfera"] = _contagem_esfera(
             conn, where_sem_esfera, params_sem_esfera, empresa if tem_empresa else None)
         return df
