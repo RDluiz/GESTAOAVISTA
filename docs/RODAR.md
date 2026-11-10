@@ -64,3 +64,73 @@ Acesse **http://localhost:5174** e faça login.
   `_where_oportunidades` via `ufs_permitidas` (derivado do setor do usuário
   no mapa de consultores). Os testes `tests/test_isolamento.py` cobrem os
   caminhos novos com `estagio`/`por_orgao` e incluem teste de mutação.
+
+## Rotas administrativas (operação via `curl`)
+
+<!-- ADICIONADO em 10/11/2026 (Tarefa C4): documentação das 6 rotas administrativas -->
+Estas 6 rotas não têm botão dedicado na tela principal e existem para manutenção
+e operação manual com token de administrador (`<TOKEN>` gerado pelo comando da
+seção acima):
+
+1. **`POST /api/config/otimizar_banco`** (`require_admin`)
+   - **O que faz:** executa `VACUUM` + `ANALYZE` no SQLite, desfragmentando o
+     arquivo `dados.db` e atualizando as estatísticas do planejador de queries.
+   - **Quando chamar:** após limpezas grandes, backfills volumosos ou remoção de
+     tabelas/índices.
+   ```bash
+   curl -X POST http://localhost:8000/api/config/otimizar_banco \
+     -H "Authorization: Bearer <TOKEN>"
+   ```
+
+2. **`POST /api/vendas/reindexar_fts`** (`require_admin`)
+   - **O que faz:** reconstrói o índice textual FTS5 (`vendas_fts`) sobre
+     `empenho`, `numero_nf`, `contrato` e `observacoes` da tabela `vendas`.
+   - **Quando chamar:** após importações ou correções manuais em massa na tabela
+     `vendas` quando `FTS_VENDAS_HABILITADO` estiver ativo.
+   ```bash
+   curl -X POST http://localhost:8000/api/vendas/reindexar_fts \
+     -H "Authorization: Bearer <TOKEN>"
+   ```
+
+3. **`POST /api/vendas/reagregar`** (`require_admin`)
+   - **O que faz:** invalida todos os caches em memória (TTL + CMM) e reconstrói
+     a tabela agregada `agg_vendas_mensal`.
+   - **Quando chamar:** após ajustes manuais no banco em `vendas` ou `contratos`
+     feitos fora do fluxo normal de upload.
+   ```bash
+   curl -X POST http://localhost:8000/api/vendas/reagregar \
+     -H "Authorization: Bearer <TOKEN>"
+   ```
+
+4. **`POST /api/kpi/religar`** (`require_admin`)
+   - **O que faz:** recalcula imediatamente o cruzamento (`kpi_ligacao`) entre
+     os processos do checklist KPI e os contratos/editais PNCP.
+   - **Quando chamar:** após aprovar novos vínculos de órgão (`orgao_vinculos`),
+     alterar de-para manual ou rodar backfill do PNCP sem querer esperar a
+     rotina periódica.
+   ```bash
+   curl -X POST http://localhost:8000/api/kpi/religar \
+     -H "Authorization: Bearer <TOKEN>"
+   ```
+
+5. **`GET /api/capag/status`** (`get_current_user`)
+   - **O que faz:** informa quantos municípios e estados estão carregados nas
+     tabelas CAPAG (`capag_municipios` e `capag_estados`) e a data da última
+     verificação/atualização.
+   - **Quando chamar:** para conferir rapidamente se a base CAPAG do Tesouro
+     Nacional está populada e atualizada.
+   ```bash
+   curl http://localhost:8000/api/capag/status \
+     -H "Authorization: Bearer <TOKEN>"
+   ```
+
+6. **`POST /api/capag/atualizar`** (`require_admin_ou_supervisor`)
+   - **O que faz:** consulta o CKAN do Tesouro Nacional e baixa/reimporta as
+     planilhas CAPAG se houver recurso novo (ou sempre, se `?forcar=true`),
+     devolvendo as colunas identificadas e amostra de linhas.
+   - **Quando chamar:** quando o Tesouro publicar nova versão da CAPAG ou para
+     validar o parser com `?forcar=true`.
+   ```bash
+   curl -X POST "http://localhost:8000/api/capag/atualizar?forcar=true" \
+     -H "Authorization: Bearer <TOKEN>"
+   ```
