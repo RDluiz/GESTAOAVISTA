@@ -80,6 +80,19 @@ def reconstruir(db, desde: str, arquivos: list[tuple[str, str]], callback=None) 
     conn = db.get_connection()
     try:
         with conn:
+            # ADICIONADO em 10/11/2026 (Tarefa B5): remove as cópias _bak_ de
+            # rodadas anteriores na MESMA transação que cria as novas (Foco 4:
+            # mantém sempre 1 cópia de segurança por tabela refeita = 4 tabelas).
+            for t in TABELAS_REFEITAS:
+                antigas = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?",
+                        (f"{t}_bak_%",),
+                    ).fetchall()
+                ]
+                for nome_bak in antigas:
+                    conn.execute(f"DROP TABLE IF EXISTS {nome_bak}")
             for t in TABELAS_REFEITAS:
                 conn.execute(f"CREATE TABLE {t}_bak_{carimbo} AS SELECT * FROM {t}")
             for t in TABELAS_REFEITAS:
