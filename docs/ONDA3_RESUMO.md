@@ -19,9 +19,9 @@ Título do merge: `PNCP — Onda 3: catálogo CATMAT local (T3.1) + portões de 
 | `database.py` | tabelas `catmat_itens` e `catmat_pdm` no `init_db` (R5), com `visto_em`/`ausente_em` e índices |
 | `services/catmat_service.py` | **novo** — cliente do Compras.gov.br, carga idempotente, kill-switch, regra da ausência, lista de exclusão do lixo de catálogo |
 | `services/molecula_norm.py` | **novo** — a normalização da §2.5 extraída para definição única (R4) |
-| `scripts/carregar_catmat.py` | **novo** — CLI da carga, no padrão do `recoletar_truncados.py` |
-| `scripts/medir_catmat_pdm.py` | **novo** — os três portões, com parada em cada um |
-| `scripts/medir_ganho_25.py`, `scripts/medir_recall_25.py` | passam a importar a normalização em vez de redefini-la; **saída idêntica, provada** |
+| `scripts/medicoes/carregar_catmat.py` | **novo** — CLI da carga, no padrão do `recoletar_truncados.py` |
+| `scripts/medicoes/medir_catmat_pdm.py` | **novo** — os três portões, com parada em cada um |
+| `scripts/medicoes/medir_ganho_25.py`, `scripts/medicoes/medir_recall_25.py` | passam a importar a normalização em vez de redefini-la; **saída idêntica, provada** |
 | `tests/test_catmat.py`, `tests/test_molecula_norm.py`, `tests/fixtures/catmat/` | **novos** — 26 testes, nenhum com rede |
 
 Nenhum arquivo da Onda 2.6 foi tocado (`services/pncp_service.py`,
@@ -164,7 +164,7 @@ motivo escrito.
 
 ## T3.2 — os três portões
 
-`scripts/medir_catmat_pdm.py`. **Medição pura**: não cria tabela, não toca no
+`scripts/medicoes/medir_catmat_pdm.py`. **Medição pura**: não cria tabela, não toca no
 matcher, não grava nada. Rodado em 02/09/2026 sobre o catálogo real.
 
 ### A carga, verificada em campo
@@ -284,8 +284,8 @@ for implementada.
 
 ```bat
 python scripts\copiar_banco.py "C:\Users\PICHAU\t3.db"
-python scripts\carregar_catmat.py "C:\Users\PICHAU\t3.db" --ativar
-python scripts\medir_catmat_pdm.py "C:\Users\PICHAU\t3.db" --ate 2
+python scripts\medicoes\carregar_catmat.py "C:\Users\PICHAU\t3.db" --ativar
+python scripts\medicoes\medir_catmat_pdm.py "C:\Users\PICHAU\t3.db" --ate 2
 ```
 
 Executado assim em 02/09/2026. A carga leva segundos; os portões 1 e 2
@@ -305,7 +305,7 @@ anterior à onda e mais grave que os outros três somados.
 
 ### 1. A amostra "seed 20260831" nunca foi reprodutível (PRÉ-EXISTENTE)
 
-`scripts/medir_recall_25.py` imprime 30 casos para rotulagem à mão e
+`scripts/medicoes/medir_recall_25.py` imprime 30 casos para rotulagem à mão e
 anuncia a semente, o que promete reprodutibilidade. **Ele não a entrega.**
 Três execuções do script *pristino*, sem nenhuma alteração, deram **duas
 saídas distintas**; com `PYTHONHASHSEED=0`, estável.
@@ -359,7 +359,7 @@ edital é de FATOR IX.
 
 A régua **não foi alterada** (mudá-la quebraria a comparabilidade com tudo
 o que a §2.5 publicou — R4). O que a varredura entrega é a medida e a
-lista: `scripts/auditar_min_token.py`, versionado, para a onda de
+lista: `scripts/medicoes/auditar_min_token.py`, versionado, para a onda de
 implementação começar com ela na mão. Baixar o MIN_TOKEN não serve —
 traria de volta o problema que ele resolve. O caminho provável é uma regra
 específica de discriminador curto (sufixo alfanumérico, prefixo grego, par

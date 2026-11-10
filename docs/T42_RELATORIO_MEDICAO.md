@@ -7,7 +7,7 @@ Implementação da §2.5 no matcher de PRODUÇÃO, atrás do kill-switch
 
 A Fase A alterou a classificação (marcador de irmã exigido). Re-medição sobre
 o **MESMO corpus canônico** (`C:\Users\PICHAU\t25.db`, 55.048 itens / 1.210
-documentos / 1.307 moléculas), via `scripts/medir_r4_irma.py` (usa
+documentos / 1.307 moléculas), via `scripts/medicoes/medir_r4_irma.py` (usa
 `chaves_de_prefiltro`, ~4 min).
 
 ### R4-BASELINE — por que a 1ª coluna "ANTERIOR" não reproduziu 31/08
@@ -42,7 +42,7 @@ mitigá-lo é do Luiz.
 
 ## T4.1 — análise dos ~720 (09/09/2026): a T4.1 paga o próprio preço?
 
-`scripts/medir_t41_analise.py` roda 4 configurações sobre o t25.db canônico
+`scripts/medicoes/medir_t41_analise.py` roda 4 configurações sobre o t25.db canônico
 e cruza os CONJUNTOS de pares (não os totais):
 
 | Config | nova | relacionada |

@@ -3,7 +3,7 @@ DIMENSIONAMENTO da T2.6.0b — a ponte `pncp_itens_cache.numero_controle_pncp`
 (descartável; roda sobre uma CÓPIA).
 
     python scripts/copiar_banco.py C:\\Users\\PICHAU\\onda26_ponte.db
-    python scripts/dimensionar_ponte_cache.py C:\\Users\\PICHAU\\onda26_ponte.db
+    python scripts/medicoes/dimensionar_ponte_cache.py C:\\Users\\PICHAU\\onda26_ponte.db
 
 Responde:
   1. estado atual da ponte: quantas das N linhas do cache têm
@@ -31,12 +31,13 @@ import re
 import sqlite3
 import sys
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) != 2:
-    print("uso: python scripts/dimensionar_ponte_cache.py C:\\caminho\\absoluto\\da\\copia.db")
+    print("uso: python scripts/medicoes/dimensionar_ponte_cache.py C:\\caminho\\absoluto\\da\\copia.db")
     sys.exit(2)
 
 CAMINHO = os.path.abspath(os.path.expanduser(sys.argv[1]))

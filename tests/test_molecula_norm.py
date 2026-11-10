@@ -2,7 +2,7 @@
 Caracterização de `services/molecula_norm.py` — o critério da §2.5.
 
 Este módulo nasceu na Onda 3 extraindo definições que estavam duplicadas em
-`scripts/medir_ganho_25.py` e `scripts/medir_recall_25.py`. A extração foi
+`scripts/medicoes/medir_ganho_25.py` e `scripts/medicoes/medir_recall_25.py`. A extração foi
 provada por confronto das duas implementações sobre 1.316 entradas do
 vocabulário e 56.024 descrições reais do cache — ~1,08 milhão de
 comparações, zero divergência (02/09/2026) — e, ponta a ponta, rodando os
@@ -128,7 +128,7 @@ def test_min_token_apaga_o_que_distingue_produto():
     sufixos e prefixos que separam produtos de uma mesma família. Estes
     pares são PRODUTOS DIFERENTES, de preços diferentes, e a régua os vê
     como um só. 30 bases e 72 entradas do vocabulário (5,5%) estão nesta
-    situação — ver `scripts/auditar_min_token.py`.
+    situação — ver `scripts/medicoes/auditar_min_token.py`.
 
     Se este teste quebrar porque as bases passaram a diferir, ótimo: alguém
     resolveu o problema. Atualize o teste e re-meça a §2.5 no mesmo commit.

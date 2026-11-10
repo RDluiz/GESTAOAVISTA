@@ -25,7 +25,7 @@ Pressione Ctrl+C para cancelar ENTRE chaves (cooperativo) — o que já foi
 recoletado fica gravado.
 
 Depois, meça de novo:
-    python scripts/medir_itens_truncados.py C:\\Users\\PICHAU\\t25_depois.db
+    python scripts/medicoes/medir_itens_truncados.py C:\\Users\\PICHAU\\t25_depois.db
 """
 import os
 import sys
@@ -108,5 +108,5 @@ if not resultado.get("ok"):
 for k, v in sorted(resultado.items()):
     if k != "ok":
         print(f"  {k:<14} {v}")
-print("\nRode scripts/medir_itens_truncados.py na mesma cópia para conferir.")
+print("\nRode scripts/medicoes/medir_itens_truncados.py na mesma cópia para conferir.")
 sys.exit(0 if resultado.get("ok") else 1)

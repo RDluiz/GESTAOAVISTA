@@ -24,8 +24,8 @@ da T4.1 (adicionada em 03/09, custou ≈720 pares, ninguém olhou um par até
 
 - Corpus canônico: `C:\Users\PICHAU\t25.db` (55.048 itens / 1.210 docs —
   o mesmo dos números publicados da §2.5).
-- Scripts: `scripts/medir_r4_irma.py` (régua anterior × atual) e
-  `scripts/medir_t41_analise.py` (sobreposição de conjuntos entre
+- Scripts: `scripts/medicoes/medir_r4_irma.py` (régua anterior × atual) e
+  `scripts/medicoes/medir_t41_analise.py` (sobreposição de conjuntos entre
   configurações de régua).
 - O pré-filtro `matcher_25.chaves_de_prefiltro` é EXATO para
   'nova'/'relacionada' (não preserva só 'atual').

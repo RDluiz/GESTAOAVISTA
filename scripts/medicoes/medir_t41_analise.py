@@ -18,7 +18,7 @@ NÃO altera régua nenhuma — só mede. O prefiltro (chaves_de_prefiltro) é
 EXATO para nova/relacionada (docstring do matcher), então vale nas 4 configs.
 
 USO:
-    python scripts/medir_t41_analise.py C:\\caminho\\da\\copia.db [saida.json]
+    python scripts/medicoes/medir_t41_analise.py C:\\caminho\\da\\copia.db [saida.json]
 """
 import json
 import os
@@ -26,12 +26,13 @@ import re
 import sys
 from collections import defaultdict
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) < 2:
-    print("uso: python scripts/medir_t41_analise.py C:\\copia.db [saida.json]")
+    print("uso: python scripts/medicoes/medir_t41_analise.py C:\\copia.db [saida.json]")
     sys.exit(2)
 CAMINHO = os.path.abspath(os.path.expanduser(sys.argv[1]))
 SAIDA = os.path.abspath(os.path.expanduser(sys.argv[2])) if len(sys.argv) > 2 else None

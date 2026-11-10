@@ -30,9 +30,9 @@ ausência de dado, pergunte: *a fonte olhou onde eu estou procurando?*
    explicitamente REJEITADO (COMBINACAO, PARCIAL, RAIZ8) e por quê.
 2. O commit `daa9f34` (auditoria da Onda 3) — os 4 defeitos, em especial o (1)
    da amostra não reprodutível e o (2) da cegueira do MIN_TOKEN.
-3. `services/molecula_norm.py`, `scripts/medir_recall_25.py`,
-   `scripts/medir_ganho_25.py`, `scripts/medir_removidos_q2b.py`,
-   `scripts/auditar_min_token.py`.
+3. `services/molecula_norm.py`, `scripts/medicoes/medir_recall_25.py`,
+   `scripts/medicoes/medir_ganho_25.py`, `scripts/medicoes/medir_removidos_q2b.py`,
+   `scripts/medicoes/auditar_min_token.py`.
 4. `services/pncp_service.py::bate_algum_grupo` e `grupos_de_termos` — o
    matcher estrito que está em produção hoje.
 

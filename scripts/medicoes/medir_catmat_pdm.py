@@ -19,8 +19,8 @@ neste projeto (§2.2, §2.8, faixa COMPONENTE da §2.5).
 
 USO (rede desligada; o catálogo já tem que estar carregado):
     python scripts/copiar_banco.py "C:\\Users\\PICHAU\\t32.db"
-    python scripts/carregar_catmat.py "C:\\Users\\PICHAU\\t32.db" --ativar
-    python scripts/medir_catmat_pdm.py "C:\\Users\\PICHAU\\t32.db"
+    python scripts/medicoes/carregar_catmat.py "C:\\Users\\PICHAU\\t32.db" --ativar
+    python scripts/medicoes/medir_catmat_pdm.py "C:\\Users\\PICHAU\\t32.db"
 
     --ate N          para depois do portão N (1, 2 ou 3)
     --limite-docs N  Portão 3 sobre os N primeiros documentos do cache
@@ -40,12 +40,13 @@ import sys
 import json
 import random
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) < 2:
-    print("uso: python scripts/medir_catmat_pdm.py C:\\caminho\\da\\copia.db "
+    print("uso: python scripts/medicoes/medir_catmat_pdm.py C:\\caminho\\da\\copia.db "
           "[--ate N] [--limite-docs N]")
     sys.exit(2)
 
@@ -135,7 +136,7 @@ def _pdms():
         conn.close()
     if not linhas:
         print("FATAL: `catmat_pdm` está vazia. Rode antes:\n"
-              "  python scripts/carregar_catmat.py <banco> --ativar")
+              "  python scripts/medicoes/carregar_catmat.py <banco> --ativar")
         sys.exit(2)
 
     presentes = [l for l in linhas if l[2] is None]
@@ -236,7 +237,7 @@ def portao_1(vocab, pdms):
           f"cobertas ({100*len(expostas)/max(casaram,1):.1f}%) estão numa base")
     print("que outra entrada do vocabulário também ocupa, diferindo só por um")
     print("token curto que a régua descarta. Nessas, o casamento pode ter sido")
-    print("com o PDM da molécula vizinha. Ver scripts/auditar_min_token.py.")
+    print("com o PDM da molécula vizinha. Ver scripts/medicoes/auditar_min_token.py.")
 
     if pct < 50:
         _reprovar("1 (cobertura)",

@@ -17,8 +17,9 @@ nas faixas que a §2.5 desenhou e mediu em 31/08/2026:
 
 POR QUE EXISTE
 --------------
-Esta lógica estava copiada em `scripts/medir_ganho_25.py` e, de novo, em
-`scripts/medir_catmat_pdm.py`. A Onda 4 precisa dela em mais dois lugares —
+# ADICIONADO em 10/11/2026 (Tarefa C1): caminhos atualizados para scripts/medicoes/
+Esta lógica estava copiada em `scripts/medicoes/medir_ganho_25.py` e, de novo, em
+`scripts/medicoes/medir_catmat_pdm.py`. A Onda 4 precisa dela em mais dois lugares —
 o amostrador da T4.0 e, depois, o matcher de produção da T4.2. Quatro cópias
 de uma régua que decide o que é achado é como se perde a comparabilidade
 sem ninguém perceber.

@@ -19,7 +19,7 @@ então a truncagem fica congelada no cache para sempre.
 
 USO (rede desligada):
     python scripts/copiar_banco.py "C:\\Users\\PICHAU\\t25.db"
-    python scripts/medir_itens_truncados.py "C:\\Users\\PICHAU\\t25.db"
+    python scripts/medicoes/medir_itens_truncados.py "C:\\Users\\PICHAU\\t25.db"
 
 Guardas V1: copia antes de importar; confere o caminho. Só LÊ o banco.
 """

@@ -3,7 +3,7 @@
 > **Como usar:** cole o bloco inteiro da seção "PROMPT" abaixo na primeira
 > mensagem do agente (Claude Code, Cursor etc.), com o repositório RESERVA_WEB
 > aberto. O diagnóstico está em `docs/PNCP_MELHORIAS_BUSCA.md` §2.10 e a
-> evidência é reproduzível por `scripts/medir_itens_truncados.py`.
+> evidência é reproduzível por `scripts/medicoes/medir_itens_truncados.py`.
 >
 > Mesmas regras de construção do `PROMPT_DEV_PNCP_BUSCA.md`: papel antes de
 > tarefa, fato medido separado de opinião, restrição antes de tarefa, uma tarefa
@@ -32,7 +32,7 @@ Esta é uma onda pequena e cirúrgica. Não é hora de melhorar outras coisas.
    `::listar_atas`.
 4. `services/pncp_service.py::_provedor_itens`, `::_ler_cache_itens`,
    `::_gravar_cache_itens`, `::chave_cache_itens`, `::proposta_aberta`.
-5. `scripts/medir_itens_truncados.py` — rode-o antes de mexer em qualquer coisa
+5. `scripts/medicoes/medir_itens_truncados.py` — rode-o antes de mexer em qualquer coisa
    e cole a saída no PR como estado inicial.
 
 ### 1. Objetivo
@@ -163,7 +163,7 @@ Repita as três para `/atas`, que tem o mesmo defeito.
 - **Arquivos:** `database.py::init_db`, `services/pncp_service.py`
   (`_ler_cache_itens`, `_gravar_cache_itens`, `_provedor_itens`), rota/comando
   para disparar a recoleta.
-- **Aceite:** rode `scripts/medir_itens_truncados.py` antes e depois, numa
+- **Aceite:** rode `scripts/medicoes/medir_itens_truncados.py` antes e depois, numa
   **cópia** do banco (`scripts/copiar_banco.py`), e cole as duas saídas no PR. O
   esperado depois: listas acima de 100 passam a existir, e o veredito do script
   deixa de ser "TRUNCAGEM CONFIRMADA". Se a API não paginar (T2.5.1b), o aceite
@@ -186,8 +186,8 @@ Repita as três para `/atas`, que tem o mesmo defeito.
 - **Problema:** as 55.048 descrições que embasaram a §2.5 vieram deste cache.
   63,7% do corpus veio de contratações truncadas, então NOVA (4.451) e
   RELACIONADA (339) estão subestimadas por um fator desconhecido.
-- **Entrega:** depois da T2.5.2, re-rodar `scripts/medir_recall_25.py` e
-  `scripts/medir_ganho_25.py` e **atualizar os números da §2.5** no
+- **Entrega:** depois da T2.5.2, re-rodar `scripts/medicoes/medir_recall_25.py` e
+  `scripts/medicoes/medir_ganho_25.py` e **atualizar os números da §2.5** no
   `docs/PNCP_MELHORIAS_BUSCA.md`, mantendo os antigos visíveis como "medição
   sobre corpus truncado (31/08)" — não apague histórico de medição.
 - **Aceite:** §2.5 com as duas medições lado a lado e uma frase dizendo se o
@@ -228,7 +228,7 @@ Repita as três para `/atas`, que tem o mesmo defeito.
 
 ### 8. Comece por aqui
 
-Rode `scripts/medir_itens_truncados.py` sobre uma cópia do banco, faça as três
+Rode `scripts/medicoes/medir_itens_truncados.py` sobre uma cópia do banco, faça as três
 validações ao vivo da seção 4, e então **apresente seu plano** (arquivos que vai
 tocar, testes que vai criar, e qual dos dois cenários da seção 4 se
 confirmou). **Aguarde aprovação antes de escrever código de produção.**

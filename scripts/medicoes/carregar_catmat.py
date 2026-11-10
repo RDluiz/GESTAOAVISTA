@@ -5,10 +5,10 @@ USO (na máquina do Luiz, que é a única com rede para a API federal):
 
     REM 1) cópia, para experimentar sem risco
     python scripts/copiar_banco.py "C:\\Users\\PICHAU\\t3.db"
-    python scripts/carregar_catmat.py "C:\\Users\\PICHAU\\t3.db" --ativar
+    python scripts/medicoes/carregar_catmat.py "C:\\Users\\PICHAU\\t3.db" --ativar
 
     REM 2) no banco real, depois de conferir o resumo acima
-    python scripts/carregar_catmat.py "C:\\Users\\PICHAU\\PROJETO APP\\RESERVA_WEB\\dados.db" --producao --ativar
+    python scripts/medicoes/carregar_catmat.py "C:\\Users\\PICHAU\\PROJETO APP\\RESERVA_WEB\\dados.db" --producao --ativar
 
 Flags:
     --ativar        liga o kill-switch (R6) só para ESTA execução, via
@@ -30,12 +30,13 @@ A migração das tabelas é do `init_db` (R5) — este script nunca roda DDL.
 import os
 import sys
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) < 2:
-    print("uso: python scripts/carregar_catmat.py C:\\caminho\\absoluto\\do\\banco.db"
+    print("uso: python scripts/medicoes/carregar_catmat.py C:\\caminho\\absoluto\\do\\banco.db"
           " [--ativar] [--limite N] [--ativo] [--producao] [--classe N]")
     sys.exit(2)
 

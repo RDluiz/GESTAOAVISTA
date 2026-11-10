@@ -48,7 +48,7 @@ abrimos — o ganho é um PISO do que uma varredura nova adicionaria.
 
 USO (rede desligada):
     python scripts/copiar_banco.py "C:\\Users\\PICHAU\\t25.db"
-    python scripts/medir_ganho_25.py "C:\\Users\\PICHAU\\t25.db"
+    python scripts/medicoes/medir_ganho_25.py "C:\\Users\\PICHAU\\t25.db"
 
 Guardas V1: copia antes de importar; confere o caminho. Só LÊ o banco.
 """
@@ -58,7 +58,8 @@ import sys
 import json
 import random
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 

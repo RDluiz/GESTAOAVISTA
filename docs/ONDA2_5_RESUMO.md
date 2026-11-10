@@ -70,7 +70,7 @@ Corpus de produção: 63.288 → **147.831** (×2,34). Os ganhos da §2.5 (NOVA
 5. **Testes**: `tests/test_paginacao.py` (novo, 7) + `tests/test_pncp_service.py`
    (+5) — todos **sem rede**. Suíte completa: **278 passed**.
 
-## Medir ANTES × DEPOIS (`scripts/medir_itens_truncados.py`, cópia do banco real, recoleta real das 403, 0 falhas)
+## Medir ANTES × DEPOIS (`scripts/medicoes/medir_itens_truncados.py`, cópia do banco real, recoleta real das 403, 0 falhas)
 
 **ANTES (estado inicial):**
 ```

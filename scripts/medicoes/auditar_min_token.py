@@ -51,17 +51,18 @@ baixar o MIN_TOKEN (o que traria de volta o problema que ele resolve).
 
 USO (rede desligada, só leitura):
     python scripts/copiar_banco.py "C:\\Users\\PICHAU\\t3.db"
-    python scripts/auditar_min_token.py "C:\\Users\\PICHAU\\t3.db"
+    python scripts/medicoes/auditar_min_token.py "C:\\Users\\PICHAU\\t3.db"
 """
 import os
 import sys
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) != 2:
-    print("uso: python scripts/auditar_min_token.py C:\\caminho\\da\\copia.db")
+    print("uso: python scripts/medicoes/auditar_min_token.py C:\\caminho\\da\\copia.db")
     sys.exit(2)
 
 CAMINHO = os.path.abspath(os.path.expanduser(sys.argv[1]))

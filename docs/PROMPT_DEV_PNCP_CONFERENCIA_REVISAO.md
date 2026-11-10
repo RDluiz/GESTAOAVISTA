@@ -55,15 +55,15 @@ que têm vírgula (`VACINA DENGUE 1, 2, 3 E 4 (ATENUADA)` e a de `;PROTEINA D`).
 
 ## C2 — BLOQUEADOR: o critério 7 passou na letra e falhou no conteúdo
 `services/molecula_norm.py` está intocado, e o `git diff` prova. Mas a régua da
-§2.5 não mora só lá: `services/matcher_25.py:41`, `scripts/medir_ganho_25.py:76`,
-`scripts/medir_recall_25.py:62`, `scripts/medir_catmat_pdm.py:77` e
-`scripts/corte_rotulagem_t40.py:51` **importam `grupos_de_termos` de
+§2.5 não mora só lá: `services/matcher_25.py:41`, `scripts/medicoes/medir_ganho_25.py:76`,
+`scripts/medicoes/medir_recall_25.py:62`, `scripts/medicoes/medir_catmat_pdm.py:77` e
+`scripts/medicoes/corte_rotulagem_t40.py:51` **importam `grupos_de_termos` de
 `pncp_service`**. Mudar essa função muda o número que sai desses scripts sem que
 `molecula_norm.py` mude uma linha — ou seja, os 8.022 NOVA / 505 RELACIONADA
 deixam de ser reprodutíveis, que é exatamente o que a R4 existe para impedir.
 
 **Fazer:** o C1 já resolve (a função volta ao que era). Depois, rodar
-`scripts/medir_ganho_25.py` e conferir que ele **reproduz 8.022 / 505**. Se não
+`scripts/medicoes/medir_ganho_25.py` e conferir que ele **reproduz 8.022 / 505**. Se não
 reproduzir, parar: alguma outra coisa da onda entrou no caminho da medição.
 E acrescentar ao cabeçalho de `pncp_service.grupos_de_termos` a linha que hoje
 só existe em `molecula_norm.py`: *alterar esta função invalida as medições da
@@ -106,8 +106,8 @@ Luiz (o container e a VM não têm rede para a API) e colar a saída.
 2. Teste de ponta a ponta do filtro: com achados de duas moléculas na base,
    `GET /prospeccao/?principio_ativo=PEMBROLIZUMABE, ELTROMBOPAGUE` traz linhas
    **das duas**, e não zero.
-3. `scripts/medir_ganho_25.py` reproduz **8.022 NOVA / 505 RELACIONADA**.
-4. `scripts/medir_conferencia_onda.py` roda de novo e o ganho por item continua
+3. `scripts/medicoes/medir_ganho_25.py` reproduz **8.022 NOVA / 505 RELACIONADA**.
+4. `scripts/medicoes/medir_conferencia_onda.py` roda de novo e o ganho por item continua
    **≥ +1.389 pares, com zero ruído DENGUE** (a nova função preserva o
    comportamento medido no caminho (b)).
 5. Os 59 testes PNCP continuam passando, mais os dois novos do item 1.

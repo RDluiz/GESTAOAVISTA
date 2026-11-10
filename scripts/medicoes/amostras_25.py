@@ -43,8 +43,8 @@ Equivalência verificada contra o `medir_ganho_25.py` sobre fatia do banco
 real — ver `--verificar`.
 
 USO (rede desligada, só leitura):
-    python scripts/amostras_25.py C:\\caminho\\da\\copia.db
-    python scripts/amostras_25.py C:\\caminho\\da\\copia.db --docs 200 --verificar
+    python scripts/medicoes/amostras_25.py C:\\caminho\\da\\copia.db
+    python scripts/medicoes/amostras_25.py C:\\caminho\\da\\copia.db --docs 200 --verificar
 """
 import io
 import os
@@ -52,12 +52,13 @@ import sys
 import json
 import random
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) < 2:
-    print("uso: python scripts/amostras_25.py C:\\caminho\\da\\copia.db "
+    print("uso: python scripts/medicoes/amostras_25.py C:\\caminho\\da\\copia.db "
           "[--docs N] [--verificar] [--seed N]")
     sys.exit(2)
 
@@ -284,7 +285,7 @@ def main():
 
     if VERIFICAR:
         print("\n[--verificar] compare estes números com "
-              "`python scripts/medir_ganho_25.py <mesmo banco>`:")
+              "`python scripts/medicoes/medir_ganho_25.py <mesmo banco>`:")
         print("  'nova', 'relacionada' e 'componente' têm que bater EXATAMENTE.")
         print("  'atual' NÃO bate — aqui só se contam os pares candidatos.")
         return

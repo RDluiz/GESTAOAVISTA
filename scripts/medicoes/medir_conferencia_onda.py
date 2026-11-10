@@ -15,14 +15,15 @@ objeto do edital; quem tem o objeto é a varredura real (e a tela expõe o
 `confirmado_por=objeto` por linha). Este replay mede o piso da não-regressão
 sobre ITENS e quantifica o ganho da régua (D2 grafia + D3 combinação).
 
-Uso: python scripts/medir_conferencia_onda.py   (só LÊ o banco)
+Uso: python scripts/medicoes/medir_conferencia_onda.py   (só LÊ o banco)
 """
 import json
 import os
 import sqlite3
 import sys
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 

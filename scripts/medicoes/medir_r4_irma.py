@@ -19,19 +19,20 @@ EXATO para 'nova'/'relacionada' (só não preserva 'atual', que este script
 não precisa comparar: o estrito é idêntico nas duas réguas).
 
 USO:
-    python scripts/medir_r4_irma.py C:\\caminho\\absoluto\\da\\copia.db
+    python scripts/medicoes/medir_r4_irma.py C:\\caminho\\absoluto\\da\\copia.db
 """
 import json
 import os
 import sys
 from collections import defaultdict
 
-_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# ADICIONADO em 10/11/2026 (Tarefa C1): sobe dois níveis a partir de scripts/medicoes/
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
 if len(sys.argv) != 2:
-    print("uso: python scripts/medir_r4_irma.py C:\\caminho\\da\\copia.db")
+    print("uso: python scripts/medicoes/medir_r4_irma.py C:\\caminho\\da\\copia.db")
     sys.exit(2)
 CAMINHO = os.path.abspath(os.path.expanduser(sys.argv[1]))
 if not os.path.isabs(CAMINHO):

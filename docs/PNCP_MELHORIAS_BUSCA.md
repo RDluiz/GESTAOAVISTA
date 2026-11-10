@@ -501,7 +501,7 @@ sobreviveu, num caminho diferente.
 
 A assinatura da truncagem é estatística: distribuição natural de tamanho de
 lista não tem teto exato. Medido em `pncp_itens_cache`
-(`scripts/medir_itens_truncados.py`, 01/09/2026):
+(`scripts/medicoes/medir_itens_truncados.py`, 01/09/2026):
 
 | | |
 |---|---|
@@ -728,7 +728,7 @@ marcada, nunca apagada**: só carga íntegra (classe inteira, sem filtro, sem
 truncar) tem licença para marcar `ausente_em`. Detalhe em
 `docs/ONDA3_RESUMO.md`.
 **T3.2** ❌ **ACHADO NEGATIVO** (02/09/2026) — o PDM **não serve** como fonte
-de sinônimos. Medido com `scripts/medir_catmat_pdm.py` sobre o catálogo real:
+de sinônimos. Medido com `scripts/medicoes/medir_catmat_pdm.py` sobre o catálogo real:
 **Portão 1 (cobertura) passou** — 65,9% do vocabulário casa com um PDM (44,8%
 exato + 21,0% só após a normalização de sal da §2.5; sem essa normalização a
 cobertura seria 44,8% e o portão teria reprovado por grafia, não por mérito).
@@ -764,7 +764,7 @@ um subconjunto do que a regra desta §2.5 já resolve sozinha. Ver
 > `SULFADIAZINA DE PRATA`. São hemoderivados, interferonas, imunoglobulinas
 > e vacinas — a faixa de maior valor por unidade. Um falso NOVA aí anuncia
 > edital do FATOR VIII quando o edital é de FATOR IX.
-> A lista completa sai de `scripts/auditar_min_token.py`. Baixar o
+> A lista completa sai de `scripts/medicoes/auditar_min_token.py`. Baixar o
 > `MIN_TOKEN` não resolve (traz de volta o que ele impede): o caminho
 > provável é uma regra de discriminador curto — sufixo alfanumérico, prefixo
 > grego, par MAIOR/MENOR — exigindo igualdade quando os dois lados o tiverem.

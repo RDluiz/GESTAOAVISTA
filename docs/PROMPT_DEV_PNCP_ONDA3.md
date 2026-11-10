@@ -33,8 +33,8 @@ aconteceu três vezes neste projeto (§2.2, §2.8 e a faixa COMPONENTE da §2.5)
    padrão de medição antes/depois que você vai repetir aqui.
 3. `services/pncp_service.py` — `grupos_de_termos`, `bate_algum_grupo`,
    `moleculas_de`, `VOCABULARIO_EXCLUIDOS`; e os scripts
-   `scripts/medir_recall_25.py`, `scripts/medir_ganho_25.py`,
-   `scripts/medir_removidos_q2b.py` (o critério de normalização de
+   `scripts/medicoes/medir_recall_25.py`, `scripts/medicoes/medir_ganho_25.py`,
+   `scripts/medicoes/medir_removidos_q2b.py` (o critério de normalização de
    SAL/ÉSTER/pontuação que a §2.5 adotou vive neles — **reutilize, não
    reescreva**).
 
@@ -180,7 +180,7 @@ Se qualquer resposta divergir, **ajuste o plano e reporte** — não force.
   classe, status, `coletado_em`), carregadas pelos dois endpoints, com carga
   idempotente (re-rodar não duplica), atrás de kill-switch (R6) e paginação
   com a guarda da R8. Registre as tabelas onde as outras de cache estão
-  registradas. CLI `scripts/carregar_catmat.py` com `--limite` e `--ativo`, no
+  registradas. CLI `scripts/medicoes/carregar_catmat.py` com `--limite` e `--ativo`, no
   padrão do `recoletar_truncados.py`.
 - **Aceite:** contagem carregada batendo com o total que a API informa; re-rodar
   a carga não muda a contagem; teste sem rede com payload gravado em
@@ -224,7 +224,7 @@ PARE, escreva o achado negativo e não siga para o próximo.**
   **Portão:** se o ganho for marginal ou a amostra mostrar ruído alto, escreva
   o achado negativo. Não adote.
 
-- **Entrega da T3.2 (independente do resultado):** `scripts/medir_catmat_pdm.py`
+- **Entrega da T3.2 (independente do resultado):** `scripts/medicoes/medir_catmat_pdm.py`
   versionado, com as três medições e as amostras; a §2.5 do
   `docs/PNCP_MELHORIAS_BUSCA.md` atualizada com os números e o veredito;
   `docs/ONDA3_RESUMO.md` no formato dos anteriores.

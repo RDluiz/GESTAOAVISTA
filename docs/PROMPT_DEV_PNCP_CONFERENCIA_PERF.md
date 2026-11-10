@@ -93,7 +93,7 @@ medições da §2.5 (ver a revisão C1/C2).
    moléculas): tempo da régua nova **≤ 7s** (hoje 28,06s).
 2. O número de casamentos continua **exatamente 873** — a otimização não pode
    mudar um único resultado.
-3. `scripts/medir_conferencia_onda.py` reproduz o mesmo ganho (+1.389 pares) e
+3. `scripts/medicoes/medir_conferencia_onda.py` reproduz o mesmo ganho (+1.389 pares) e
    roda visivelmente mais rápido.
 4. Os 59 testes PNCP continuam passando.
 5. Nenhuma chamada a `.index` sobrando em `confirmar_moleculas_nos_itens`.
