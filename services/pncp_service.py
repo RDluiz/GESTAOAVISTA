@@ -1577,6 +1577,77 @@ def chave_cache_itens(cnpj, ano, seq) -> str:
     return f"{_so_digitos(cnpj)}-{ano_n}-{seq_n}"
 
 
+# ADICIONADO em 10/11/2026 (Tarefa A3): ponte do cache antigo de itens PNCP —
+# deriva `numero_controle_pncp` a partir da `chave` ('{cnpj14}-{ano}-{seq}' ->
+# '{cnpj14}-1-{seq:06d}/{ano}') nas linhas em que `numero_controle_pncp` está vazio.
+_RE_CHAVE_CACHE_ITENS = re.compile(r"^(\d{14})-(\d{4})-(\d+)$")
+
+
+def preencher_numero_controle_do_cache(conn, aplicar: bool = False) -> dict:
+    """Deriva `numero_controle_pncp` para linhas antigas de `pncp_itens_cache`.
+
+    Regra: chave `'{cnpj14}-{ano}-{seq}'` -> `'{cnpj14}-1-{int(seq):06d}/{ano}'`.
+    Confirmada contra 20 linhas reais de `dados.db` que tinham ambos os campos
+    preenchidos (100% de reprodução exata, ex.: `'05461142000170-2026-52'` ->
+    `'05461142000170-1-000052/2026'`, `'05816630000152-2025-9031'` ->
+    `'05816630000152-1-009031/2025'`).
+
+    - Linhas que já têm `numero_controle_pncp` preenchido nunca são tocadas
+      (`ja_tinham`).
+    - Chaves fora do padrão `^(\\d{14})-(\\d{4})-(\\d+)$` nunca são tocadas
+      (`chave_fora_do_padrao`, Foco 3).
+    - Só grava no banco quando `aplicar=True`.
+    """
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT rowid, COALESCE(chave, ''), COALESCE(numero_controle_pncp, '') "
+        "FROM pncp_itens_cache"
+    )
+    lidas = 0
+    derivadas = 0
+    ja_tinham = 0
+    chave_fora_do_padrao = 0
+    lote = []
+
+    for rowid, chave, ncp in cur.fetchall():
+        lidas += 1
+        if str(ncp or "").strip():
+            ja_tinham += 1
+            continue
+        m = _RE_CHAVE_CACHE_ITENS.match(str(chave or "").strip())
+        if not m:
+            chave_fora_do_padrao += 1
+            continue
+        cnpj, ano, seq = m.group(1), m.group(2), int(m.group(3))
+        ncp_derivado = f"{cnpj}-1-{seq:06d}/{ano}"
+        derivadas += 1
+        if aplicar:
+            lote.append((ncp_derivado, rowid))
+            if len(lote) >= 500:
+                conn.executemany(
+                    "UPDATE pncp_itens_cache SET numero_controle_pncp = ? "
+                    "WHERE rowid = ? AND TRIM(COALESCE(numero_controle_pncp, '')) = ''",
+                    lote,
+                )
+                lote.clear()
+
+    if aplicar and lote:
+        conn.executemany(
+            "UPDATE pncp_itens_cache SET numero_controle_pncp = ? "
+            "WHERE rowid = ? AND TRIM(COALESCE(numero_controle_pncp, '')) = ''",
+            lote,
+        )
+    if aplicar:
+        conn.commit()
+
+    return {
+        "lidas": lidas,
+        "derivadas": derivadas,
+        "ja_tinham": ja_tinham,
+        "chave_fora_do_padrao": chave_fora_do_padrao,
+    }
+
+
 def _ler_cache_itens(db, chave: str):
     """Linha do cache de itens, ou None. Nunca levanta."""
     try:
