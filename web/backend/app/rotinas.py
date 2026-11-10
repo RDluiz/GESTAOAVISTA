@@ -111,6 +111,15 @@ def varredura_pncp(b):
     if not m.iniciar_varredura_automatica(b):
         return None  # já rodou hoje, PNCP indisponível ou já rodando aqui
     _esperar_fim(m)
+    # ADICIONADO em 10/11/2026: recoleta em lote (limite=50) os itens marcados
+    # com suspeita_truncagem DEPOIS da varredura. Qualquer falha é só logada e
+    # nunca derruba a rotina diária (Foco 2).
+    try:
+        from services import pncp_service
+        rec = pncp_service.recoletar_itens_truncados(b.db, limite=50)
+        logger.info("Rotina PNCP — recoleta de itens truncados: %s", rec)
+    except Exception as e:
+        logger.warning("Rotina PNCP — recoleta de truncados falhou (%s)", e)
     return True
 
 
