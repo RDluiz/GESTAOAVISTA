@@ -624,7 +624,7 @@ inteira no banco e atualizável mensalmente.
 > divergiram do que se supunha — teto real de `tamanhoPagina` (1000 devolve
 > HTTP 400), mínimo não documentado (5 devolve HTTP 400), fim de coleção como
 > **HTTP 200 com lista vazia** (e não 400, como no `/atas`) e contagem que
-> **oscila entre chamadas**. Detalhe em `docs/ONDA3_RESUMO.md`.
+> **oscila entre chamadas**. Detalhe em `docs/historico/ONDA3_RESUMO.md`.
 >
 > Dois números novos que o desenho passou a levar em conta: **`statusItem=true`
 > devolve 6.736 dos 12.372** (há ~5,6 mil itens inativos) e `statusPdm=true`,
@@ -726,7 +726,7 @@ ver a correção na §2.11. Carga idempotente atrás de kill-switch, 29
 requisições, guarda de paginação da Onda 2.5 reutilizada, e **ausência
 marcada, nunca apagada**: só carga íntegra (classe inteira, sem filtro, sem
 truncar) tem licença para marcar `ausente_em`. Detalhe em
-`docs/ONDA3_RESUMO.md`.
+`docs/historico/ONDA3_RESUMO.md`.
 **T3.2** ❌ **ACHADO NEGATIVO** (02/09/2026) — o PDM **não serve** como fonte
 de sinônimos. Medido com `scripts/medicoes/medir_catmat_pdm.py` sobre o catálogo real:
 **Portão 1 (cobertura) passou** — 65,9% do vocabulário casa com um PDM (44,8%
@@ -740,7 +740,7 @@ executado**, de propósito. **Nenhuma tabela de sinônimos foi criada.**
 As 30 exceções são todas do mesmo tipo (o PDM traz a base nua onde nós
 carregamos o sal: `CLORIDRATO DE VENLAFAXINA` → `VENLAFAXINA`) — isto é, são
 um subconjunto do que a regra desta §2.5 já resolve sozinha. Ver
-`docs/ONDA3_RESUMO.md`.
+`docs/historico/ONDA3_RESUMO.md`.
 
 > **O achado que a medição revelou de lambuja, e que vale mais que o
 > veredito: a regra desta §2.5 NUNCA FOI PARA PRODUÇÃO.** Não há uma

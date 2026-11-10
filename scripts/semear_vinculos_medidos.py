@@ -1,7 +1,7 @@
 """Semeia a fila de aprovação com o que a medição de 09/09/2026 encontrou.
 
 Fonte: docs/_medicao_vinculo_bruto.psv (60 requisições ao PNCP, 0 erros —
-ver docs/MEDICAO_VINCULO_ORGAO.md). Grava SUGESTÕES, nunca aprovações:
+ver docs/historico/MEDICAO_VINCULO_ORGAO.md). Grava SUGESTÕES, nunca aprovações:
 quem decide é o humano, na tela de vínculos.
 
 Idempotente: `registrar` não sobrescreve chave existente, então rodar duas

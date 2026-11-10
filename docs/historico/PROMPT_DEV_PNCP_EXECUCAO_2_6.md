@@ -22,8 +22,8 @@ isoladamente, não em situação. Trate cada passo como primeira vez.
 
 ### 0. Leia antes de começar (obrigatório)
 
-1. `docs/PROMPT_DEV_PNCP_REVARREDURA.md` — o desenho da onda.
-2. `docs/ONDA2_5_RESUMO.md` — o que a Onda 2.5 já entregou em produção.
+1. `docs/historico/PROMPT_DEV_PNCP_REVARREDURA.md` — o desenho da onda.
+2. `docs/historico/ONDA2_5_RESUMO.md` — o que a Onda 2.5 já entregou em produção.
 3. `docs/PNCP_MELHORIAS_BUSCA.md` §2.10 (o defeito de origem) e §2.9 (o que
    `SEM_REGISTRO` significa por projeto).
 4. `scripts/revarrer_prospeccao.py` e `services/prospeccao_service.py` — em
@@ -62,7 +62,7 @@ isoladamente, não em situação. Trate cada passo como primeira vez.
   verde com rotulagem própria é o erro mais caro deste prompt.
 - **RE7 — `git add` arquivo por arquivo.** Nunca `git add -A`.
 - **RE8 — Não começar a Onda 3.** Ela é de outra sessão, em paralelo. Não
-  encoste em `docs/PROMPT_DEV_PNCP_ONDA3.md` nem no que a T3.1/T3.2 criar.
+  encoste em `docs/historico/PROMPT_DEV_PNCP_ONDA3.md` nem no que a T3.1/T3.2 criar.
 
 ### 3. Os passos
 

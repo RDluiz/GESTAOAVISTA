@@ -4,7 +4,7 @@ Lê o `dados.db` em MODO SOMENTE LEITURA, copia as tabelas de origem para um
 banco temporário, reconstrói o cruzamento com o código atual e grava:
 
 - `diagnostico_cobertura_planos.csv` — uma linha por plano/ano;
-- `docs/DIAGNOSTICO_COBERTURA_PLANOS.md` — tabela legível + planos ausentes.
+- `docs/historico/DIAGNOSTICO_COBERTURA_PLANOS.md` — tabela legível + planos ausentes.
 
 NÃO cria vínculo nenhum. CNPJ publicador × signatário sem vínculo aparece na
 coluna `candidatos_cnpj` para o Luiz aprovar na tela de Vínculos de Órgão.
@@ -245,7 +245,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ano", type=int, default=date.today().year)
     # ADICIONADO em 10/11/2026 (Tarefa C2): saída padrão em scripts/medicoes/amostras/
     ap.add_argument("--csv", default="scripts/medicoes/amostras/diagnostico_cobertura_planos.csv")
-    ap.add_argument("--md", default="docs/DIAGNOSTICO_COBERTURA_PLANOS.md")
+    ap.add_argument("--md", default="docs/historico/DIAGNOSTICO_COBERTURA_PLANOS.md")
     a = ap.parse_args(argv)
 
     tmp = tempfile.mktemp(suffix=".db")

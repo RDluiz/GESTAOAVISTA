@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 GESTÃO A VISTA — ferramenta interna da Oncoprod (distribuidora de medicamentos oncológicos) para a venda a órgãos públicos: vendas, contratos, reservas, títulos/inadimplência e inteligência de mercado (PNCP, prospecção, oportunidades, PCA, REME, CAPAG, dados abertos estaduais, KPI de processos). Não é ERP. FastAPI + SQLite no backend, React/Vite no front, rodando numa máquina Windows **a partir desta própria pasta**. Código, comentários, docs e commits são em português.
 
-Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.md` (fluxos em Mermaid — números de agosto, desatualizados), `MODULOS.md`, `RODAR.md`, `SEGURANCA.md`, `RBAC.md`, `PNCP_MELHORIAS_BUSCA.md` (linha de base das medições da busca no PNCP).
+Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.md` (fluxos em Mermaid — números de agosto, desatualizados), `MODULOS.md`, `RODAR.md`, `SEGURANCA.md`, `RBAC.md`, `PNCP_MELHORIAS_BUSCA.md` (linha de base das medições da busca no PNCP), e `docs/historico/` (histórico de ondas e medições).
 
 ## `dados.db` na raiz é o banco de produção
 

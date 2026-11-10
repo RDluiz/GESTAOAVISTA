@@ -1,5 +1,5 @@
 """
-T2.6.0 da Onda 2.6 — a PERGUNTA BLOQUEANTE (docs/PROMPT_DEV_PNCP_REVARREDURA.md §4).
+T2.6.0 da Onda 2.6 — a PERGUNTA BLOQUEANTE (docs/historico/PROMPT_DEV_PNCP_REVARREDURA.md §4).
 
 Prova, SEM rede, o que o `_persistir` faz com a linha antiga de um par quando
 a revarredura (agora com a paginação corrigida da Onda 2.5) muda o resultado:

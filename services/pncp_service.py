@@ -2564,7 +2564,7 @@ def varrer(
             # PNCP — a SESA-CE fatura como 07954571000104 e publica como
             # unidade 240001 do ESTADO DO CEARÁ (07954480000179), e o pós-filtro
             # `OrgIdentifier.matches` comparava só os dois CNPJs e descartava
-            # tudo. Ver services/orgao_vinculos.py e docs/MEDICAO_VINCULO_ORGAO.md.
+            # tudo. Ver services/orgao_vinculos.py e docs/historico/MEDICAO_VINCULO_ORGAO.md.
             #
             # O filtro estrito NÃO foi afrouxado: cada identidade continua sendo
             # comparada por igualdade exata. O que cresceu foi a lista.

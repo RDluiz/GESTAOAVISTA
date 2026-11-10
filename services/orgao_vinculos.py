@@ -1,7 +1,7 @@
 """
 orgao_vinculos.py — quem compra de nós não é quem publica no PNCP.
 
-MEDIDO em 09/09/2026 (docs/MEDICAO_VINCULO_ORGAO.md): a Secretaria da Saúde do
+MEDIDO em 09/09/2026 (docs/historico/MEDICAO_VINCULO_ORGAO.md): a Secretaria da Saúde do
 Ceará PUBLICA como `unidade_codigo=240001` do órgão ESTADO DO CEARÁ
 (`orgao_cnpj=07954480000179`) e FATURA para nós como `07954571000104`. O
 pós-filtro `OrgIdentifier.matches` (COMPRAS/monitor_pncp/pncp_api.py:307)
@@ -763,7 +763,7 @@ def pontuar(alvo_nome: str, alvo_cnpj: str, alvo_uf: str, cand: dict,
     O peso é do NOME e da raiz não-genérica. "o publicador também é nosso
     cliente" NÃO entra: qualquer cliente nosso que publique naquela UF casaria
     esse sinal — foi o erro do primeiro score, que dava 10/10 falsamente
-    (ver docs/MEDICAO_VINCULO_ORGAO.md).
+    (ver docs/historico/MEDICAO_VINCULO_ORGAO.md).
     """
     sinais: list[str] = []
     peso = 0.0

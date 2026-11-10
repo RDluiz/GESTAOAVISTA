@@ -237,7 +237,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--db", default="dados.db")
     ap.add_argument("--sem-compras", action="store_true")
-    ap.add_argument("--saida", default="docs/MEDICAO_PCA_CATALOGO_2026.md")
+    ap.add_argument("--saida", default="docs/historico/MEDICAO_PCA_CATALOGO_2026.md")
     a = ap.parse_args(argv)
 
     con = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)

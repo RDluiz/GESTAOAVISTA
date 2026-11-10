@@ -27,7 +27,7 @@ e continua válido. O que o bug produziu foi ausência.
 
 ### 0. Leia antes de começar (obrigatório)
 
-1. `docs/ONDA2_5_RESUMO.md` — o que foi consertado e o resultado em produção.
+1. `docs/historico/ONDA2_5_RESUMO.md` — o que foi consertado e o resultado em produção.
 2. `docs/PNCP_MELHORIAS_BUSCA.md` §2.10 (o defeito) e §2.9 (o que
    `SEM_REGISTRO` significa por projeto: alvo varrido sem achado — não é lixo,
    é registro de varredura).
@@ -36,7 +36,7 @@ e continua válido. O que o bug produziu foi ausência.
    pncp_cruzamentos WHERE cnpj_orgao=? AND principio_ativo=?` por volta da
    linha 2052**), `listar_alvos`, `listar_alvos_hibrido`, e a tabela
    `pncp_cursor_varredura`.
-4. `docs/PROMPT_DEV_PNCP_ITENS_TRUNCADOS.md` — em especial a lição da R11
+4. `docs/historico/PROMPT_DEV_PNCP_ITENS_TRUNCADOS.md` — em especial a lição da R11
    (migração que corrige DADO precisa de dois caminhos). Aqui o acervo
    existente **é** o assunto inteiro.
 

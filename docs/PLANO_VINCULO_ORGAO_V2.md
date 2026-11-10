@@ -2,7 +2,7 @@
 
 **Data:** 10/09/2026 · Gatilho: o Luiz reprovou a fila de sugestões — "teve casos de
 querer juntar marinha com exército, fundação municipal com secretaria estadual".
-Antecedentes: `docs/MEDICAO_VINCULO_ORGAO.md`, memória `cegueira_cnpj_publicador`,
+Antecedentes: `docs/historico/MEDICAO_VINCULO_ORGAO.md`, memória `cegueira_cnpj_publicador`,
 `papeis_orgao_pncp`, `vinculos_orgao_implementacao`.
 
 ---

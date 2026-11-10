@@ -1,7 +1,7 @@
 """Travas do vínculo órgão-comprador → órgão-publicador.
 
 Cada teste aqui corresponde a um caso REAL medido em 09/09/2026 e registrado em
-docs/MEDICAO_VINCULO_ORGAO.md. Não são exemplos inventados.
+docs/historico/MEDICAO_VINCULO_ORGAO.md. Não são exemplos inventados.
 """
 import pytest
 

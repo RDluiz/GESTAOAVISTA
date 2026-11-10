@@ -1,5 +1,5 @@
 """
-T3.2 da Onda 3 — os TRÊS PORTÕES do CATMAT (docs/PROMPT_DEV_PNCP_ONDA3.md §5).
+T3.2 da Onda 3 — os TRÊS PORTÕES do CATMAT (docs/historico/PROMPT_DEV_PNCP_ONDA3.md §5).
 
 MEDIÇÃO PURA. Este script não cria tabela de sinônimo, não toca no matcher
 de produção e não grava nada: só LÊ o banco e imprime números. A tabela de

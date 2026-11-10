@@ -29,7 +29,7 @@ aconteceu três vezes neste projeto (§2.2, §2.8 e a faixa COMPONENTE da §2.5)
    parágrafo "o que este PRINCÍPIO NÃO proíbe"), a **§2.5** (recall, desenho
    adotado, o que foi rejeitado e por quê) e a **§2.11** (o que a Swagger do
    Compras.gov.br oferece e a ressalva de completude do CATMAT).
-2. `docs/ONDA2_5_RESUMO.md` — o estado em que o corpus de itens ficou e o
+2. `docs/historico/ONDA2_5_RESUMO.md` — o estado em que o corpus de itens ficou e o
    padrão de medição antes/depois que você vai repetir aqui.
 3. `services/pncp_service.py` — `grupos_de_termos`, `bate_algum_grupo`,
    `moleculas_de`, `VOCABULARIO_EXCLUIDOS`; e os scripts
@@ -141,7 +141,7 @@ sinônimos antes dos portões passarem.
 > requisições, não ~12. A R7 (teto de ~50 requisições) continua válida.
 
 > **AS CINCO VALIDAÇÕES DA LISTA ABAIXO FORAM FEITAS EM 02/09/2026.** Não
-> refaça; o resultado está em `docs/ONDA3_RESUMO.md`, seção "Validação ao
+> refaça; o resultado está em `docs/historico/ONDA3_RESUMO.md`, seção "Validação ao
 > vivo". Em resumo: (1) `4_consultarItemMaterial` com `codigoClasse=6505`
 > responde, **12.372 itens** — não os ~5.788 da literatura; (2) o
 > `tamanhoPagina` máximo real é **500** (1000 devolve HTTP 400) e a resposta
@@ -227,7 +227,7 @@ PARE, escreva o achado negativo e não siga para o próximo.**
 - **Entrega da T3.2 (independente do resultado):** `scripts/medicoes/medir_catmat_pdm.py`
   versionado, com as três medições e as amostras; a §2.5 do
   `docs/PNCP_MELHORIAS_BUSCA.md` atualizada com os números e o veredito;
-  `docs/ONDA3_RESUMO.md` no formato dos anteriores.
+  `docs/historico/ONDA3_RESUMO.md` no formato dos anteriores.
 
 **Se e somente se os três portões passarem:** proponha o desenho da tabela de
 sinônimos (`moleculas_sinonimos` ou mapeamento `molecula ↔ codigo_pdm`,
@@ -236,7 +236,7 @@ próprio) e **PARE para aprovação antes de implementar**. A adoção é onda
 separada, com a faixa "MOLÉCULA RELACIONADA" da §2.5 como precedente de como
 apresentar o que não é casamento exato.
 
-> **PARE.** Fim da onda: `docs/ONDA3_RESUMO.md`, merge `--no-ff` na main com o
+> **PARE.** Fim da onda: `docs/historico/ONDA3_RESUMO.md`, merge `--no-ff` na main com o
 > resumo executivo, suíte rodada na main depois do merge.
 
 ### 6. Anti-padrões (não faça)
