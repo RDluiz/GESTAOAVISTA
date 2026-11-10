@@ -243,7 +243,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--db", default="dados.db")
     ap.add_argument("--ano", type=int, default=date.today().year)
-    ap.add_argument("--csv", default="diagnostico_cobertura_planos.csv")
+    # ADICIONADO em 10/11/2026 (Tarefa C2): saída padrão em scripts/medicoes/amostras/
+    ap.add_argument("--csv", default="scripts/medicoes/amostras/diagnostico_cobertura_planos.csv")
     ap.add_argument("--md", default="docs/DIAGNOSTICO_COBERTURA_PLANOS.md")
     a = ap.parse_args(argv)
 

@@ -50,8 +50,9 @@ def main() -> int:
     try:
         conn = sqlite3.connect(tmp)
         try:
-            _cobertura(conn, 2026, 50, "amostra_cobertura_2026.csv")
-            _cobertura(conn, 2027, 5, "amostra_cobertura_2027.csv")
+            # ADICIONADO em 10/11/2026 (Tarefa C2): saída padrão em scripts/medicoes/amostras/
+            _cobertura(conn, 2026, 50, "scripts/medicoes/amostras/amostra_cobertura_2026.csv")
+            _cobertura(conn, 2027, 5, "scripts/medicoes/amostras/amostra_cobertura_2027.csv")
         finally:
             conn.close()
         # Mesma cópia: a classificação NÃO copia de novo (--db aponta para tmp).

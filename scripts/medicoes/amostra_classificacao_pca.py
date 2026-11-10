@@ -122,12 +122,13 @@ def main(argv=None) -> int:
             con, f"ano={a.ano} AND grupo='outros'", a.outros, 1))
     finally:
         con.close()
+    # ADICIONADO em 10/11/2026 (Tarefa C2): saída padrão em scripts/medicoes/amostras/
     if a.somente in ("all", "medicamento"):
-        _grava("amostra_medicamento_200.csv", med)
+        _grava("scripts/medicoes/amostras/amostra_medicamento_200.csv", med)
     if a.somente in ("all", "excluidos"):
-        _grava("amostra_excluidos_100.csv", exc)
+        _grava("scripts/medicoes/amostras/amostra_excluidos_100.csv", exc)
     if a.somente in ("all", "outros"):
-        _grava(f"amostra_outros_{a.outros}.csv", out)
+        _grava(f"scripts/medicoes/amostras/amostra_outros_{a.outros}.csv", out)
     print(f"a revisar no ano {a.ano}: {rev} (fora das amostras)")
     return 0
 

@@ -25,7 +25,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--db", default="dados.db")
     ap.add_argument("--n", type=int, default=100)
-    ap.add_argument("--saida", default="amostra_excluidos_exame_100.csv")
+    # ADICIONADO em 10/11/2026 (Tarefa C2): saída padrão em scripts/medicoes/amostras/
+    ap.add_argument("--saida", default="scripts/medicoes/amostras/amostra_excluidos_exame_100.csv")
     a = ap.parse_args(argv)
 
     con = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)

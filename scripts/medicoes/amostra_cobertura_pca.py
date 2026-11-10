@@ -246,7 +246,8 @@ def main(argv=None) -> int:
     ap.add_argument("--db", default="dados.db")
     ap.add_argument("--ano", type=int, default=2026)
     ap.add_argument("--n", type=int, default=50)
-    ap.add_argument("--saida", default=f"amostra_cobertura_{2026}.csv")
+    # ADICIONADO em 10/11/2026 (Tarefa C2): saída padrão em scripts/medicoes/amostras/
+    ap.add_argument("--saida", default=f"scripts/medicoes/amostras/amostra_cobertura_{2026}.csv")
     a = ap.parse_args(argv)
 
     tmp = tempfile.mktemp(suffix=".db")
