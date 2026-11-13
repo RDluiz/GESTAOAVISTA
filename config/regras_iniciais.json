@@ -1,0 +1,1187 @@
+{
+ "_sobre": "Carga inicial do painel Regras. Origem: portal Oncolicita, lido em 11/11/2026 — Captação (Regras por Órgão) das 5 regionais, base Não Cotar do financeiro e Regionalização da Indústria (64 linhas; 1 sem nome ficou de fora). 'cnpjs' = CNPJs que já aparecem nos nossos contratos/KPI; 'termos' = palavras que TODAS precisam estar no nome do órgão, na UF da regra (alternativas com ';'). Subir 'versao' faz o sistema incluir, na próxima abertura, só o que ainda não existe (por órgão+UF+texto ou por laboratório) — nunca reativa nem sobrescreve o que foi editado no painel.",
+ "versao": 2,
+ "orgaos": [
+  {
+   "orgao": "SES AL",
+   "uf": "AL",
+   "regional": "Nordeste",
+   "tipo": "INADIMPLENTE",
+   "texto": "Órgão inadimplente",
+   "cnpjs": "12200259000165, 11659171000143",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES RN",
+   "uf": "RN",
+   "regional": "Nordeste",
+   "tipo": "INADIMPLENTE",
+   "texto": "Órgão inadimplente, participação apenas com exclusivos, questionar se devemos entrar.",
+   "cnpjs": "",
+   "termos": "SAUDE PUBLICA; SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES PE",
+   "uf": "PE",
+   "regional": "Nordeste",
+   "tipo": "INFO",
+   "texto": "Sempre participar pela filial PE, a menos que seja CONV. 87 ou CONVÊNIO 118 LAB EM GO ONCOPROD-DF - CONVÊNIO 132 LAB EM GO ONCOPROD-DF.",
+   "cnpjs": "11430018000140",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "IRH",
+   "uf": "PE",
+   "regional": "Nordeste",
+   "tipo": "INADIMPLENTE",
+   "texto": "Apenas itens importantes, órgão inadimplente",
+   "cnpjs": "11944899000117, 11944899000206",
+   "termos": "RECURSOS HUMANOS"
+  },
+  {
+   "orgao": "SANTA CASA DE MISERICORDIA DO PARÁ",
+   "uf": "PA",
+   "regional": "Nordeste",
+   "tipo": "ATENCAO",
+   "texto": "Verificar, pois, solicita notas explicativas e não possuímos.",
+   "cnpjs": "04929345000185",
+   "termos": "SANTA CASA MISERICORDIA"
+  },
+  {
+   "orgao": "ALLIC/AL",
+   "uf": "AL",
+   "regional": "Nordeste",
+   "tipo": "ATENCAO",
+   "texto": "Sempre questionar a Jamille caso seja item importante – Órgão não possui um bom histórico.",
+   "cnpjs": "",
+   "termos": "ALLIC"
+  },
+  {
+   "orgao": "PREF RIACHO DE SANTANA/BA",
+   "uf": "BA",
+   "regional": "Nordeste",
+   "tipo": "SO_EXCLUSIVOS",
+   "texto": "participação apenas com exclusivos.",
+   "cnpjs": "",
+   "termos": "RIACHO DE SANTANA"
+  },
+  {
+   "orgao": "AMGESP",
+   "uf": "AL",
+   "regional": "Nordeste",
+   "tipo": "INADIMPLENTE",
+   "texto": "Órgão inadimplente – Sempre pontuar a Jamille sobre a abertura dos processos com itens importantes",
+   "cnpjs": "",
+   "termos": "AMGESP; MODERNIZACAO GESTAO PROCESSOS"
+  },
+  {
+   "orgao": "SECRETARIA MUNICIPAL DE SAUDE DE FORTALEZA",
+   "uf": "CE",
+   "regional": "Nordeste",
+   "tipo": "SO_EXCLUSIVOS",
+   "texto": "Participar somente com exclusivos",
+   "cnpjs": "",
+   "termos": "SAUDE FORTALEZA"
+  },
+  {
+   "orgao": "FUNDO MUNICIPAL DE SAUDE DE JOÃO PESSOA /PB",
+   "uf": "PB",
+   "regional": "Nordeste",
+   "tipo": "SO_EXCLUSIVOS",
+   "texto": "Participação apenas com itens exclusivos e estratégicos",
+   "cnpjs": "08806754000145",
+   "termos": "SAUDE JOAO PESSOA"
+  },
+  {
+   "orgao": "SES MA",
+   "uf": "MA",
+   "regional": "Norte",
+   "tipo": "NAO_COTAR",
+   "texto": "Órgão inadimplente, não entrar",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES PI",
+   "uf": "PI",
+   "regional": "Norte",
+   "tipo": "NAO_COTAR",
+   "texto": "Órgão inadimplente, não entrar",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES AM",
+   "uf": "AM",
+   "regional": "Norte",
+   "tipo": "INFO",
+   "texto": "Sempre verificar a necessidade da carta de solidariedade. Participação somente por uma filial",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES PA (DISPENSA)",
+   "uf": "PA",
+   "regional": "Norte",
+   "tipo": "INFO",
+   "texto": "Sempre participar do OFEV – Não necessita de carta de solidariedade ou pedir esclarecimento.",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES/RJ",
+   "uf": "RJ",
+   "regional": "Sudeste RJ/ES",
+   "tipo": "INFO",
+   "texto": "Prazo de entrega de 5 dias não precisa solicitar esclarecimento",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "INCA/RJ",
+   "uf": "RJ",
+   "regional": "Sudeste RJ/ES",
+   "tipo": "INFO",
+   "texto": "Solicita a declaração do produtor",
+   "cnpjs": "",
+   "termos": "INCA; INSTITUTO NACIONAL CANCER"
+  },
+  {
+   "orgao": "INTO/RJ",
+   "uf": "RJ",
+   "regional": "Sudeste RJ/ES",
+   "tipo": "INFO",
+   "texto": "Solicita carta de solidariedade",
+   "cnpjs": "",
+   "termos": "INTO; TRAUMATOLOGIA ORTOPEDIA"
+  },
+  {
+   "orgao": "HCE/RJ",
+   "uf": "RJ",
+   "regional": "Sudeste RJ/ES",
+   "tipo": "INFO",
+   "texto": "Solicita carta de solidariedade",
+   "cnpjs": "",
+   "termos": "HOSPITAL CENTRAL EXERCITO"
+  },
+  {
+   "orgao": "SES/MG",
+   "uf": "MG",
+   "regional": "Sudeste MG",
+   "tipo": "INFO",
+   "texto": "Divisão de itens entre demanda judicial e regime normal somente nas solicitações para os laboratorios conforme TR e ANEXO A de judialização, onde a qtde do item adm será a qtde do TR - qtde ANEXO A. Takeda,Ferring e Astellas não fazem separação de demanda judicial e adm, solicitar a qtde total conforme TR.Checklist preenchimento com a quantidade total conforme o TR. Só é permitido operar por duas lojas.",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES/MG (Astellas)",
+   "uf": "MG",
+   "regional": "Sudeste MG",
+   "tipo": "INFO",
+   "texto": "Astellas não faz divisão da demanda judicial e administrativa, é tudo CAP,",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "TODOS os órgãos de MG",
+   "uf": "MG",
+   "regional": "Sudeste MG",
+   "tipo": "INFO",
+   "texto": "Não solicitar credenciamento Roche e Novartis.",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "TODOS os órgãos de SP",
+   "uf": "SP",
+   "regional": "São Paulo",
+   "tipo": "INFO",
+   "texto": "BAYER - Credencia apenas DRS´s;",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "TODOS os órgãos de SP",
+   "uf": "SP",
+   "regional": "São Paulo",
+   "tipo": "INFO",
+   "texto": "LILLY - Solicitar somente VERZENIOS, a não ser que eles sinalizem algo e que juntamente com o verzenios tenha outros itens deles.",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "TODOS os órgãos de SP",
+   "uf": "SP",
+   "regional": "São Paulo",
+   "tipo": "INFO",
+   "texto": "Solicitar credenciamento em SP NOVARTIS: MEKINIST, TAFINLAR, SANDOSTATIN, TASIGNA, VOTRIENTE. Caso tenha outros itens no processo incluir todos;",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "TODOS os órgãos de SP",
+   "uf": "SP",
+   "regional": "São Paulo",
+   "tipo": "INFO",
+   "texto": "não solicitar credenciamento BOEHRINGER, SANOFI, ROCHE;",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "TODOS os órgãos de SP",
+   "uf": "SP",
+   "regional": "São Paulo",
+   "tipo": "INFO",
+   "texto": "Regionalização BLAU somente em SP - VALOR MINIMO 100MIL - Edir. Se o laboratorio sinalizar processo e o orgão estiver na lista de orgão dele, seguir normalmente",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "TODOS os órgãos de SP",
+   "uf": "SP",
+   "regional": "São Paulo",
+   "tipo": "INFO",
+   "texto": "Verificar se edital exige garantia, objeto como consignação e amostra, e se ata sera valida por mais de 2 anos",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "SES/RS",
+   "uf": "RS",
+   "regional": "Sul",
+   "tipo": "INFO",
+   "texto": "Solicita CBPF dos itens – colocar a data de abertura proposta no CL",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES/PR",
+   "uf": "PR",
+   "regional": "Sul",
+   "tipo": "INFO",
+   "texto": "Alguns editais solicitam apresentação por miligrama",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "GHC/RS",
+   "uf": "RS",
+   "regional": "Sul",
+   "tipo": "INFO",
+   "texto": "Nº do lote na CL - Alguns editais solicitam apresentação por miligrama. Verificar se a entrega será para o Hospital Bom Sucesso (RJ); nesse caso, seguir o mapa do RJ.",
+   "cnpjs": "",
+   "termos": "GRUPO HOSPITALAR CONCEICAO; HOSPITAL CONCEICAO"
+  },
+  {
+   "orgao": "Gravataí",
+   "uf": "RS",
+   "regional": "Sul",
+   "tipo": "INFO",
+   "texto": "Confirmar com o órgão se serão aceitos atestados de outras filiais e da matriz. Confirmar itens do RS Competitivo",
+   "cnpjs": "",
+   "termos": "MUNICIPIO GRAVATAI; PREFEITURA GRAVATAI; MUNICIPAL GRAVATAI"
+  },
+  {
+   "orgao": "DLOG/DF",
+   "uf": "DF",
+   "regional": "Centro-Oeste",
+   "tipo": "INFO",
+   "texto": "Solicita os dados dos produtos na proposta - edital exigi a garantia de contratação informar na CL",
+   "cnpjs": "",
+   "termos": "DEPARTAMENTO LOGISTICA SAUDE; DLOG"
+  },
+  {
+   "orgao": "HMAB/DF",
+   "uf": "DF",
+   "regional": "Centro-Oeste",
+   "tipo": "INFO",
+   "texto": "Solicita carta de solidariedade",
+   "cnpjs": "",
+   "termos": "HOSPITAL MILITAR AREA BRASILIA"
+  },
+  {
+   "orgao": "SES/GO",
+   "uf": "GO",
+   "regional": "Centro-Oeste",
+   "tipo": "INFO",
+   "texto": "Participação apenas por uma filial – Solicita o CBPF",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES/MS",
+   "uf": "MS",
+   "regional": "Centro-Oeste",
+   "tipo": "INFO",
+   "texto": "Atestado capacidade técnica mínimo de 5% ou 10% - Diferença de horário considerar horário de Brasília",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "HOSPITAL MILITAR DE ÁREA DE CAMPO GRANDE/MS",
+   "uf": "MS",
+   "regional": "Centro-Oeste",
+   "tipo": "INFO",
+   "texto": "Solicita carta de solidariedade",
+   "cnpjs": "",
+   "termos": "HOSPITAL MILITAR AREA CAMPO GRANDE"
+  },
+  {
+   "orgao": "SES/MT",
+   "uf": "MT",
+   "regional": "Centro-Oeste",
+   "tipo": "INFO",
+   "texto": "Diferença de horário considerar horário de Brasília",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES/TO",
+   "uf": "TO",
+   "regional": "Centro-Oeste",
+   "tipo": "ATENCAO",
+   "texto": "Itens importante sempre confirmar com Cloves ou Edir a participação",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES-AL",
+   "uf": "AL",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES-MA",
+   "uf": "MA",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "EMSERH-MA",
+   "uf": "MA",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "EMSERH; EMPRESA MARANHENSE SERVICOS HOSPITALARES"
+  },
+  {
+   "orgao": "SES-PI",
+   "uf": "PI",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES-RN",
+   "uf": "RN",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SAUDE PUBLICA; SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES-RR",
+   "uf": "RR",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "FMS- CAMPO GRANDE",
+   "uf": "MS",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SAUDE CAMPO GRANDE"
+  },
+  {
+   "orgao": "HOSPITAL RESTAURAÇÃO",
+   "uf": "PE",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "HOSPITAL RESTAURACAO"
+  },
+  {
+   "orgao": "PREF. SANTO ANDRÉ",
+   "uf": "SP",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO SANTO ANDRE; PREFEITURA SANTO ANDRE; MUNICIPAL SANTO ANDRE"
+  },
+  {
+   "orgao": "PREF. JUIZ DE FORA",
+   "uf": "MG",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO JUIZ DE FORA; PREFEITURA JUIZ DE FORA; MUNICIPAL JUIZ DE FORA"
+  },
+  {
+   "orgao": "INST DE RECURSOS HUMANOS DE PE IRH",
+   "uf": "PE",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "11944899000117, 11944899000206",
+   "termos": "RECURSOS HUMANOS"
+  },
+  {
+   "orgao": "PREF. CAMPO GRANDE",
+   "uf": "MS",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO CAMPO GRANDE; PREFEITURA CAMPO GRANDE; MUNICIPAL CAMPO GRANDE"
+  },
+  {
+   "orgao": "PREF. GUARULHOS",
+   "uf": "SP",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO GUARULHOS; PREFEITURA GUARULHOS; MUNICIPAL GUARULHOS"
+  },
+  {
+   "orgao": "PREF. MONTADAS",
+   "uf": "PB",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO MONTADAS; PREFEITURA MONTADAS; MUNICIPAL MONTADAS"
+  },
+  {
+   "orgao": "PREF GOIANIA",
+   "uf": "GO",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO GOIANIA; PREFEITURA GOIANIA; MUNICIPAL GOIANIA"
+  },
+  {
+   "orgao": "INSTITUTO HOSP DE BASE DO DF IHBDF",
+   "uf": "DF",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "HOSPITAL BASE; IHBDF"
+  },
+  {
+   "orgao": "FUNDO MUNICIPAL DA SAUDE DE QUIXADA",
+   "uf": "CE",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SAUDE QUIXADA; MUNICIPIO QUIXADA; PREFEITURA QUIXADA; MUNICIPAL QUIXADA"
+  },
+  {
+   "orgao": "IPSEMG HOSP GOV ISRAEL PINHEIRO",
+   "uf": "MG",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "IPSEMG; ISRAEL PINHEIRO"
+  },
+  {
+   "orgao": "FUNDO MUNICIPAL DE SAUDE CAMPO GRANDE",
+   "uf": "MS",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "FUNDO MUNICIPAL SAUDE CAMPO GRANDE"
+  },
+  {
+   "orgao": "FUNDO MUNICIPAL DE SAUDE",
+   "uf": "",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "MUNICIPIO DE MONTADAS",
+   "uf": "PB",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO MONTADAS; PREFEITURA MONTADAS; MUNICIPAL MONTADAS"
+  },
+  {
+   "orgao": "HOSPAGAMENON MAGALHAES",
+   "uf": "PE",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "AGAMENON MAGALHAES"
+  },
+  {
+   "orgao": "FUNDO MUNICIPAL DE SAUDE DE TERESIN",
+   "uf": "PI",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SAUDE TERESINA"
+  },
+  {
+   "orgao": "CTRO DE EST PES E DES TEC EM SAUDE",
+   "uf": "",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": ""
+  },
+  {
+   "orgao": "MUNICIPIO DE BARRETOS",
+   "uf": "SP",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO BARRETOS; PREFEITURA BARRETOS; MUNICIPAL BARRETOS"
+  },
+  {
+   "orgao": "MUNICIPIO DE ITAPOLIS",
+   "uf": "SP",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO ITAPOLIS; PREFEITURA ITAPOLIS; MUNICIPAL ITAPOLIS"
+  },
+  {
+   "orgao": "MUNICIPIO DE MOCOCA",
+   "uf": "SP",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "MUNICIPIO MOCOCA; PREFEITURA MOCOCA; MUNICIPAL MOCOCA"
+  },
+  {
+   "orgao": "SECRDE ESTADO DA SAUDE SAO LUI",
+   "uf": "MA",
+   "regional": "Não Cotar",
+   "tipo": "NAO_COTAR",
+   "texto": "Base Não Cotar do financeiro (inadimplência).",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "SES-TO",
+   "uf": "TO",
+   "regional": "Não Cotar",
+   "tipo": "ATENCAO",
+   "texto": "Base Não Cotar do financeiro: ANALISAR PARTICIPAÇÃO.",
+   "cnpjs": "",
+   "termos": "SECRETARIA ESTADO SAUDE; FUNDO ESTADUAL SAUDE"
+  },
+  {
+   "orgao": "MUNICIPIO DE RIO DE JANEIRO",
+   "uf": "RJ",
+   "regional": "Não Cotar",
+   "tipo": "ATENCAO",
+   "texto": "Base Não Cotar do financeiro: ANALISAR PARTICIPAÇÃO.",
+   "cnpjs": "",
+   "termos": "MUNICIPIO RIO DE JANEIRO; PREFEITURA RIO DE JANEIRO; MUNICIPAL RIO DE JANEIRO"
+  }
+ ],
+ "laboratorios": [
+  {
+   "laboratorio": "3M",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "ABBOTT",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO"
+  },
+  {
+   "laboratorio": "ABBVIE",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "ACHE",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR NE, NO E CEO, \"PEDIR APENAS DLOG\" - ORIENTAÇÃO EDIR 09/05/2024) NÃO HÁ N…",
+   "contas_diretas": "NÃO — NÃO SE APLICA",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "ACTELION",
+   "status": "OBSOLETO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "NÃO INFORMADO",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO"
+  },
+  {
+   "laboratorio": "ALNYLAM",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "ONCO PROD EXCLUSIVA",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "SIM — DLOG",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "AMGEN",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL/FORMULÁRIO",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "NÃO INFORMADO",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO"
+  },
+  {
+   "laboratorio": "ASPEN",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "",
+   "contas_diretas": "SIM",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "ASTELLAS",
+   "status": "ATIVO",
+   "credenciamento": "ESSENCIZ",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SE/CEO/SUL/NORTE (Manter atuação com PROGRAF 1MG / VESOMNI / XOSPATA/XTANDI)",
+   "contas_diretas": "EM ANÁLISE",
+   "obs": "Credencia +1 distribuidor por licitação: SIM"
+  },
+  {
+   "laboratorio": "ASTRAZENECA",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR PI / MA / PR / MG SOMENTE SES - CONFORME ORIENTAÇÃO MARI ALVES 19-05-25)",
+   "contas_diretas": " — SES CE",
+   "obs": ""
+  },
+  {
+   "laboratorio": "BAYER",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SP SOMENTE DRS/NORTE/NORDESTE/CEO/",
+   "contas_diretas": "SIM — SES E MINISTERIO (SOLICITAR)",
+   "obs": "Credencia +1 distribuidor por licitação: SIM"
+  },
+  {
+   "laboratorio": "BEIGENE",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "NÃO INFORMADO",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO"
+  },
+  {
+   "laboratorio": "BESINS",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "BIOCON",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "",
+   "contas_diretas": "",
+   "obs": ""
+  },
+  {
+   "laboratorio": "BIOGEN",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "BIOMM",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "(NÃO SOLICITAR NORDESTE - CONFORME ORIENTAÇÃO 19/05)",
+   "contas_diretas": "",
+   "obs": ""
+  },
+  {
+   "laboratorio": "BIOPAS",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: SIM"
+  },
+  {
+   "laboratorio": "BLAU",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SOMENTE SP - COMUNICADO EDIR 20/07",
+   "contas_diretas": "SIM — AVALIADO CASO A CASO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "BMS",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR NORDESTE - SPRYCEL SEGUIR COM TEVA - CONFORME ORIENTAÇÃO MARIANA 19/05)",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: SIM"
+  },
+  {
+   "laboratorio": "BOEHRINGER",
+   "status": "ATIVO",
+   "credenciamento": "ESSENCIZ",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "COTAR SP E GO (ORIENTAÇÃO EDIR, 16.06.25) (NÃO SOLICITAR AL/RN/PI - ORIENTAÇÃO MARI ALVES 19/05-25) …",
+   "contas_diretas": "",
+   "obs": "texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "CELLTRION",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "",
+   "regionalizacao": "",
+   "contas_diretas": "SIM — EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "CSL BEHRING",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SP",
+   "contas_diretas": "algumas (conforme analise interna)",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "DAIICHI SANKYO",
+   "status": "ATIVO",
+   "credenciamento": "PORTAL PROPRIO",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "DR.REDDYS",
+   "status": "OBSOLETO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "não. Decidimos aqui de acordo com nossa estratégia interna, bem como com as atas vigentes de cada di…",
+   "regionalizacao": "NÍVEL BRASIL",
+   "contas_diretas": "NÃO — NÃO HA",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "EASE LABS",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "AM/RO/AC/PA/DF/MS/MT/TO/GO (NÃO SOLICITAR NORDESTE CONFORME ORIENTAÇÃO MARIANA 19/05)",
+   "contas_diretas": "",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "EUROFARMA",
+   "status": "OBSOLETO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "OBSOLETO",
+   "regionalizacao": "OBSOLETO",
+   "contas_diretas": "",
+   "obs": ""
+  },
+  {
+   "laboratorio": "FARMARIN",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (não solicitar RS/PR/SC conforme orientação Edir 28/02/25)",
+   "contas_diretas": "",
+   "obs": "Credencia +1 distribuidor por licitação: EM ABERTO"
+  },
+  {
+   "laboratorio": "FERRING",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": " — EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: EM ABERTO"
+  },
+  {
+   "laboratorio": "GILEAD SCIENCES",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "GRIFOLS",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "Somente no Centro Oeste e Sudeste, para Flebogam 5% e Gamunex - conforme orientação Mari Alves 09/09…",
+   "contas_diretas": "",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "GSK",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SP, CEO, NE (NÃO SOLICITAR AL/PB/RN/MA - CONFORME ORIENTAÇÃO MARI ALVES 19-05-25 - OBS.: No Estado…",
+   "contas_diretas": "EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "HERBARIUM",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SOLICITAR apresentação de 20 e 50mg acima de 200 unidades / para as apresentações de 100 e 200mg a…",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "IPSEN",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR CREDENCIAMENTO NORDESTE - CONFORME ORIENTAÇÃO MARI ALVES 19-05-25)",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "JANSSEN",
+   "status": "ATIVO",
+   "credenciamento": "FORCE",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NÍVEL BRASIL, (EXCETO SECRETARIAS/MG) (NÃO SOLICITAR SES BA / CE / PB / PE / SE - Solicitar somente …",
+   "contas_diretas": "SIM — SECRETARIAS, VÃO DIRETO",
+   "obs": "Credencia +1 distribuidor por licitação: SIM; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "LIBBS",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "SEM INFORMAÇÃO (cotar apenas PALBOCICLIBE)(NORDESTE SOLICITAR SOMENTE AGATHA - CONFORME ORIENTAÇÃO M…",
+   "contas_diretas": "SEM INFORMAÇÃO (cotar apenas PALBOCICLIBE)",
+   "obs": "Credencia +1 distribuidor por licitação: SEM INFORMAÇÃO (cotar apenas PALBOCICLIBE); texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "LILLY",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR BA/ CE/ AL / MA/ PI - CONFORME ORIENTAÇÃO MARI ALVES 19-05-25)",
+   "contas_diretas": "SEM INFOR.",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "MERCK S/A",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO"
+  },
+  {
+   "laboratorio": "MOKSHA",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: SIM"
+  },
+  {
+   "laboratorio": "MSD",
+   "status": "ATIVO",
+   "credenciamento": "ESSENCIZ",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "NÃO INFORMADO",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO"
+  },
+  {
+   "laboratorio": "MUNDIPHARMA",
+   "status": "ATIVO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR NORDESTE CONFORME ORIENTAÇÃO MARIANA 19/05)",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "NATCOFARMA",
+   "status": "OBSOLETO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "** CAPTAÇÃO SUSPENSA A PARTIR DE 01/07/2024 ** NIVEL BRASIL (NÃO SOLICITAR NO - ORIENTAÇÃO EDIR 09/0…",
+   "contas_diretas": "SIM",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "NOVARTIS",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "RJ (INCA/HFG, SES, MILITARES e FEDERAIS )",
+   "contas_diretas": "NO — PB / SE / SP (NÃO SOLICITAR RR / BA / PE/ MG / SUL…",
+   "obs": "Credencia +1 distribuidor por licitação: EM ABERTO|EM ABERTO|NÃO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "NOVO NORDISK",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (CONFORME ORIENTAÇÃO MARIANA 19/05 - NORDESTE SOLICITAR ORGÃOS DE NOSSO INTERESSE - (HO…",
+   "contas_diretas": "NÃO — EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: SIM; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "ORGANON",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "PFIZER / WYETH",
+   "status": "ATIVO",
+   "credenciamento": "FORCE",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "Ñ SOLICITAR AL/ BA/ PE / SE CONFORME ORIENTAÇÃO MARIANA 29/04 // SP (DRS/SES), NORTE, RS, ES (SOLICI…",
+   "contas_diretas": "",
+   "obs": "texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "PIERRE/BLANVER",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "PINT PHARMA",
+   "status": "ATIVO",
+   "credenciamento": "ESSENCIZ (POR ENQUANTO E-MAIL )",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "PRATI DONADUZZI",
+   "status": "OBSOLETO",
+   "credenciamento": "E-MAIL",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "SIM — EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: EM ABERTO"
+  },
+  {
+   "laboratorio": "RECORDATI",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "PRIMEIRO A SOLICITAR - estrategico regionalizado",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "",
+   "obs": ""
+  },
+  {
+   "laboratorio": "ROCHE",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "NÃO SOLICITAR AL/PI / MG - CONFORME ORIENTAÇÃO MARI ALVES 19-05-25 / 29-07 MARI ALVES",
+   "contas_diretas": "",
+   "obs": ""
+  },
+  {
+   "laboratorio": "SANDOZ",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "MYCAMINE (NO/SE/CEO/SUL) DEMAIS ITENS NACIONALMENTE (MENOS AL/MS) (NAO SOLICITAR NORDESTE CONFORME O…",
+   "contas_diretas": "",
+   "obs": "texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "SANOFI",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "54",
+   "contas_diretas": "EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: EM ABERTO"
+  },
+  {
+   "laboratorio": "SERVIER",
+   "status": "ATIVO",
+   "credenciamento": "WINNER",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "TAKEDA/SHIRE",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "MG/NORTE/TOCANTINS - 27/05",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: SIM"
+  },
+  {
+   "laboratorio": "TEVA",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZAÇÃO OU ESTRATÉGIA COMERCIAL",
+   "regionalizacao": "SNC/Raras - Sudeste MG, RJ, NO, NE e CO",
+   "contas_diretas": "SIM",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "UCB",
+   "status": "OBSOLETO",
+   "credenciamento": "ESSENCIZ",
+   "quem_solicita": "OBSOLETO",
+   "regionalizacao": "",
+   "contas_diretas": "OBSOLETO",
+   "obs": "Credencia +1 distribuidor por licitação: OBSOLETO"
+  },
+  {
+   "laboratorio": "UNITED",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "PRIMEIRO A SOLICITAR",
+   "regionalizacao": "Specialty Care - Sul, Centro Oeste, SP e MG.",
+   "contas_diretas": "NÃO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO"
+  },
+  {
+   "laboratorio": "VIATRIS",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "REGIONALIZADO",
+   "regionalizacao": "NIVEL BRASIL (NÃO SOLICITAR NORDESTE CONFORME ORIENTAÇÃO 19/05)",
+   "contas_diretas": "SIM — EM ABERTO",
+   "obs": "Credencia +1 distribuidor por licitação: EM ABERTO"
+  },
+  {
+   "laboratorio": "ZAMBON",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "OBSOLETO",
+   "regionalizacao": "OBSOLETO",
+   "contas_diretas": "OBSOLETO",
+   "obs": "Credencia +1 distribuidor por licitação: OBSOLETO"
+  },
+  {
+   "laboratorio": "ADIUM",
+   "status": "ATIVO",
+   "credenciamento": "DOL/SOLUTION",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "NÃO INFORMADO (NORDESTE SOLICITAR SOMENTE LIBTAYO /DANYELZA/ DEFITELIO…",
+   "contas_diretas": "NÃO INFORMADO",
+   "obs": "Credencia +1 distribuidor por licitação: NÃO INFORMADO; texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "BAGÓ/ STEINCA…",
+   "status": "ATIVO",
+   "credenciamento": "EMAIL",
+   "quem_solicita": "NÃO INFORMADO",
+   "regionalizacao": "NACIONAL",
+   "contas_diretas": "",
+   "obs": "texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "SPECIALTY PHAR…",
+   "status": "ATIVO",
+   "credenciamento": "EMAIL",
+   "quem_solicita": "",
+   "regionalizacao": "",
+   "contas_diretas": "",
+   "obs": "texto cortado no portal — conferir"
+  },
+  {
+   "laboratorio": "PTC",
+   "status": "ATIVO",
+   "credenciamento": "EMAIL",
+   "quem_solicita": "",
+   "regionalizacao": "NACIONAL",
+   "contas_diretas": "",
+   "obs": ""
+  }
+ ]
+}
