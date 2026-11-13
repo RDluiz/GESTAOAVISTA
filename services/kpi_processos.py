@@ -26,6 +26,7 @@ Regras (estudo de 23/10/2026, doc "KPI de Processos x PNCP"):
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import contextlib
 import hashlib
 import json
@@ -216,6 +217,8 @@ def data_do_arquivo(nome: str):
 
 # ── Esquema ─────────────────────────────────────────────────────────────────
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabelas(db) -> None:
     conn = db.get_connection()
     try:

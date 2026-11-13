@@ -22,7 +22,8 @@
 - POST /api/kpi/dl_andamento/conferir  confere a publicação pelo nº do processo no PNCP
 - GET  /api/kpi/mudancas          o que mudou numa carga (entrou, saiu, voltou, de → para)
 - GET  /api/kpi/mudancas/cargas   cargas com histórico
-- GET  /api/kpi/mudancas/item     linha do tempo de um item
+- GET  /api/kpi/mudancas/item     linha do tempo de um item (só mudanças; mantida por compatibilidade)
+- GET  /api/kpi/linha_do_tempo    linha do tempo completa: checklist + proposta + contrato, de qualquer aba
 - GET  /api/kpi/qualidade         relatório de qualidade dos dados da planilha
 
 Setor: toda leitura passa pelas UFs do usuário (`get_user_ufs`). O filtro de
@@ -52,6 +53,7 @@ from services import kpi_nao_captados as NC
 from services import kpi_produtos as KP
 from services import kpi_dl_andamento as DLA
 from services import kpi_mudancas as MUD
+from services import kpi_linha_tempo as LT
 from services import kpi_dashboard as DASH
 from services import kpi_qualidade as QL
 from services import kpi_painel as P
@@ -747,7 +749,29 @@ def kpi_mudancas(carga_id: int | None = Query(None), aba: str | None = Query(Non
 @router.get("/mudancas/item")
 def kpi_mudancas_item(aba: str = Query(..., pattern="^(cl|pr)$"), chave: str = Query(...),
                       current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    return MUD.linha_do_tempo(backend.db, aba, chave)
+    # CORRIGIDO em 12/11/2026: antes devolvia o histórico de QUALQUER chave,
+    # sem olhar o setor — um consultor via item de outra UF se soubesse a chave.
+    db, v, f = _base(backend, current_user, None, None, None, None)
+    if LT.linha_do_tempo(db, aba=aba, chave=chave, filtrar=f)["motivo"] == "fora_do_setor":
+        return []
+    return MUD.linha_do_tempo(db, aba, chave)
+
+
+@router.get("/linha_do_tempo")
+def kpi_linha_do_tempo(aba: str | None = Query(None, pattern="^(cl|pr)$"), chave: str | None = Query(None),
+                       codigo: str | None = Query(None, max_length=30),
+                       contrato_id: int | None = Query(None, ge=1),
+                       current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    """Linha do tempo de um item — aberta de qualquer aba do Processos KPI (12/11/2026).
+
+    Alvo: aba + chave (item de checklist ou proposta), codigo (checklist
+    inteiro) ou contrato_id (item de contrato do Saldo a vencer). Só o setor do
+    usuário: os filtros da tela NÃO entram, para o item clicado não sumir.
+    """
+    if not ((aba and chave) or codigo or contrato_id):
+        raise HTTPException(status_code=422, detail="Informe aba + chave, codigo ou contrato_id.")
+    db, v, f = _base(backend, current_user, None, None, None, None)
+    return LT.linha_do_tempo(db, aba=aba, chave=chave, codigo=codigo, contrato_id=contrato_id, filtrar=f)
 
 
 

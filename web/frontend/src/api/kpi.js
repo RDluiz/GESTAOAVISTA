@@ -32,6 +32,8 @@ export const conferirKpiDl = (codigo) => api.post('/kpi/dl_andamento/conferir', 
 export const getKpiMudancas = (params = {}) => api.get('/kpi/mudancas', { params }).then(r => r.data)
 export const getKpiMudancasCargas = () => api.get('/kpi/mudancas/cargas').then(r => r.data)
 export const getKpiMudancasItem = (aba, chave) => api.get('/kpi/mudancas/item', { params: { aba, chave } }).then(r => r.data)
+// Linha do tempo completa de um item, aberta de qualquer aba (12/11/2026): { aba, chave } | { codigo } | { contrato_id }.
+export const getKpiLinhaDoTempo = (params) => api.get('/kpi/linha_do_tempo', { params }).then(r => r.data)
 export const getKpiQualidade = () => api.get('/kpi/qualidade').then(r => r.data)
 
 // Capa (09/11/2026) — a dinâmica "Acompanhamento checklist" + funil (services/kpi_dashboard.py).

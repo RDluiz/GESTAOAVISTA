@@ -31,6 +31,7 @@ A decisão do usuário ("já captado", "não é nosso") fica em
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import logging
 import re
 import time
@@ -117,6 +118,8 @@ def _orgao_casa(cnpj_k, cnpj_e, uasg_e, uasg_obs, tk, te, vinculos) -> str:
     return ""
 
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabelas(db) -> None:
     conn = db.get_connection()
     try:

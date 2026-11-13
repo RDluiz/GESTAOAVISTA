@@ -22,6 +22,7 @@ uma linha sumir só significa que o item saiu do checklist ativo.
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import logging
 import re
 import sqlite3
@@ -106,6 +107,8 @@ def _prod(s) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabela(db) -> None:
     conn = db.get_connection()
     try:

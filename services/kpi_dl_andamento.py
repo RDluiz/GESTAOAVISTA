@@ -28,6 +28,7 @@ Tabela `kpi_dl_andamento` (DERIVADA, refeita junto com os não captados).
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import logging
 import re
 import time
@@ -80,6 +81,8 @@ def _num(txt):
     return (str(int(m.group(1))), m.group(2)) if m else (None, None)
 
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabela(db) -> None:
     conn = db.get_connection()
     try:

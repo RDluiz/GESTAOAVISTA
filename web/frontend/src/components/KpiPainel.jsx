@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowRight, ChevronDown, X } from 'lucide-react'
 import { getKpiChecklistItens, getKpiDashboard, getKpiPropostaResumo } from '../api/kpi'
 import { BotaoCsv, Carregando, Pill, Secao, baixarCsv, fmtDia, fmtInt, fmtMi, fmtPct, paramsDe } from './KpiAbas'
+import { clicouLinha, useLinhaDoTempo } from './KpiLinhaDoTempo'
 
 /**
  * Capa da página Processos KPI (09/11/2026) e as abas Checklist e Proposta.
@@ -236,6 +237,7 @@ const ROT_COL = [['codigo', 'Checklist'], ['cliente', 'Cliente'], ['uf', 'UF'], 
 const TOM_STATUS = { Proposta: 'info', Negado: 'ruim', Liberado: 'ok', Solicitado: 'alerta', Suspenso: 'neutro', 'Não Participamos': 'neutro' }
 
 export function ChecklistLista({ filtros, capa, mudarCapa }) {
+  const abrir = useLinhaDoTempo()
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
@@ -260,7 +262,7 @@ export function ChecklistLista({ filtros, capa, mudarCapa }) {
         <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar por cliente, produto, molécula ou nº do checklist"
           className="h-10 rounded-lg border border-gray-300 text-sm px-3 max-w-xl" />
       </div>
-      <Secao titulo="Agenda checklist" sub={d ? `${fmtInt(d.total)} itens · ${fmtMi(d.valor_total)} · mais recentes primeiro (abertura)` : ''} acao={<BotaoCsv onClick={exportar} />}>
+      <Secao titulo="Agenda checklist" sub={d ? `${fmtInt(d.total)} itens · ${fmtMi(d.valor_total)} · mais recentes primeiro (abertura) · clique no item para ver a linha do tempo` : ''} acao={<BotaoCsv onClick={exportar} />}>
         {!d ? <Carregando erro={erro} /> : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -269,7 +271,8 @@ export function ChecklistLista({ filtros, capa, mudarCapa }) {
                 <th className="text-left px-3">Status</th><th className="text-left px-3">Indústria</th><th className="text-left px-3">Analista</th>
                 <th className="text-right px-3">Valor</th><th className="text-left px-3">Abertura</th><th className="text-left px-4">Resultado</th></tr></thead>
               <tbody>{d.itens.map(x => (
-                <tr key={x.chave} className="border-t border-gray-100 align-top">
+                <tr key={x.chave} onClick={e => clicouLinha(e, () => abrir({ aba: 'cl', chave: x.chave }))} title="Clique para ver a linha do tempo"
+                  className="border-t border-gray-100 align-top cursor-pointer hover:bg-sky-50">
                   <td className="px-4 py-1.5 whitespace-nowrap">{x.codigo}<div className="text-xs text-gray-500">{x.modalidade}</div></td>
                   <td className="px-3 py-1.5 min-w-[180px]">{x.cliente}<div className="text-xs text-gray-500">{x.uf}</div></td>
                   <td className="px-3 py-1.5 min-w-[180px]">{x.produto}</td>
@@ -294,6 +297,7 @@ export function ChecklistLista({ filtros, capa, mudarCapa }) {
 const TOM_RES = { Ganho: 'ok', Perdido: 'ruim', Fracassado: 'alerta', Desclassificado: 'alerta' }
 
 export function PropostaResumo({ filtros, capa, mudarCapa }) {
+  const abrir = useLinhaDoTempo()
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
@@ -351,11 +355,12 @@ export function PropostaResumo({ filtros, capa, mudarCapa }) {
                 <td className="text-right px-2 tabular-nums">{fmtInt(f.ganhos)}</td><td className="text-right px-2 tabular-nums">{fmtPct(f.pct_ganho)}</td><td className="text-right px-4 tabular-nums whitespace-nowrap">{fmtMi(f.valor_ganho)}</td></tr>))}</tbody>
           </table></div>
         </Secao>
-        <Secao titulo="Agenda proposta" sub={`${fmtInt(d.total)} itens · sessões mais recentes primeiro${d.total > d.itens.length ? ` · mostrando ${fmtInt(d.itens.length)}` : ''}`} acao={<BotaoCsv onClick={exportar} />}>
+        <Secao titulo="Agenda proposta" sub={`${fmtInt(d.total)} itens · sessões mais recentes primeiro${d.total > d.itens.length ? ` · mostrando ${fmtInt(d.itens.length)}` : ''} · clique no item para ver a linha do tempo`} acao={<BotaoCsv onClick={exportar} />}>
           <div className="overflow-x-auto"><table className="w-full text-sm">
             <thead className="bg-gray-50 text-xs text-gray-600"><tr><th className="text-left px-4 py-2">Proposta</th><th className="text-left px-3">Cliente</th><th className="text-left px-3">Produto</th><th className="text-left px-3">Status</th><th className="text-left px-3">Resultado</th><th className="text-right px-3">Valor</th><th className="text-left px-3">Sessão</th><th className="text-left px-4">Concorrente</th></tr></thead>
             <tbody>{d.itens.map(x => (
-              <tr key={x.chave} className="border-t border-gray-100 align-top">
+              <tr key={x.chave} onClick={e => clicouLinha(e, () => abrir({ aba: 'pr', chave: x.chave }))} title="Clique para ver a linha do tempo"
+                className="border-t border-gray-100 align-top cursor-pointer hover:bg-sky-50">
                 <td className="px-4 py-1.5 whitespace-nowrap">{x.cod_proposta}<div className="text-xs text-gray-500">checklist {String(x.checklist_origem ?? '').replace(/\.0$/, '')}</div></td>
                 <td className="px-3 py-1.5 min-w-[180px]">{x.cliente}<div className="text-xs text-gray-500">{x.uf} · {x.edital}</div></td>
                 <td className="px-3 py-1.5 min-w-[180px]">{x.nome_item}<div className="text-xs text-gray-500">{x.fabricante}</div></td>

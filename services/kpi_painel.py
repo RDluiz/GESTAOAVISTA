@@ -18,6 +18,7 @@ Regras de cada lista (medidas no estudo de 23/10/2026, docs/KPI_PROCESSOS.md):
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import logging
 import re
 import sqlite3
@@ -70,6 +71,8 @@ def _f(v):
 
 # ── Motivos (decisão do usuário, não derivada) ─────────────────────────────
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabelas(db) -> None:
     conn = db.get_connection()
     try:

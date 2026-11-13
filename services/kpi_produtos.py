@@ -24,6 +24,7 @@ apresentação no PNCP (6 de 284; 63% do PNCP sem descrição de item).
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import logging
 import re
 import unicodedata
@@ -67,6 +68,8 @@ def marca(produto) -> str:
     return ""
 
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabela(db) -> None:
     conn = db.get_connection()
     try:

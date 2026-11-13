@@ -3,10 +3,13 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, Download, ExternalLink, Filter, X } from 'lucide-react'
 import {
   apagarKpiMotivo, conferirKpiDl, decidirKpiNaoCaptado, getKpiDlAndamento, getKpiMudancas, getKpiMudancasCargas,
-  getKpiMudancasItem, getKpiQualidade, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
+  getKpiQualidade, getKpiDispensas, getKpiNaoCaptados, getKpiProdutosMolecula, getKpiSaldo,
   salvarKpiMotivo, salvarKpiProdutoMolecula,
 } from '../api/kpi'
 import { linhaCSV } from '../utils/format'
+import { useRegrasOrgao } from '../hooks/useRegrasOrgao'
+import { regrasDoOrgao, textoRegra, TIPOS_REGRA } from '../utils/regras'
+import { clicouLinha, useLinhaDoTempo } from './KpiLinhaDoTempo'
 
 /**
  * Abas do painel Processos KPI (fases 3 e 4) — o painel simulado de 23/10/2026
@@ -381,6 +384,7 @@ export function VisaoGeral({ dados, irPara }) {
 const ROTULO_POR = { uf: 'UF', regional: 'Regional', cliente: 'Cliente', modalidade: 'Modalidade' }
 
 export function Dispensas({ filtros }) {
+  const abrir = useLinhaDoTempo()
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
   const [editando, setEditando] = useState(null)
@@ -434,7 +438,8 @@ export function Dispensas({ filtros }) {
               <th className="text-left px-3 py-2">Contrato</th><th className="text-right px-3 py-2">Valor contratado</th>
               <th className="text-left px-3 py-2">Vigência</th><th className="text-left px-4 py-2">Motivo</th></tr></thead>
             <tbody>{sv.itens.map(i => (
-              <tr key={i.chave} className="border-t border-gray-100 align-top">
+              <tr key={i.chave} onClick={e => clicouLinha(e, () => abrir({ aba: 'cl', chave: i.chave }))} title="Clique para ver a linha do tempo"
+                className="border-t border-gray-100 align-top cursor-pointer hover:bg-sky-50">
                 <td className="px-4 py-2 min-w-[200px]">{i.cliente}<div className="text-xs text-gray-500">{i.uf}</div></td>
                 <td className="px-3 py-2 whitespace-nowrap">{i.edital || '—'}</td>
                 <td className="px-3 py-2">{i.produto}</td>
@@ -497,7 +502,27 @@ const ROTULO_CLASSE = {
   data_remarcada: 'Captado (data remarcada)', captado: 'Captados',
 }
 
+/** Selo(s) da regra do órgão; nada quando o órgão não tem regra. */
+function AvisoRegra({ regras, orgao }) {
+  const achadas = regrasDoOrgao(regras, orgao)
+  if (!achadas.length) return null
+  return (
+    <div className="mt-1 flex flex-col gap-0.5">
+      {achadas.map(r => (
+        <span key={r.id} title={r.texto || ''}
+          className={'inline-block self-start px-1.5 py-0.5 rounded border text-[11px] font-semibold ' + (TIPOS_REGRA[r.tipo]?.cor || '')}>
+          {TIPOS_REGRA[r.tipo]?.rotulo || r.tipo}{r.texto ? <span className="font-normal"> — {r.texto}</span> : null}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function TabelaNc({ itens, decidir }) {
+  // Aviso do painel de Regras (11/11/2026): edital não captado de órgão com
+  // regra de captação (não cotar, inadimplente, só exclusivos…).
+  const regrasOrgao = useRegrasOrgao()
+  const abrir = useLinhaDoTempo()
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -507,8 +532,12 @@ function TabelaNc({ itens, decidir }) {
           <th className="text-left px-3 py-2">Fim da proposta</th><th className="text-left px-3 py-2">Conferência</th>
           {decidir && <th className="text-left px-4 py-2">Decisão</th>}</tr></thead>
         <tbody>{itens.map(r => (
-          <tr key={r.numero_controle} className="border-t border-gray-100 align-top">
+          <tr key={r.numero_controle}
+            onClick={r.codigo_checklist ? e => clicouLinha(e, () => abrir({ codigo: r.codigo_checklist })) : undefined}
+            title={r.codigo_checklist ? `Clique para ver a linha do tempo do checklist ${r.codigo_checklist}` : undefined}
+            className={`border-t border-gray-100 align-top ${r.codigo_checklist ? 'cursor-pointer hover:bg-sky-50' : ''}`}>
             <td className="px-4 py-2 min-w-[200px]">{r.orgao}{r.unidade ? <div className="text-xs text-gray-500">{r.unidade}</div> : null}
+              <AvisoRegra regras={regrasOrgao} orgao={{ cnpj: r.cnpj_orgao, orgao: r.orgao, unidade: r.unidade, uf: r.uf }} />
               {r.link && <a href={r.link} target="_blank" rel="noreferrer" className="text-xs inline-flex items-center gap-1 mt-0.5">PNCP <ExternalLink size={11} /></a>}</td>
             <td className="px-3 py-2">{r.uf}</td>
             <td className="px-3 py-2">{r.moleculas}</td>
@@ -613,6 +642,7 @@ function DeParaProdutos({ mudou }) {
 }
 
 export function NaoCaptados({ filtros }) {
+  const regrasOrgao = useRegrasOrgao()
   const [classe, setClasse] = useState('nao_captado')
   const [abertos, setAbertos] = useState(false)
   const [decididos, setDecididos] = useState(false)
@@ -626,9 +656,10 @@ export function NaoCaptados({ filtros }) {
   const c = d?.contagem || {}
   const chip = (on) => `px-3 h-8 rounded-full text-xs font-semibold border ${on ? 'bg-brand-700 text-white border-brand-700' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'}`
   const exportar = () => baixarCsv(`pncp_${classe}.csv`,
-    ['Órgão', 'UF', 'Moléculas', 'Modalidade', 'Publicação', 'Fim da proposta', 'Órgão já cotado', 'Checklist', 'Decisão', 'Link'],
+    ['Órgão', 'UF', 'Moléculas', 'Modalidade', 'Publicação', 'Fim da proposta', 'Órgão já cotado', 'Checklist', 'Decisão', 'Link', 'Regra do órgão'],
     (d?.itens || []).map(r => [r.orgao, r.uf, r.moleculas, r.modalidade, r.data_publicacao, r.encerramento,
-      r.orgao_no_checklist ? 'sim' : 'não', r.codigo_checklist, r.decisao, r.link]))
+      r.orgao_no_checklist ? 'sim' : 'não', r.codigo_checklist, r.decisao, r.link,
+      textoRegra(regrasOrgao, { cnpj: r.cnpj_orgao, orgao: r.orgao, unidade: r.unidade, uf: r.uf })]))
   return (
     <div className="flex flex-col gap-4">
     <DeParaProdutos mudou={carregar} />
@@ -659,6 +690,7 @@ export function NaoCaptados({ filtros }) {
 // ═══ Saldo a vencer ════════════════════════════════════════════════════════
 
 export function SaldoVencer({ filtros }) {
+  const abrir = useLinhaDoTempo()
   const [dias, setDias] = useState(90)
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
@@ -685,7 +717,8 @@ export function SaldoVencer({ filtros }) {
               <th className="text-left px-3 py-2">Produto</th><th className="text-left px-3 py-2">Vence em</th>
               <th className="text-right px-3 py-2">Já faturado</th><th className="text-right px-4 py-2">Saldo</th></tr></thead>
             <tbody>{d.itens.map(r => (
-              <tr key={r.id} className="border-t border-gray-100">
+              <tr key={r.id} onClick={e => clicouLinha(e, () => abrir({ contrato_id: r.id }))} title="Clique para ver a linha do tempo"
+                className="border-t border-gray-100 cursor-pointer hover:bg-sky-50">
                 <td className="px-4 py-2">{r.orgao}</td><td className="px-3 py-2">{r.uf}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{r.contrato}</td><td className="px-3 py-2">{r.produto}</td>
                 <td className="px-3 py-2"><Pill tom={r.dias <= 15 ? 'ruim' : r.dias <= 45 ? 'alerta' : 'neutro'}>{r.dias} dias</Pill>
@@ -736,6 +769,7 @@ function BotaoConferir({ r, feito }) {
 }
 
 export function AndamentoDl({ filtros }) {
+  const abrir = useLinhaDoTempo()
   const [etapa, setEtapa] = useState('')
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
@@ -782,7 +816,8 @@ export function AndamentoDl({ filtros }) {
               <tbody>{d.itens.map(x => {
                 const [tom, rot] = PILL_ETAPA[x.etapa] || ['neutro', x.etapa]
                 return (
-                  <tr key={x.codigo} className="border-t border-gray-100 align-top">
+                  <tr key={x.codigo} onClick={e => clicouLinha(e, () => abrir({ codigo: x.codigo }))} title="Clique para ver a linha do tempo"
+                    className="border-t border-gray-100 align-top cursor-pointer hover:bg-sky-50">
                     <td className="px-4 py-2 min-w-[200px]">{x.cliente}<div className="text-xs text-gray-500">{x.uf} · {x.moleculas}</div></td>
                     <td className="px-3 py-2 whitespace-nowrap">{x.cod_edital || '—'}<div className="text-xs text-gray-500">{x.cod_processo || ''}</div></td>
                     <td className="px-3 py-2 whitespace-nowrap">{fmtDia(x.data_abertura)}<div className="text-xs text-gray-500">há {fmtInt(x.dias_desde_abertura)} dias</div></td>
@@ -824,28 +859,13 @@ function Quando({ x }) {
   return <span>visto em {fmtDia(x.visto_em)}</span>
 }
 
-function LinhaDoTempo({ aba, chave }) {
-  const [l, setL] = useState(null)
-  useEffect(() => { getKpiMudancasItem(aba, chave).then(setL).catch(() => setL([])) }, [aba, chave])
-  if (!l) return <div className="text-xs text-gray-500">Carregando...</div>
-  if (!l.length) return <div className="text-xs text-gray-500">Sem histórico.</div>
-  return (
-    <ol className="text-xs text-gray-700 flex flex-col gap-0.5">
-      {l.map((x, i) => (
-        <li key={i}><b>{fmtDiaHora(x.data_fato || x.data_planilha)}</b> · {x.tipo === 'alterado' ? <>{x.rotulo_campo}: {x.de ?? '(vazio)'} → <b>{x.para ?? '(vazio)'}</b></> : ROTULO_TIPO[x.tipo]}
-          <span className="text-gray-400">{x.data_fato ? ` · ${x.rotulo_fonte}; planilha de ${fmtDia(x.data_planilha)}` : x.visto_desde ? ` · entre ${fmtDia(x.visto_desde)} e ${fmtDia(x.data_planilha)}` : ''}</span></li>
-      ))}
-    </ol>
-  )
-}
-
 export function Mudancas({ filtros }) {
   const [cargas, setCargas] = useState(null)
   const [carga, setCarga] = useState('')
   const [sel, setSel] = useState({})          // {aba, tipo, campo, de_valor, para_valor}
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
-  const [aberto, setAberto] = useState(null)
+  const abrir = useLinhaDoTempo()
   const [modo, setModo] = useState('planilha')   // planilha | periodo (data do fato)
   const [periodo, setPeriodo] = useState({ de: '', ate: '' })
   useEffect(() => { getKpiMudancasCargas().then(setCargas).catch(() => setCargas([])) }, [])
@@ -947,7 +967,8 @@ export function Mudancas({ filtros }) {
                 <th className="text-left px-3 py-2">Produto</th><th className="text-left px-3 py-2">O que mudou</th>
                 <th className="text-left px-4 py-2">Histórico</th></tr></thead>
               <tbody>{d.itens.map((x, i) => (
-                <tr key={`${x.chave}|${x.campo}|${i}`} className="border-t border-gray-100 align-top">
+                <tr key={`${x.chave}|${x.campo}|${i}`} onClick={e => clicouLinha(e, () => abrir({ aba: x.aba, chave: x.chave }))} title="Clique para ver a linha do tempo"
+                  className="border-t border-gray-100 align-top cursor-pointer hover:bg-sky-50">
                   <td className="px-4 py-2 min-w-[190px]">{x.cliente || '—'}<div className="text-xs text-gray-500">{x.uf} · {ROTULO_ABA[x.aba]}</div></td>
                   <td className="px-3 py-2 whitespace-nowrap">{x.codigo || '—'}<div className="text-xs text-gray-500">{x.cod_edital || ''}</div></td>
                   <td className="px-3 py-2 min-w-[180px]">{x.produto || '—'}<div className="text-xs text-gray-500">{x.modalidade || ''}</div></td>
@@ -957,9 +978,8 @@ export function Mudancas({ filtros }) {
                     : <><Pill tom={x.tipo === 'saiu' ? 'alerta' : x.tipo === 'novo' ? 'ok' : 'info'}>{ROTULO_TIPO[x.tipo]}</Pill>
                       <div className="text-xs text-gray-500 mt-1"><Quando x={x} />
                         {x.data_abertura && <> · {x.aba === 'pr' ? 'sessão' : 'abertura'} {fmtDia(x.data_abertura)}</>}</div></>}</td>
-                  <td className="px-4 py-2 min-w-[220px]">{aberto === `${x.aba}|${x.chave}`
-                    ? <LinhaDoTempo aba={x.aba} chave={x.chave} />
-                    : <button type="button" onClick={() => setAberto(`${x.aba}|${x.chave}`)} className="text-xs text-brand-700 underline">ver linha do tempo</button>}</td>
+                  <td className="px-4 py-2 whitespace-nowrap">
+                    <button type="button" onClick={() => abrir({ aba: x.aba, chave: x.chave })} className="text-xs text-brand-700 underline">ver linha do tempo</button></td>
                 </tr>))}
                 {d.itens.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-500">Nenhuma mudança neste filtro.</td></tr>}
               </tbody>

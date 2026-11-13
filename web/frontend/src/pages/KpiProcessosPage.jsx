@@ -5,6 +5,7 @@ import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiOpcoes, getKpiPain
 import { AndamentoDl, BarraFiltros, Dispensas, Mudancas, QualidadeDados, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
 import { useConsultor } from '../hooks/useConsultor'
 import { CAPA_VAZIA, ChecklistLista, Painel, PropostaResumo } from '../components/KpiPainel'
+import { LinhaDoTempoProvider } from '../components/KpiLinhaDoTempo'
 
 /**
  * Processos KPI — fase 1: importação diária da planilha "KPI DE PROCESSOS DIÁRIO".
@@ -148,7 +149,9 @@ export default function KpiProcessosPage() {
   const confTotal = conf ? Object.keys(conf).length : 0
   const confOk = conf ? Object.values(conf).filter(v => JSON.stringify(v.planilha) === JSON.stringify(v.base)).length : 0
 
+  // Linha do tempo (12/11/2026): clicar num item de qualquer aba abre o painel lateral.
   return (
+    <LinhaDoTempoProvider>
     <div className="p-4 md:p-6 flex flex-col gap-5 max-w-6xl">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -368,5 +371,6 @@ export default function KpiProcessosPage() {
       </section>
       </>)}
     </div>
+    </LinhaDoTempoProvider>
   )
 }
