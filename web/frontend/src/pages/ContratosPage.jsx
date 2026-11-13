@@ -843,7 +843,11 @@ function BarraVarreduraTela({ rows, recarregarFlags }) {
         </div>
       )}
 
-      {varredura && !rodando && varredura.resultado && (
+      {/* 13/11/2026: falha da rodada aparecia como "Concluída — undefined alvo(s)". */}
+      {varredura && !rodando && varredura.erro && (
+        <p className="text-[11px] text-red-600 mt-1.5 font-medium">⚠ A varredura falhou: {varredura.erro}</p>
+      )}
+      {varredura && !rodando && varredura.resultado && !varredura.erro && (
         <div className="text-[11px] text-emerald-700 mt-1.5 leading-relaxed">
           {/* ACHADO do PNCP e LINHA da tela são unidades diferentes. Dizer
               "294 com concorrente" ao lado de um KPI que diz "3" fez o Luiz
@@ -854,6 +858,12 @@ function BarraVarreduraTela({ rows, recarregarFlags }) {
             const hist = (r.concorrentes ?? 0) - (r.concorrentes_posteriores ?? 0)
             return (<>
               {r.alvos} alvo(s) consultado(s) · <strong>{r.achados} registro(s)</strong> do PNCP.
+              {r.erros?.length > 0 && (
+                <span className="block mt-0.5 text-red-700 font-medium">
+                  ⚠ {r.erros.length} alvo(s) com erro de busca — não foram consultados de
+                  verdade; rode de novo para eles.
+                </span>
+              )}
               {r.alvos_com_concorrente > 0 && (
                 <span className="block mt-0.5">
                   <strong>{r.alvos_com_concorrente} contrato(s) com concorrente depois do seu</strong>

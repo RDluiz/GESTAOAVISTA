@@ -74,12 +74,37 @@ def _cliente(db=None):
     return PNCPClient()
 
 
+class BuscaAbertosFalhou(RuntimeError):
+    """A busca de editais em aberto NÃO conseguiu olhar (rede/HTTP).
+
+    CRIADO em 13/11/2026: antes um HTTP != 200 ou uma exceção davam `break` e
+    devolviam o que tinha (normalmente nada) — "não consegui olhar" virava
+    "não há disputa aberta" para aquela molécula, sem log no caso do HTTP e
+    sem contar falha no cliente (a válvula de degradação nunca disparava).
+    """
+
+
+def _contar(client, ok: bool) -> None:
+    """Alimenta o contador de degradação do PNCPClient (se o cliente tiver)."""
+    try:
+        (client._registrar_sucesso if ok else client._registrar_falha)()
+    except AttributeError:
+        pass
+
+
 def buscar_abertos(client, keyword: str, ufs: list[str] | None = None,
-                   tam_pagina: int = 50, max_paginas: int = 4) -> list[dict]:
+                   tam_pagina: int = 500, max_paginas: int = 4,
+                   truncados: list | None = None) -> list[dict]:
     """Editais recebendo proposta para uma palavra-chave, em todo o país.
 
     O parâmetro `status` não existe no cliente compartilhado; chamamos a busca
     aqui para não alterar a ferramenta de prospecção.
+
+    13/11/2026: `tam_pagina` 50 -> 500 (o mesmo da Prospecção, validado ao
+    vivo em 28/08: a /api/search/ aceita 1000). Com 50×4 a busca parava em
+    200 editais por molécula EM SILÊNCIO. O teto agora é avisado em
+    `truncados` (lista do chamador) e no log. Falha de rede/HTTP levanta
+    `BuscaAbertosFalhou` — nunca vira "nada aberto".
     """
     achados: list[dict] = []
     for pagina in range(1, max_paginas + 1):
@@ -97,18 +122,36 @@ def buscar_abertos(client, keyword: str, ufs: list[str] | None = None,
             params["ufs"] = list(ufs)
         try:
             resp = client.session.get(SEARCH_URL, params=params, timeout=client.timeout)
-            if resp.status_code != 200:
-                break
-            payload = resp.json()
         except Exception as e:
-            logger.warning("Busca de abertos falhou (%s): %s", keyword, e)
+            _contar(client, False)
+            raise BuscaAbertosFalhou(
+                f"PNCP não respondeu ({keyword}, página {pagina}): {e}") from e
+        if resp.status_code == 204:          # "sem conteúdo" = nada aberto
+            _contar(client, True)
             break
+        if resp.status_code != 200:
+            _contar(client, False)
+            raise BuscaAbertosFalhou(
+                f"PNCP devolveu HTTP {resp.status_code} ({keyword}, página {pagina})")
+        try:
+            payload = resp.json()
+        except ValueError as e:
+            _contar(client, False)
+            raise BuscaAbertosFalhou(f"Resposta ilegível do PNCP ({keyword})") from e
+        _contar(client, True)
         itens = (payload or {}).get("items") or []
         if not itens:
             break
         achados.extend(itens)
         if len(itens) < tam_pagina:
             break
+        if pagina == max_paginas:
+            total = int((payload or {}).get("total") or 0)
+            if total > len(achados):
+                logger.warning("Oportunidades: busca de %s TRUNCADA — %s de %s editais.",
+                               keyword, len(achados), total)
+                if truncados is not None:
+                    truncados.append(keyword)
     return achados
 
 
@@ -603,6 +646,8 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     linhas: dict[tuple, dict] = {}
     brutos = 0
     interrompido = False
+    falhas_busca: list[str] = []
+    truncados: list[str] = []
 
     with _cliente(db) as client:
         for i, m in enumerate(alvos, start=1):
@@ -623,7 +668,15 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 break
             if progresso:
                 progresso(f"Buscando {m}", i, len(alvos))
-            for it in buscar_abertos(client, m, ufs):
+            try:
+                encontrados = buscar_abertos(client, m, ufs, truncados=truncados)
+            except BuscaAbertosFalhou as e:
+                # Não olhou ≠ não existe: registra e segue; a rodada sai como
+                # INCOMPLETA (a tela avisa e a rotina diária tenta de novo).
+                logger.warning("Oportunidades: %s", e)
+                falhas_busca.append(f"{m}: {e}")
+                continue
+            for it in encontrados:
                 controle = str(it.get("numero_controle_pncp") or "")
                 if not controle:
                     continue
@@ -682,6 +735,9 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     r["descartados"] = brutos - len(linhas)
     r["descartados_detalhe"] = descartes
     r["cancelado"] = interrompido
+    r["falhas_busca"] = len(falhas_busca)
+    r["falhas_busca_exemplos"] = falhas_busca[:8]
+    r["moleculas_truncadas"] = truncados[:20]
     return r
 
 

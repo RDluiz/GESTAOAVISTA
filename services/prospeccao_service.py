@@ -398,6 +398,14 @@ def buscar_item_origem(molecula: str, numero_controle: str,
     }
 
 
+def _contar(client, ok: bool) -> None:
+    """Alimenta o contador de degradação do PNCPClient (se o cliente tiver)."""
+    try:
+        (client._registrar_sucesso if ok else client._registrar_falha)()
+    except AttributeError:
+        pass
+
+
 def buscar_em_aberto(client, molecula: str, ufs: list[str] | None,
                      tam_pagina: int = 500, max_paginas: int = 4) -> tuple[list[dict], bool]:
     """Só o que ainda recebe proposta, filtrado pelo próprio PNCP.
@@ -427,16 +435,29 @@ def buscar_em_aberto(client, molecula: str, ufs: list[str] | None,
             # Lista → parâmetro repetido (`ufs=SP&ufs=RJ`). String única
             # separada por vírgula devolve 0 na API (medido em 03/09/2026).
             params["ufs"] = list(ufs)
+        # CORRIGIDO em 13/11/2026: HTTP != 200 ou exceção davam `break` e a
+        # molécula saía com "0 abertos" — sem log no caso do HTTP. Agora
+        # levanta: o `varrer` aborta com o motivo na tela (mesma regra do
+        # CONSERTO 1 da busca completa — falha não vira "nada encontrado").
         try:
             resp = client.session.get("https://pncp.gov.br/api/search/",
                                       params=params, timeout=client.timeout)
-            if resp.status_code != 200:
-                break
-            payload = resp.json() or {}
-            itens = payload.get("items") or []
         except Exception as e:
-            logger.warning("Busca de abertos falhou (%s): %s", molecula, e)
+            _contar(client, False)
+            raise RuntimeError(f"PNCP não respondeu (página {pagina}): {e}") from e
+        if resp.status_code == 204:          # "sem conteúdo" = nada aberto
+            _contar(client, True)
             break
+        if resp.status_code != 200:
+            _contar(client, False)
+            raise RuntimeError(f"PNCP devolveu HTTP {resp.status_code} (página {pagina})")
+        try:
+            payload = resp.json() or {}
+        except ValueError as e:
+            _contar(client, False)
+            raise RuntimeError("resposta ilegível do PNCP") from e
+        _contar(client, True)
+        itens = payload.get("items") or []
         if not itens:
             break
         for it in itens:
@@ -610,6 +631,11 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     abortado = False
     motivo_aborto = ""
     intervalo_canario = max(1, int(reverificar_canario_a_cada or 10))
+    #: Quantas moléculas foram de fato consultadas até o fim (13/11/2026). Sem
+    #: este número um aborto na 1ª molécula de 189 aparecia na tela igual a
+    #: uma varredura completa.
+    feitas = 0
+    parou_em = ""
 
     with _cliente(db) as client:
         for i, mol in enumerate(alvos, start=1):
@@ -690,7 +716,10 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 # Chave por (documento, molécula, órgão): o mesmo edital pode
                 # trazer duas moléculas nossas, e as duas interessam.
                 linhas[(controle, mol, linha["cnpj_orgao"])] = linha
+            feitas = i
 
+        if abortado or interrompido:
+            parou_em = alvos[feitas] if feitas < len(alvos) else ""
         brutos = len(linhas)
         descartes: list = []
         if confere_depois and linhas:
@@ -719,6 +748,8 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
         # motivo — "descartou 1 de 1" sem o quê foi o que escondeu o D1.
         r["descartados_detalhe"] = descartes
     r["moleculas"] = len(alvos)
+    r["moleculas_varridas"] = feitas
+    r["parou_em"] = parou_em
     # O corte da LISTA é diferente do `truncado` (que é o teto de páginas de
     # UMA molécula). Os dois precisam existir separados: um diz "não vi tudo
     # desta molécula", o outro diz "não olhei estas moléculas".

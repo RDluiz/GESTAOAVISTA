@@ -909,7 +909,22 @@ export default function ProspeccaoTab() {
             )}
           </div>
         )}
-        {varredura && !varredura.rodando && varredura.resultado && (
+        {/* 13/11/2026: aborto e erro NÃO podem cair na caixa verde. Antes uma
+            varredura que parava na 1ª de 189 moléculas ("API instável")
+            aparecia como "42 achado(s) · 42 novo(s)" — e cada clique refazia
+            as mesmas primeiras moléculas. */}
+        {varredura && !varredura.rodando && (varredura.abortado || varredura.erro) && (
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium">
+            ⚠ {varredura.mensagem || varredura.erro}
+            {varredura.abortado && varredura.resultado?.achados > 0 && (
+              <span className="block mt-1 font-normal">
+                O que foi achado antes de parar ({varredura.resultado.achados} achado(s)) foi gravado.
+                Rodar de novo recomeça do início da lista.
+              </span>
+            )}
+          </p>
+        )}
+        {varredura && !varredura.rodando && varredura.resultado && !varredura.erro && !varredura.abortado && (
           <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
             {varredura.resultado.cancelado && <strong>Cancelada — </strong>}
             {varredura.resultado.achados} achado(s) · {varredura.resultado.novos} novo(s) ·{' '}

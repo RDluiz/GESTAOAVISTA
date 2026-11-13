@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/prospeccao", tags=["prospeccao"])
 _estado = {"rodando": False, "iniciado_por": "", "mensagem": "", "atual": 0, "total": 0,
            "lista_truncada": False, "moleculas_cortadas": 0, "moleculas_pedidas": 0,
            "resultado": None, "erro": "", "cancelar": False,
-           "truncado": False}
+           "truncado": False, "abortado": False, "motivo_aborto": ""}
 _lock = threading.Lock()
 
 
@@ -288,6 +288,11 @@ def _executar(req: VarrerRequest, ufs_permitidas):
         with _lock:
             _estado["resultado"] = r
             _estado["erro"] = r.get("erro", "") if not r.get("ok") else ""
+            # CORRIGIDO em 13/11/2026: o serviço devolvia `abortado` e o motivo,
+            # mas aqui ninguém lia — o `finally` escrevia "Concluída." e a tela
+            # pintava de verde uma varredura que parou na 1ª de 189 moléculas.
+            _estado["abortado"] = bool(r.get("abortado"))
+            _estado["motivo_aborto"] = str(r.get("motivo_aborto") or "")
             if r.get("ok"):
                 _estado["truncado"] = bool(r.get("truncado"))
                 _estado["lista_truncada"] = bool(r.get("lista_truncada"))
@@ -304,7 +309,16 @@ def _executar(req: VarrerRequest, ufs_permitidas):
             # lia que terminou e concluía que não havia mais nada lá fora,
             # quando 204 moléculas sequer tinham sido consultadas.
             cortadas = int(_estado.get("moleculas_cortadas") or 0)
-            if cortadas:
+            res = _estado.get("resultado") or {}
+            if _estado.get("abortado"):
+                _estado["mensagem"] = (
+                    f"ABORTADA — varreu {int(res.get('moleculas_varridas') or 0)} de "
+                    f"{int(res.get('moleculas') or 0)} moléculas"
+                    + (f" (parou em {res.get('parou_em')})" if res.get("parou_em") else "")
+                    + f". {_estado.get('motivo_aborto') or ''}")
+            elif _estado.get("erro"):
+                _estado["mensagem"] = f"Falhou: {_estado['erro']}"
+            elif cortadas:
                 pedidas = int(_estado.get("moleculas_pedidas") or 0)
                 _estado["mensagem"] = (
                     f"Concluída PARCIALMENTE — varreu {pedidas - cortadas} de {pedidas} "
@@ -332,7 +346,12 @@ def varrer(
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
         _estado.update({"rodando": True, "iniciado_por": str((current_user or {}).get("username") or (current_user or {}).get("nome") or ""), "mensagem": "Montando busca…", "atual": 0,
                         "total": 0, "resultado": None, "erro": "", "cancelar": False,
-                        "truncado": False})
+                        "truncado": False, "abortado": False, "motivo_aborto": "",
+                        # Zerados a cada rodada (13/11/2026): antes só eram
+                        # gravados quando ok — uma rodada que falhava herdava o
+                        # "Concluída PARCIALMENTE" da anterior.
+                        "lista_truncada": False, "moleculas_cortadas": 0,
+                        "moleculas_pedidas": 0})
     threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),
                      daemon=True).start()
     return {"ok": True, "mensagem": "Varredura iniciada."}

@@ -1125,7 +1125,21 @@ class PNCPClient:
                     url, params={"pagina": pagina, "tamanhoPagina": tamanho_p},
                     timeout=self.timeout,
                 )
-                corpo = resp.json() if resp.status_code == 200 else None
+                if resp.status_code == 204:
+                    # CORRIGIDO em 13/11/2026: 204 = "sem conteúdo", resposta
+                    # VÁLIDA do PNCP (não é falha de rede). A API respondeu,
+                    # então zera o contador de degradação.
+                    self._registrar_sucesso()
+                    return [], -1
+                if resp.status_code >= 500 or resp.status_code in (403, 429):
+                    # Servidor caindo/recusando (já após o Retry da sessão):
+                    # ESTA é a falha que deve pesar na degradação.
+                    self._registrar_falha()
+                    corpo = None
+                else:
+                    corpo = resp.json() if resp.status_code == 200 else None
+                    if corpo is not None:
+                        self._registrar_sucesso()
             except (requests.RequestException, ValueError):
                 self._registrar_falha()
                 corpo = None
@@ -1165,8 +1179,20 @@ class PNCPClient:
             # de coleção com 400, não com página vazia. Não é erro.
             if resp.status_code == 400:
                 return [], 0
+            # CORRIGIDO em 13/11/2026: HTTP 204 = compra SEM ata (a maioria
+            # dos editais — na base, 4 de 897 têm vigência). Antes caía no
+            # `!= 200` abaixo e contava como FALHA DE REDE: com 5 editais sem
+            # ata o cliente ficava "degradado", a Prospecção abortava na 1ª
+            # ou 2ª molécula com "API instável" e a tela mostrava "Concluída".
+            # Cada clique refazia as mesmas primeiras moléculas da lista.
+            if resp.status_code == 204:
+                self._registrar_sucesso()
+                return [], 0
             if resp.status_code != 200:
-                self._registrar_falha()
+                # Só servidor caindo/recusando pesa na degradação; um 404 de
+                # compra sem ata publicada não é instabilidade da API.
+                if resp.status_code >= 500 or resp.status_code in (403, 429):
+                    self._registrar_falha()
                 return None, 0
             self._registrar_sucesso()
             try:
@@ -1261,11 +1287,21 @@ class PNCPClient:
         try:
             resp = self.session.get(url, timeout=self.timeout)
             if resp.status_code != 200:
+                # 204 = item sem resultado homologado publicado (resposta
+                # válida, ver docs/RELATORIO_FASE0_FONTES_EXTERNAS.md). Só
+                # servidor caindo/recusando pesa na degradação (13/11/2026).
+                if resp.status_code >= 500 or resp.status_code in (403, 429):
+                    self._registrar_falha()
+                else:
+                    self._registrar_sucesso()
                 return []
             corpo = resp.json()
         except (requests.RequestException, ValueError):
             self._registrar_falha()
             return []
+        # CORRIGIDO em 13/11/2026: sucesso aqui não zerava o contador — falhas
+        # esparsas se somavam ao longo da molécula como se fossem seguidas.
+        self._registrar_sucesso()
         if isinstance(corpo, list):
             return corpo
         if isinstance(corpo, dict):

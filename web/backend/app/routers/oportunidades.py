@@ -152,7 +152,10 @@ def _executar(req: VarrerRequest, ufs_permitidas, marcar_dia: str = "", backend=
                        limite_moleculas=req.limite_moleculas,
                        confirmar_itens=req.confirmar_itens, progresso=progresso,
                        cancelado=_pediu_cancelar, fonte=req.fonte)
-        completou = bool(r.get("ok")) and not r.get("cancelado")
+        # 13/11/2026: molécula que o PNCP não deixou consultar também torna a
+        # rodada incompleta — a rotina diária não marca o dia e tenta de novo.
+        completou = (bool(r.get("ok")) and not r.get("cancelado")
+                     and not int(r.get("falhas_busca") or 0))
         with _lock:
             _estado["resultado"] = r
             _estado["erro"] = r.get("erro", "") if not r.get("ok") else ""
@@ -179,6 +182,10 @@ def _executar(req: VarrerRequest, ufs_permitidas, marcar_dia: str = "", backend=
             cortadas = int(_estado.get("moleculas_cortadas") or 0)
             if _estado.get("erro"):
                 _estado["mensagem"] = "NÃO concluída — a varredura falhou."
+            elif int((_estado.get("resultado") or {}).get("falhas_busca") or 0):
+                n = int(_estado["resultado"]["falhas_busca"])
+                _estado["mensagem"] = (f"Concluída PARCIALMENTE — {n} molécula(s) não "
+                                       f"puderam ser consultadas (o PNCP falhou).")
             elif not _estado.get("completou", True):
                 _estado["mensagem"] = ("Concluída PARCIALMENTE — a rodada foi "
                                        "interrompida. O acervo anterior foi preservado.")

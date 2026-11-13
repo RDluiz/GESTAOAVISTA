@@ -407,7 +407,19 @@ def _executar_varredura(req: VarrerRequest, ufs_permitidas):
     finally:
         with _lock:
             _estado["rodando"] = False
-            _estado["mensagem"] = "Concluída."
+            # 13/11/2026: era "Concluída." até quando a rodada falhou (canário,
+            # cliente indisponível) ou alvos deram erro de busca.
+            res = _estado.get("resultado") or {}
+            n_erros = len(res.get("erros") or [])
+            if _estado.get("erro"):
+                _estado["mensagem"] = f"Falhou: {_estado['erro']}"
+            elif res.get("cancelado"):
+                _estado["mensagem"] = "Cancelada — o que já foi achado foi gravado."
+            elif n_erros:
+                _estado["mensagem"] = (f"Concluída com {n_erros} alvo(s) com erro de busca "
+                                       f"— esses não foram consultados de verdade.")
+            else:
+                _estado["mensagem"] = "Concluída."
 
 
 @router.post("/varrer")

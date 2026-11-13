@@ -501,7 +501,14 @@ export default function OportunidadesTab() {
             </div>
           </div>
         )}
-        {varredura && !varredura.rodando && varredura.resultado && (
+        {/* 13/11/2026: erro da rodada (canário, cliente indisponível) aparecia
+            como "undefined disputa(s)" na linha verde. */}
+        {varredura && !varredura.rodando && varredura.erro && (
+          <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium">
+            ⚠ A varredura falhou: {varredura.erro}
+          </p>
+        )}
+        {varredura && !varredura.rodando && varredura.resultado && !varredura.erro && (
           <p className="text-xs text-emerald-700">
             {varredura.resultado.achados} disputa(s) aberta(s) em {varredura.resultado.moleculas} moléculas
             {varredura.resultado.novas ? ` · ${varredura.resultado.novas} nova(s)` : ''}.
@@ -512,6 +519,24 @@ export default function OportunidadesTab() {
               <span className="block mt-1 text-red-700 font-medium">
                 ⚠ A rodada foi INTERROMPIDA antes do fim — o que está na tela é parcial,
                 e o acervo anterior foi preservado de propósito. Rode de novo.
+              </span>
+            )}
+            {varredura.resultado.falhas_busca > 0 && (
+              <span className="block mt-1 text-red-700 font-medium">
+                ⚠ {varredura.resultado.falhas_busca} molécula(s) NÃO puderam ser consultadas
+                (o PNCP falhou) — para elas, "nada aberto" não quer dizer que não há disputa.
+                Rode de novo.
+                {varredura.resultado.falhas_busca_exemplos?.length > 0 && (
+                  <span className="block text-[11px] font-normal opacity-90 mt-0.5">
+                    {varredura.resultado.falhas_busca_exemplos.join(' · ')}
+                  </span>
+                )}
+              </span>
+            )}
+            {varredura.resultado.moleculas_truncadas?.length > 0 && (
+              <span className="block mt-1 text-amber-700">
+                ⚠ Teto de resultados atingido em: {varredura.resultado.moleculas_truncadas.join(' · ')}
+                {' '}— parte dos editais dessas moléculas não foi baixada.
               </span>
             )}
             {varredura.resultado.lista_truncada && (
