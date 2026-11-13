@@ -5,12 +5,15 @@
  * Aqui é o contrário: parte do princípio ativo e varre o país, então aparece
  * também o órgão onde ainda não vendemos — que é onde está a venda nova.
  */
+import { useRegrasOrgao } from '../hooks/useRegrasOrgao'
+import { textoRegra } from '../utils/regras'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Radar, RefreshCw, AlertTriangle, Search, ExternalLink, Check, Zap, Building2,
   Upload, ListChecks, StopCircle,
 } from 'lucide-react'
 import api from '../api/client'
+import { urlFichaMolecula } from '../api/moleculas'
 import DataTable from './DataTable'
 import EsferaFiltro, { TODAS_ESFERAS, paramEsferas } from './EsferaFiltro'
 import { fmtDataPncp, diasAte } from '../utils/pncp'
@@ -26,7 +29,7 @@ const FONTES_VARREDURA = [
 ]
 
 const COLS = [
-  'PRAZO', 'ENCERRA', 'RELACAO', 'PRINCIPIO_ATIVO', 'ORGAO', 'UF',
+  'PRAZO', 'ENCERRA', 'RELACAO', 'PRINCIPIO_ATIVO', 'ORGAO', 'REGRA', 'UF',
   'MODALIDADE', 'OBJETO', 'MUNICIPIO', 'PUBLICADO', 'NUMERO_CONTROLE',
 ]
 
@@ -212,6 +215,7 @@ export default function OportunidadesTab() {
     api.post('/oportunidades/marcar_lidas', { ids: null }).then(carregar).catch(() => {})
   }
 
+  const regrasOrgao = useRegrasOrgao()
   const linhas = useMemo(() => itens.map(o => {
     const d = diasAte(o.encerramento_proposta)
     return {
@@ -223,6 +227,8 @@ export default function OportunidadesTab() {
              : o.ja_cliente ? '• já é cliente' : 'novo órgão',
       PRINCIPIO_ATIVO: o.principio_ativo,
       ORGAO: o.orgao || o.unidade,
+      // Aviso do painel de Regras (11/11/2026): órgão inadimplente, só exclusivos…
+      REGRA: textoRegra(regrasOrgao, { cnpj: o.cnpj_orgao, orgao: o.orgao, unidade: o.unidade, uf: o.uf }),
       UF: o.uf,
       MODALIDADE: o.modalidade,
       OBJETO: o.objeto,
@@ -233,7 +239,10 @@ export default function OportunidadesTab() {
       _dias: d,
       _rel: o.ja_fornecemos ? 2 : o.ja_cliente ? 1 : 0,
     }
-  }), [itens])
+  }), [itens, regrasOrgao])
+  // Chip "Órgão com regra" (11/11/2026): filtra a lista pelos editais avisados.
+  const [soComRegra, setSoComRegra] = useState(false)
+  const linhasComRegra = useMemo(() => linhas.filter(l => l.REGRA), [linhas])
 
   const pct = varredura?.total ? Math.round((varredura.atual / varredura.total) * 100) : 0
   const cards = [
@@ -564,12 +573,17 @@ export default function OportunidadesTab() {
           </div>
           <DataTable
             ordemInicial={{ col: 'PUBLICADO', dir: 'desc' }}  // regra do Luiz (30/10/2026): mais novo primeiro
-            rows={linhas}
+            rows={soComRegra ? linhasComRegra : linhas}
+            chips={linhasComRegra.length ? [{ key: 'regra', rot: 'Órgão com regra', qtd: linhasComRegra.length,
+              dica: 'Editais de órgãos que têm regra no painel de Regras (não cotar, inadimplente, só exclusivos…)' }] : null}
+            chipAtivo={soComRegra ? 'regra' : ''}
+            onChip={k => setSoComRegra(k === 'regra')}
             columns={COLS}
             pageSize={50}
             exportNome="oportunidades_abertas"
             exportPdf
             onRowClick={row => row._link && window.open(row._link, '_blank', 'noopener')}
+            cellLinks={{ PRINCIPIO_ATIVO: { href: row => urlFichaMolecula(row.PRINCIPIO_ATIVO), title: 'Abrir a ficha da molécula numa aba nova' } }}
             getRowClass={row => row._rel === 2 ? 'bg-emerald-50'
                               : row._dias !== null && row._dias <= 3 ? 'bg-amber-50' : ''}
           />

@@ -30,6 +30,7 @@ esperar a API.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -228,6 +229,7 @@ STATUS_ABERTO = "ABERTO"               # 🔵 proposta em aberto — dá para di
 STATUS_NOSSO = "NOSSO"                 # 🟢 o contrato novo ficou conosco
 STATUS_CONCORRENTE = "CONCORRENTE"     # 🔴 o contrato novo ficou com outro
 STATUS_INDEFINIDO = "INDEFINIDO"       # 🟡 achado sem fornecedor divulgado ainda
+STATUS_SEM_VENCEDOR = "SEM_VENCEDOR"   # 🟠 proposta encerrada e item fracassado/deserto/anulado — ninguém venceu; relançamento provável
 STATUS_SEM_REGISTRO = "SEM_REGISTRO"   # 🟡 varrido e nada encontrado
 STATUS_SEM_ITENS = "SEM_ITENS"         # ⚪ achado sem itens legíveis no PNCP
 #: Achado cuja lista de produtos não pôde ser lida: o documento existe, mas
@@ -239,8 +241,12 @@ STATUS_SEM_ITENS = "SEM_ITENS"         # ⚪ achado sem itens legíveis no PNCP
 #: em que ainda dá para agir — as outras são diagnóstico do que já aconteceu.
 #: SEM_ITENS fica depois de SEM_REGISTRO: é um registro de varredura, não um
 #: achado — o olho nunca deve trocar um dado real por ele.
-PESO_STATUS = {STATUS_ABERTO: 0, STATUS_CONCORRENTE: 1, STATUS_INDEFINIDO: 2,
-               STATUS_NOSSO: 3, STATUS_SEM_REGISTRO: 4, STATUS_SEM_ITENS: 5}
+#: ADICIONADO em 09/11/2026: SEM_VENCEDOR entra antes de INDEFINIDO — é um
+#: desfecho conhecido (ninguém levou) e acionável (o órgão vai relançar),
+#: enquanto INDEFINIDO é só "ainda não sabemos".
+PESO_STATUS = {STATUS_ABERTO: 0, STATUS_CONCORRENTE: 1, STATUS_SEM_VENCEDOR: 2,
+               STATUS_INDEFINIDO: 3, STATUS_NOSSO: 4, STATUS_SEM_REGISTRO: 5,
+               STATUS_SEM_ITENS: 6}
 
 
 def proposta_aberta(encerramento: str) -> bool:
@@ -582,6 +588,118 @@ def classificar_fornecedor(nome: str, tokens: tuple[str, ...] | None = None,
         return STATUS_CONCORRENTE if raiz else STATUS_INDEFINIDO
     alvos = tokens if tokens is not None else tokens_nossos()
     return STATUS_NOSSO if any(t in n for t in alvos) else STATUS_CONCORRENTE
+
+
+#: Situações do ITEM no PNCP em que ninguém venceu (`situacaoCompraItemNome`,
+#: comparadas depois de `_norm`). Medido no dados.db em 09/11/2026: das 4.443
+#: linhas INDEFINIDO com proposta encerrada, 1.136 Fracassado + 727 Deserto +
+#: 96 Anulado/Revogado/Cancelado = 1.959 (44%) — não era "vencedor não
+#: divulgado", era "ninguém venceu". "Homologado" sem resultado e
+#: "Em andamento" continuam INDEFINIDO: ainda pode sair vencedor.
+SITUACOES_SEM_VENCEDOR = frozenset({"FRACASSADO", "DESERTO", "ANULADO/REVOGADO/CANCELADO"})
+
+
+def status_do_item(encerramento: str, fornecedor: str, cnpj_fornecedor: str,
+                   situacao_item: str, tokens: tuple[str, ...] | None = None,
+                   raizes: tuple[str, ...] | None = None) -> str:
+    """Status de UM item do PNCP para o cruzamento (ADICIONADO em 09/11/2026).
+
+    Ordem das regras, cada uma vencendo as seguintes:
+      1. proposta ainda aberta → ABERTO (dá para disputar);
+      2. fornecedor declarado (nome ou CNPJ) → NOSSO/CONCORRENTE pela
+         `classificar_fornecedor` — manda mesmo que a situação diga
+         "Fracassado" (lote parcial ou dado inconsistente da fonte);
+      3. sem fornecedor e situação terminal → SEM_VENCEDOR;
+      4. o resto → INDEFINIDO.
+    """
+    if proposta_aberta(encerramento):
+        return STATUS_ABERTO
+    tem_fornecedor = bool(str(fornecedor or "").strip()) or bool(_so_digitos(cnpj_fornecedor))
+    if not tem_fornecedor and _norm(situacao_item) in SITUACOES_SEM_VENCEDOR:
+        return STATUS_SEM_VENCEDOR
+    return classificar_fornecedor(fornecedor, tokens, cnpj_fornecedor, raizes)
+
+
+def backfill_situacao_item(conn, aplicar: bool = False) -> dict:
+    """Preenche `situacao_item` nas linhas já gravadas e promove INDEFINIDO →
+    SEM_VENCEDOR quando o cache de itens diz que ninguém venceu.
+    ADICIONADO em 09/11/2026 (plano status-sem-vencedor, Tarefa 4).
+
+    OFFLINE: lê só `pncp_itens_cache` (zero requisição ao PNCP). Regras:
+      · `situacao_item` é gravado em TODA linha cujo item existe no cache;
+      · `status` só muda quando a linha está INDEFINIDO — nunca rebaixa
+        NOSSO/CONCORRENTE/ABERTO/SEM_ITENS/SEM_REGISTRO;
+      · a decisão é a MESMA da varredura (`status_do_item`), não uma régua
+        paralela;
+      · nenhum DELETE; `visto`, `primeira_vez_em` e `data_varredura` ficam;
+      · `aplicar=False` só relata (mesmo relatório do modo real).
+    Devolve {linhas_lidas, com_item_no_cache, sem_item_no_cache,
+    situacao_gravada, status_para_sem_vencedor, por_situacao}.
+    """
+    rel = {"linhas_lidas": 0, "com_item_no_cache": 0, "sem_item_no_cache": 0,
+           "sem_item_por_status": {}, "situacao_gravada": 0,
+           "status_para_sem_vencedor": 0, "por_situacao": {}}
+    # Rodado antes do backend subir, o banco ainda não passou pelo ALTER do
+    # DatabaseManager — mesma coluna, mesmo DEFAULT, só que daqui. Em
+    # simulação NADA é gravado, nem esquema (revisão de 10/11/2026).
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(pncp_cruzamentos)")]
+    tem_coluna = "situacao_item" in cols
+    if not tem_coluna and aplicar:
+        conn.execute("ALTER TABLE pncp_cruzamentos ADD COLUMN situacao_item TEXT DEFAULT ''")
+        conn.commit()
+        tem_coluna = True
+    col_sit = "COALESCE(situacao_item,'')" if tem_coluna else "''"
+    linhas = conn.execute(
+        "SELECT id, numero_controle_pncp, numero_item, status, fornecedor, "
+        f"cnpj_fornecedor, encerramento_proposta, {col_sit} "
+        "FROM pncp_cruzamentos WHERE COALESCE(numero_controle_pncp,'') <> '' "
+        "ORDER BY numero_controle_pncp").fetchall()
+    # `pncp_itens_cache` não tem índice em numero_controle_pncp e o JSON vem
+    # ANTES dela na linha: uma consulta por contratação varreria a tabela
+    # (e seus blobs) milhares de vezes. Uma passada só monta ncp → rowid;
+    # depois cada JSON é lido pelo rowid. Com duplicata fica a mais recente.
+    rowid_por_ncp = {}
+    for rid, ncp in conn.execute("SELECT rowid, numero_controle_pncp FROM pncp_itens_cache "
+                                 "WHERE COALESCE(numero_controle_pncp,'') <> '' ORDER BY rowid"):
+        rowid_por_ncp[ncp] = rid
+    tokens, raizes = tokens_nossos(), raizes_nossas()
+    pendentes, ncp_atual, itens_por_num = [], None, {}
+    for (id_, ncp, num, status, forn, cnpj, encerr, sit_atual) in linhas:
+        rel["linhas_lidas"] += 1
+        if ncp != ncp_atual:
+            ncp_atual, itens_por_num = ncp, {}
+            rid = rowid_por_ncp.get(ncp)
+            r = conn.execute("SELECT itens FROM pncp_itens_cache WHERE rowid=?",
+                             (rid,)).fetchone() if rid is not None else None
+            try:
+                lista = json.loads(desempacotar_itens(r[0]) or "[]") if r else []
+            except (TypeError, ValueError):
+                lista = []
+            if isinstance(lista, list):
+                itens_por_num = {str(i.get("numeroItem")): i for i in lista if isinstance(i, dict)}
+        item = itens_por_num.get(str(num))
+        if item is None:
+            rel["sem_item_no_cache"] += 1
+            rel["sem_item_por_status"][status] = rel["sem_item_por_status"].get(status, 0) + 1
+            continue
+        rel["com_item_no_cache"] += 1
+        sit = str(item.get("situacaoCompraItemNome") or "").strip()[:60]
+        rel["por_situacao"][sit] = rel["por_situacao"].get(sit, 0) + 1
+        novo_status = status
+        if status == STATUS_INDEFINIDO:
+            novo_status = status_do_item(encerr, forn, cnpj, sit, tokens, raizes)
+            if novo_status != STATUS_SEM_VENCEDOR:
+                novo_status = status  # só promove; nunca troca para outro
+        if sit != sit_atual or novo_status != status:
+            rel["situacao_gravada"] += int(sit != sit_atual)
+            rel["status_para_sem_vencedor"] += int(novo_status != status)
+            pendentes.append((sit, novo_status, id_))
+    if aplicar and pendentes:
+        for i in range(0, len(pendentes), 500):
+            conn.executemany("UPDATE pncp_cruzamentos SET situacao_item=?, status=? WHERE id=?",
+                             pendentes[i:i + 500])
+            conn.commit()
+    return rel
 
 
 def chave_alvo(cnpj, principio_ativo) -> str:
@@ -1350,7 +1468,7 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                 "preco_estimado": 0.0,
                 "fornecedor": (detalhe or {}).get("nomeRazaoSocialFornecedor") or "",
                 "cnpj_fornecedor": (detalhe or {}).get("niFornecedor") or "",
-                "qtd_homologada": 0.0, "preco_homologado": 0.0,
+                "qtd_homologada": 0.0, "preco_homologado": 0.0, "situacao_item": "",
                 "valor_homologado": _num((detalhe or {}).get("valorGlobal")
                                          or (detalhe or {}).get("valorInicial")),
                 "contratacao_origem": (detalhe or {}).get("numeroControlePncpCompra") or "",
@@ -1432,7 +1550,7 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
             return pos, [{
                 "numero_item": "", "descricao": "", "quantidade": 0.0,
                 "preco_estimado": 0.0, "fornecedor": "", "cnpj_fornecedor": "",
-                "qtd_homologada": 0.0, "preco_homologado": 0.0,
+                "qtd_homologada": 0.0, "preco_homologado": 0.0, "situacao_item": "",
                 "valor_homologado": 0.0, "contratacao_origem": "",
                 "abertura_proposta": abertura, "encerramento_proposta": encerramento,
                 "sem_itens": 1,
@@ -1465,6 +1583,9 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                 "preco_homologado": _num(venc.get("valorUnitarioHomologado")),
                 "valor_homologado": _num(venc.get("valorTotalHomologado")),
                 "contratacao_origem": "",
+                # 09/11/2026: situação do item ("Fracassado", "Deserto",
+                # "Em andamento"...) — decide SEM_VENCEDOR em `status_do_item`.
+                "situacao_item": str(p.get("situacaoCompraItemNome") or "").strip(),
                 "_faixa": faixa or "atual",
             })
         return pos, saida
@@ -1648,6 +1769,83 @@ def preencher_numero_controle_do_cache(conn, aplicar: bool = False) -> dict:
     }
 
 
+# ── cache de itens comprimido (10/11/2026) ─────────────────────────────────
+# Medido: pncp_itens_cache = 538 MB, 46% do banco; o JSON repete o nome dos 15
+# campos em cada um do ~1 milhão de itens, e zlib nível 6 leva uma amostra de
+# 17,5 MB a 1,6 MB (9%). A coluna `itens` passa a guardar BLOB zlib; linha
+# antiga em TEXTO continua legível (as duas formas convivem — o acervo é
+# convertido por `comprimir_cache_itens`, via EMAGRECER_BANCO.bat).
+# TODA leitura da coluna passa por `desempacotar_itens`: SQL com `json_each`
+# ou `json_array_length` sobre `itens` NÃO enxerga linha comprimida.
+import zlib as _zlib
+
+
+def empacotar_itens(texto: str) -> bytes:
+    """JSON (texto) → BLOB zlib, como fica gravado na coluna `itens`."""
+    return _zlib.compress((texto or "").encode("utf-8"), 6)
+
+
+def desempacotar_itens(valor) -> str:
+    """Coluna `itens` → JSON em texto. Aceita BLOB (novo), texto (acervo
+    antigo) e None. Nunca levanta: BLOB ilegível vira ''."""
+    if valor is None:
+        return ""
+    if isinstance(valor, str):
+        return valor
+    try:
+        return _zlib.decompress(bytes(valor)).decode("utf-8")
+    except Exception:
+        return ""
+
+
+def comprimir_cache_itens(conn, aplicar: bool = False, lote: int = 300) -> dict:
+    """Converte para BLOB zlib as linhas do cache ainda em texto.
+
+    Conteúdo preservado byte a byte (inclusive o que não é JSON); só muda a
+    forma de guardar. Idempotente. `aplicar=False` só conta. Depois de
+    aplicar é preciso VACUUM para o arquivo diminuir (o .bat faz).
+    Devolve {linhas, a_comprimir, comprimidas, itens_antes, itens_depois,
+    bytes_antes, bytes_depois}.
+    """
+    def contar_itens():
+        total = 0
+        for (v,) in conn.execute("SELECT itens FROM pncp_itens_cache"):
+            try:
+                lista = json.loads(desempacotar_itens(v) or "null")
+            except (TypeError, ValueError):
+                continue
+            total += len(lista) if isinstance(lista, list) else 0
+        return total
+
+    rel = {"linhas": 0, "a_comprimir": 0, "comprimidas": 0, "itens_antes": contar_itens(),
+           "itens_depois": 0, "bytes_antes": 0, "bytes_depois": 0}
+    rowids = []
+    for rid, tipo, tam in conn.execute(
+            "SELECT rowid, typeof(itens), COALESCE(length(itens),0) FROM pncp_itens_cache"):
+        rel["linhas"] += 1
+        rel["bytes_antes"] += tam
+        if tipo == "text":
+            rowids.append(rid)
+        else:
+            rel["bytes_depois"] += tam
+    rel["a_comprimir"] = len(rowids)
+    for i in range(0, len(rowids), lote):
+        bloco = rowids[i:i + lote]
+        novos = []
+        for rid, texto in conn.execute(
+                f"SELECT rowid, itens FROM pncp_itens_cache WHERE rowid IN ({','.join('?' * len(bloco))})",
+                bloco):
+            pacote = empacotar_itens(texto)
+            rel["bytes_depois"] += len(pacote)
+            novos.append((pacote, rid))
+        if aplicar and novos:
+            conn.executemany("UPDATE pncp_itens_cache SET itens=? WHERE rowid=?", novos)
+            conn.commit()
+            rel["comprimidas"] += len(novos)
+    rel["itens_depois"] = contar_itens()
+    return rel
+
+
 def _ler_cache_itens(db, chave: str):
     """Linha do cache de itens, ou None. Nunca levanta."""
     try:
@@ -1660,7 +1858,9 @@ def _ler_cache_itens(db, chave: str):
                 "FROM pncp_itens_cache WHERE chave=?", (chave,)).fetchone()
             if not linha:
                 return None
-            return {"itens": linha[0], "coletado_em": linha[1],
+            # 10/11/2026: a coluna pode estar comprimida — quem chama recebe
+            # sempre o JSON em texto, como antes.
+            return {"itens": desempacotar_itens(linha[0]), "coletado_em": linha[1],
                     "encerramento_proposta": linha[2],
                     "suspeita_truncagem": bool(linha[3]),
                     "numero_controle_pncp": linha[4]}
@@ -1721,8 +1921,8 @@ def _gravar_cache_itens(db, chave: str, itens: list, encerramento: str = "",
                 "encerramento_proposta=excluded.encerramento_proposta, "
                 "numero_controle_pncp=excluded.numero_controle_pncp, "
                 "suspeita_truncagem=excluded.suspeita_truncagem",
-                (chave, json.dumps(enxugar_itens(itens), ensure_ascii=False,
-                                   separators=(",", ":")),
+                (chave, empacotar_itens(json.dumps(enxugar_itens(itens), ensure_ascii=False,
+                                                   separators=(",", ":"))),
                  str(encerramento or "")[:10], str(numero_controle or ""),
                  1 if suspeita_truncagem else 0))
             conn.commit()
@@ -1874,13 +2074,24 @@ def marcar_suspeitas_no_teto(db, teto: int) -> int:
     """
     conn = db.get_connection()
     try:
-        cur = conn.execute(
-            "UPDATE pncp_itens_cache SET suspeita_truncagem = 1 "
-            "WHERE suspeita_truncagem = 0 AND length(itens) > 2 AND "
-            "(SELECT COUNT(*) FROM json_each(pncp_itens_cache.itens)) = ?",
-            (int(teto),))
+        # ALTERADO em 10/11/2026: a contagem era `json_each` em SQL, que não
+        # lê a coluna comprimida. Conta em Python, mesma regra: EXATAMENTE
+        # `teto` itens, só linha ainda não marcada.
+        alvo = []
+        for rid, valor in conn.execute(
+                "SELECT rowid, itens FROM pncp_itens_cache "
+                "WHERE COALESCE(suspeita_truncagem, 0) = 0"):
+            try:
+                lista = json.loads(desempacotar_itens(valor) or "null")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(lista, list) and len(lista) == int(teto):
+                alvo.append((rid,))
+        if alvo:
+            conn.executemany(
+                "UPDATE pncp_itens_cache SET suspeita_truncagem = 1 WHERE rowid = ?", alvo)
         conn.commit()
-        return cur.rowcount
+        return len(alvo)
     finally:
         conn.close()
 
@@ -2347,14 +2558,18 @@ def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
         "cnpj_fornecedor": _formatar_cnpj(item.get("cnpj_fornecedor")),
         "abertura_proposta": item.get("abertura_proposta") or "",
         "encerramento_proposta": item.get("encerramento_proposta") or "",
+        # 09/11/2026: situação do item no PNCP, gravada para a tela e para
+        # o backfill (scripts/backfill_situacao_item.py).
+        "situacao_item": str(item.get("situacao_item") or "")[:60],
         # Proposta ainda aberta vence a classificação por fornecedor: mesmo que
         # alguém já tenha vencido outro lote, aqui ainda dá para disputar.
         # Sem itens legíveis não há o que classificar — é SEM_ITENS, não um
         # achado com vencedor desconhecido.
+        # 09/11/2026: a decisão saiu para `status_do_item` (ganhou SEM_VENCEDOR).
         "status": (STATUS_SEM_ITENS if sem_itens
-                   else (STATUS_ABERTO if proposta_aberta(item.get("encerramento_proposta"))
-                         else classificar_fornecedor(fornecedor, tokens,
-                                                     item.get("cnpj_fornecedor"), raizes))),
+                   else status_do_item(item.get("encerramento_proposta"), fornecedor,
+                                       item.get("cnpj_fornecedor"),
+                                       item.get("situacao_item"), tokens, raizes)),
         "qtd_solicitada": float(item.get("quantidade") or 0),
         "qtd_homologada": float(item.get("qtd_homologada") or 0),
         "preco_unitario": float(item.get("preco_estimado") or 0),
@@ -2774,6 +2989,8 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
         "numero_controle_pncp",
         # T4.2: faixa do matcher da §2.5 ('atual' | 'nova' | 'relacionada').
         "faixa",
+        # 09/11/2026: situação do item (SEM_VENCEDOR).
+        "situacao_item",
     ]
     chave = ("cnpj_orgao", "principio_ativo", "numero_controle", "numero_item")
     colunas_ins = colunas + ["visto"]
@@ -3098,6 +3315,10 @@ def _resumo_item(r: dict) -> dict:
         "modalidade": r.get("modalidade") or "",
         "link": r.get("link") or "",
         "numero_controle": r.get("numero_controle") or "",
+        # Vencedores e preços (08/11/2026): compra vinda de outra fonte que não o PNCP.
+        "fonte": r.get("fonte_externa") or "PNCP",
+        "marca": r.get("marca") or "",
+        "orgao": (r.get("orgao_pncp") or "")[:120],
     }
 
 
@@ -3113,18 +3334,26 @@ def _versao_dados(db) -> tuple:
     """Assinatura barata do estado da tabela — para saber se o cache venceu."""
     conn = db.get_connection()
     try:
-        return tuple(conn.execute(
+        base = tuple(conn.execute(
             "SELECT COUNT(*), COALESCE(MAX(data_varredura),''), "
             "COALESCE(SUM(visto),0) FROM pncp_cruzamentos").fetchone())
     except Exception:
-        return (0, "", 0)
+        base = (0, "", 0)
     finally:
         conn.close()
+    # As flags também usam "Vencedores e preços" (dp_licitacao_itens).
+    try:
+        from services.dados_publicos import contratos_mercado
+        return base + contratos_mercado.versao(db)
+    except Exception:
+        return base
 
 
 def invalidar_cache_flags() -> None:
     with _lock_flags:
         _cache_flags.clear()
+        _cache_flags_json.clear()
+        _cache_flags_gzip.clear()
 
 
 def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None) -> dict:
@@ -3139,6 +3368,141 @@ def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None) -> dict:
     with _lock_flags:
         _cache_flags[chave] = (versao, flags)
     return flags
+
+
+# ── olhos leves (10/11/2026, otimizado em 12/11/2026) ─────────────────────────
+# Otimização para conexões remotas / Port Forwarding:
+# O "olho" da listagem de contratos só precisa dos campos de status, datas e tooltip.
+# Campos pesados (como `objeto` longo, `link`, `numero_controle`, `itens`, `historico`)
+# são omitidos da listagem (reduzindo de 19 MB para 4.1 MB raw / ~500 KB gzipped) e
+# devolvidos sob demanda pelo endpoint `/flags/detalhe` quando o usuário clica num contrato.
+CAMPOS_LEVES_FLAG = (
+    "status", "apresentacao_divergente", "fornecedor", "cnpj_fornecedor", "data_referencia",
+    "descricao_item", "nivel_casamento", "encerramento_proposta",
+    "aberto_inferido", "situacao_item", "achados", "ultimo_fornecedor",
+    "ultimo_data", "ultimo_status", "ultimo_descricao", "ultimo_preco",
+    "data_varredura",
+)
+_cache_flags_json: dict = {}
+_cache_flags_gzip: dict = {}
+
+
+def flags_leves(flags: dict) -> dict:
+    """Cópia enxuta das flags para a listagem da tabela e chips.
+    Omite campos pesados (objeto longo, link, itens, historico) que só o cartão detalhado usa."""
+    saida = {}
+    for chave, f in flags.items():
+        leve = {}
+        for k in CAMPOS_LEVES_FLAG:
+            v = f.get(k)
+            if v not in (None, "", False, 0, 0.0):
+                leve[k] = v
+        if f.get("status"):
+            leve["status"] = f["status"]
+        if f.get("fornecedor"):
+            leve["fornecedor"] = f["fornecedor"]
+        leve["chave"] = chave
+        leve["itens_total"] = len(f.get("itens") or [])
+        leve["historico_total"] = int(f.get("historico_total") or len(f.get("historico") or []))
+        saida[chave] = leve
+    return saida
+
+
+def _json_padrao(o):
+    """Tipos que o `json` não conhece: escalar do numpy/pandas vira nativo."""
+    if hasattr(o, "item"):
+        return o.item()
+    return str(o)
+
+
+def flags_leves_json(db, ufs_permitidas: list[str] | None = None) -> bytes:
+    """Corpo JSON `{"flags": {...leves...}}` já pronto, com memória entre
+    requisições (mesma chave e mesma validade de `carregar_flags_cache`)."""
+    chave = (tuple(sorted(ufs_permitidas)) if ufs_permitidas else None,)
+    versao = _versao_dados(db)
+    with _lock_flags:
+        guardado = _cache_flags_json.get(chave)
+        if guardado and guardado[0] == versao:
+            return guardado[1]
+    flags = carregar_flags_cache(db, ufs_permitidas)
+    corpo = json.dumps({"flags": flags_leves(flags)}, ensure_ascii=False, allow_nan=False,
+                       separators=(",", ":"), default=_json_padrao).encode("utf-8")
+    with _lock_flags:
+        _cache_flags_json[chave] = (versao, corpo)
+        _cache_flags_gzip.pop(chave, None)
+    return corpo
+
+
+def flags_leves_gzip(db, ufs_permitidas: list[str] | None = None) -> bytes:
+    """Versão já comprimida em gzip das flags leves para transferência ultra-rápida."""
+    chave = (tuple(sorted(ufs_permitidas)) if ufs_permitidas else None,)
+    versao = _versao_dados(db)
+    with _lock_flags:
+        guardado = _cache_flags_gzip.get(chave)
+        if guardado and guardado[0] == versao:
+            return guardado[1]
+    corpo = flags_leves_json(db, ufs_permitidas)
+    corpo_gz = gzip.compress(corpo, compresslevel=6)
+    with _lock_flags:
+        _cache_flags_gzip[chave] = (versao, corpo_gz)
+    return corpo_gz
+
+
+def detalhe_da_flag(db, ufs_permitidas: list[str] | None, chave: str) -> dict:
+    """As listas e dados completos de UMA flag — o que o cartão do contrato mostra.
+    Sai do mesmo cache, já no escopo de UF de quem pede: chave de fora do
+    escopo (ou inexistente) devolve listas vazias."""
+    f = carregar_flags_cache(db, ufs_permitidas).get(str(chave or ""))
+    if not f:
+        return {"itens": [], "historico": [], "historico_total": 0}
+    historico = f.get("historico") or []
+    return {
+        **f,
+        "itens": f.get("itens") or [],
+        "historico": historico,
+        "historico_total": int(f.get("historico_total") or len(historico)),
+    }
+
+
+# 09/11/2026: SEM_VENCEDOR antes de INDEFINIDO (ver PESO_STATUS).
+_ORDEM_STATUS = {STATUS_ABERTO: 0, STATUS_CONCORRENTE: 1, STATUS_SEM_VENCEDOR: 2,
+                 STATUS_INDEFINIDO: 3, STATUS_NOSSO: 4}
+
+
+def _anexar_vencedores_e_precos(db, por_alvo: dict, nossos, ufs_permitidas) -> None:
+    """Acrescenta a `por_alvo` as compras do mesmo cliente em dp_licitacao_itens.
+
+    O marco de sucessão do alvo segue a regra da chave por apresentação:
+    contrato vigente → desde o início; vencido → depois do fim. Nunca derruba
+    as flags: qualquer erro deixa só o PNCP."""
+    if nossos is None or nossos.empty:
+        return
+    try:
+        from services.dados_publicos import contratos_mercado
+        hoje = date.today().isoformat()
+        agreg: dict[str, dict] = {}
+        for linha in nossos.to_dict(orient="records"):
+            cnpj = _so_digitos(linha["cnpj"])
+            pa = _norm(linha["pa"])
+            if len(cnpj) != 14 or not pa:
+                continue
+            a = agreg.setdefault(f"{cnpj}|{pa}", {"cnpj": cnpj, "pa": pa, "uf": linha.get("uf") or "",
+                                                  "orgao": linha.get("orgao") or "", "vig": "", "ini": ""})
+            a["vig"] = max(a["vig"], str(linha.get("vigencia") or "")[:10])
+            a["ini"] = max(a["ini"], str(linha.get("data_contrato") or "")[:10])
+        alvos = []
+        for a in agreg.values():
+            ref = a["ini"] if (a["vig"] and a["vig"] >= hoje) else a["vig"]
+            alvos.append({**a, "data_referencia": ref, "vigencia_nossa": a["vig"]})
+        novos = contratos_mercado.achados_para_alvos(db, alvos, ufs_permitidas, por_alvo)
+        for k, lista in novos.items():
+            junto = por_alvo.get(k, []) + lista
+            junto.sort(key=lambda i: str(i.get("data_publicacao") or ""), reverse=True)
+            junto.sort(key=lambda i: _ORDEM_STATUS.get(i.get("status"), 5))
+            junto.sort(key=lambda i: -int(i.get("posterior") or 0))
+            por_alvo[k] = junto
+    except Exception:
+        logger.exception("Vencedores e preços no olho dos contratos — seguindo só com o PNCP")
 
 
 def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
@@ -3193,16 +3557,15 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
                    UPPER(TRIM(principio_ativo))      AS pa,
                    descricao,
                    MAX(COALESCE(vigencia, ''))       AS vigencia,
-                   MAX(COALESCE(data_contrato, ''))  AS data_contrato
+                   MAX(COALESCE(data_contrato, ''))  AS data_contrato,
+                   MAX(UPPER(TRIM(COALESCE(uf_cliente, '')))) AS uf,
+                   MAX(COALESCE(orgao, ''))          AS orgao
             FROM contratos
             WHERE TRIM(COALESCE(cnpj,'')) <> '' AND TRIM(COALESCE(descricao,'')) <> ''
             GROUP BY cnpj, UPPER(TRIM(principio_ativo)), descricao
         """, conn)
     finally:
         conn.close()
-
-    if achados.empty:
-        return {}
 
     # Uma conversão só para todo o DataFrame e agrupamento em Python puro.
     # Fazer `groupby().to_dict()` custava 9,7 s aqui: o `to_dict` do pandas tem
@@ -3213,6 +3576,14 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
     for r in registros:
         k = f"{r.get('cnpj_orgao') or ''}|{r.get('principio_ativo') or ''}"
         por_alvo.setdefault(k, []).append(r)
+
+    # Vencedores e preços (decisão do Luiz, 08/11/2026): compras do MESMO
+    # cliente vindas dos portais estaduais e do Compras.gov.br entram como
+    # achados — o PNCP deixa amarelo mais da metade dos pares do Nordeste.
+    _anexar_vencedores_e_precos(db, por_alvo, nossos, ufs_permitidas)
+
+    if not por_alvo:
+        return {}
 
     # `_resumo_item` de cada alvo é o mesmo para todas as descrições daquele
     # alvo; calcular uma vez por alvo evita refazer até 30 dicionários por
@@ -3318,10 +3689,27 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
                          if i.get("numero_controle")
                          and str(i.get("fornecedor") or "").strip()
                          and i.get("status") in (STATUS_CONCORRENTE, STATUS_NOSSO)]
+            # ADICIONADO em 09/11/2026 (ajustado 10/11 pela revisão): ninguém
+            # venceu. Só quando TODO achado posterior real é SEM_VENCEDOR
+            # (fracassado/deserto/anulado) o olho diz isso em vez de "não
+            # sei". Qualquer outro posterior — INDEFINIDO ("Em andamento",
+            # ainda pode sair vencedor), SEM_ITENS (não lemos o documento) ou
+            # um vencedor só com CNPJ (fora de `decididos`, que exige nome) —
+            # segura o olho no amarelo: pendente prevalece.
+            post_reais = [i for i in posteriores if i.get("numero_controle")]
             if decididos:
                 venc = max(decididos,
                            key=lambda i: str(i.get("data_publicacao") or ""))
                 status = venc["status"]
+                divergente = True
+            elif post_reais and all(i.get("status") == STATUS_SEM_VENCEDOR
+                                    for i in post_reais):
+                venc = max(post_reais,
+                           key=lambda i: str(i.get("data_publicacao") or ""))
+                status = STATUS_SEM_VENCEDOR
+                # Mesma ressalva do ramo `decididos`: o desfecho é do órgão
+                # nesta molécula, em dose/forma diferente da nossa (regra do
+                # Luiz de 11/09/2026 — marca, mas sinaliza "~").
                 divergente = True
             elif not tem_achado:
                 status = (STATUS_SEM_ITENS if aberto_alvo is None and
@@ -3363,6 +3751,9 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
                 venc and not str(venc.get("descricao_item") or "").strip()
                 and _apresentacao_do_achado(venc).dose_mg is not None),
             "numero_item": venc.get("numero_item") or "",
+            # De onde veio o vencedor: "PNCP" ou o portal/Compras.gov.br (08/11/2026).
+            "fonte": (venc.get("fonte_externa") or "PNCP") if venc else "",
+            "marca": venc.get("marca") or "",
             "data_publicacao": venc.get("data_publicacao") or base.get("data_publicacao") or "",
             "fim_vigencia": venc.get("fim_vigencia") or "",
             "data_referencia": referencia if referencia is not None else (base.get("data_referencia") or ""),
@@ -3375,6 +3766,8 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
             "achados_posteriores": len([i for i in posteriores if i.get("numero_controle")]),
             "abertura_proposta": venc.get("abertura_proposta") or "",
             "encerramento_proposta": venc.get("encerramento_proposta") or "",
+            # 09/11/2026: situação do item no PNCP ("Deserto", "Fracassado"...).
+            "situacao_item": venc.get("situacao_item") or "",
             # Sinaliza que o azul veio do princípio ativo, não da apresentação.
             "aberto_inferido": bool(aberto_alvo and not aberto_casado),
             "abertos_no_alvo": sum(
@@ -3389,6 +3782,8 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
             "ultimo_modalidade": ultimo.get("modalidade") or "",
             "ultimo_link": ultimo.get("link") or "",
             "ultimo_numero_controle": ultimo.get("numero_controle") or "",
+            "ultimo_fonte": (ultimo.get("fonte_externa") or "PNCP") if ultimo else "",
+            "ultimo_marca": ultimo.get("marca") or "",
             "data_varredura": base.get("data_varredura") or "",
             # Itens POSTERIORES daquele princípio ativo naquele órgão — é o
             # que o modal mostra quando não conseguimos casar a apresentação.
@@ -3763,6 +4158,7 @@ def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
         "concorrente": por_status.get(STATUS_CONCORRENTE, 0),
         "nosso": por_status.get(STATUS_NOSSO, 0),
         "indefinido": por_status.get(STATUS_INDEFINIDO, 0),
+        "sem_vencedor": por_status.get(STATUS_SEM_VENCEDOR, 0),  # 09/11/2026
         "sem_registro": por_status.get(STATUS_SEM_REGISTRO, 0),
         "sem_itens": por_status.get(STATUS_SEM_ITENS, 0),
         "alvos_monitorados": alvos,

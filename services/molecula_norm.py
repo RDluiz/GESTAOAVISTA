@@ -3,8 +3,8 @@ Normalização de nome de MOLÉCULA — o critério canônico da §2.5.
 
 POR QUE ESTE MÓDULO EXISTE (Onda 3, 02/09/2026)
 -----------------------------------------------
-Até aqui o critério da §2.5 vivia DUPLICADO em `scripts/medir_ganho_25.py` e
-`scripts/medir_recall_25.py`. A R4 da Onda 3 exige que a medição do CATMAT
+Até aqui o critério da §2.5 vivia DUPLICADO em `scripts/medicoes/medir_ganho_25.py` e
+`scripts/medicoes/medir_recall_25.py`. A R4 da Onda 3 exige que a medição do CATMAT
 reutilize exatamente o mesmo critério: se a Onda 3 escrevesse uma normalização
 nova, os números dela deixariam de ser comparáveis com os 8.022 NOVA / 505
 RELACIONADA da §2.5, e a medição perderia o sentido — que é justamente
@@ -71,6 +71,18 @@ SAL_RADICAIS = [
     # LITIO cai no MIN_TOKEN, CALCIO é removido como catião) e lítio casava
     # com cálcio. Remover o ânion dos DOIS lados deixa o princípio.
     "BROMET", "CARBONAT", "CLORET",
+    # Sais/contraíons que apareceram como "molécula" nas amostras de 28/10/2026
+    # (SUNITINIBE MALATO, IOXAGLATO DE MEGLUMINA, RINGER LACTATO,
+    # DABIGATRANA ETEXILATO).
+    "MALAT", "MEGLUMIN", "LACTAT", "ETEXILAT", "TARTARAT",
+    # 2ª pré-conferência (28/10/2026): PROPIONATO/DIPROPIONATO são ésteres,
+    # DISSODICO/SIDICA são o contraíon e COLESTIRAMINA é a resina em
+    # "DICLOFENACO DE COLESTIRAMINA".
+    "PROPIONAT", "DIPROPIONAT", "DISSODIC", "SIDIC", "COLESTIRAMIN",
+    "XINAFOAT", "BENZATIN",
+    # 3ª pré-conferência (28/10/2026): o sal aparecia em `moleculas`/extras.
+    "HEMIFUMARAT", "LEVOMALAT", "TOSILAT", "MONONITRAT", "DINITRAT",
+    "DIASPARTAT",
 ]
 
 #: CLASSES que nunca podem ser a BASE sozinhas (BASE-VIRA-O-SAL, 09/09/2026).
@@ -139,10 +151,29 @@ def remover_sal(texto: str) -> str:
                     if t and not e_sal(t))
 
 
+#: Nomes que SÃO, eles mesmos, um radical de sal dentro de outra molécula, mas
+#: também são medicamento sozinhos. A COLESTIRAMINA é a resina de
+#: "DICLOFENACO DE COLESTIRAMINA" (a molécula ali é o DICLOFENACO) e é um
+#: hipolipemiante quando aparece sozinha. Lista FECHADA: só vale para nome de
+#: um único token; "DICLOFENACO DE COLESTIRAMINA" continua virando DICLOFENACO.
+MOLECULAS_SAL = frozenset({"COLESTIRAMINA"})
+
+
 def base_lista(texto: str) -> list:
-    """Tokens sem sal/éster/formulação, EM ORDEM — a 'base' da molécula."""
-    return [t for t in tokens_lista(texto)
+    """Tokens sem sal/éster/formulação, EM ORDEM — a 'base' da molécula.
+
+    Nome de um token só que é, ele mesmo, uma molécula da lista fechada
+    `MOLECULAS_SAL` (COLESTIRAMINA) não é apagado: a resina vira sal apenas
+    quando acompanha outra base ("DICLOFENACO DE COLESTIRAMINA").
+    """
+    base = [t for t in tokens_lista(texto)
             if not e_sal(t) and not e_formulacao(t)]
+    if base:
+        return base
+    toks = tokens_lista(texto)
+    if len(toks) == 1 and toks[0] in MOLECULAS_SAL:
+        return toks
+    return []
 
 
 def sal_de(texto: str):
@@ -218,7 +249,7 @@ def discriminadores_curtos(texto: str) -> frozenset:
     carregam a distinção. Serve para MEDIR a exposição, não para mudar a
     régua: alterar o casamento aqui tornaria os números incomparáveis com a
     §2.5 (R4). Quem for implementar a §2.5 em produção precisa desta lista
-    na mão — ver `scripts/auditar_min_token.py`.
+    na mão — ver `scripts/medicoes/auditar_min_token.py`.
     """
     fora = set()
     for t in re.split(r"[^A-Z0-9]+", norm(texto)):

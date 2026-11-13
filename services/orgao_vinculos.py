@@ -35,6 +35,7 @@ DUAS TRAVAS, ambas medidas — são chaves que PARECEM globais e não são:
 """
 from __future__ import annotations
 
+from services.ddl_unico import uma_vez_por_banco
 import json
 import logging
 import math
@@ -332,6 +333,8 @@ def semelhanca_nome(a, b, idf: dict | None = None) -> float:
 
 # ── Esquema ──────────────────────────────────────────────────────────────────
 
+# 10/11/2026: uma vez por banco em cada processo (services/ddl_unico.py).
+@uma_vez_por_banco
 def garantir_tabela(db) -> None:
     """Cria a tabela se não existir. Idempotente, chamada no começo de tudo."""
     conn = db.get_connection()

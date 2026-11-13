@@ -20,9 +20,12 @@ const RemeTab          = lazy(() => import('../components/RemeTab'))
 const PcaTab           = lazy(() => import('../components/PcaTab'))
 const OportunidadesTab = lazy(() => import('../components/OportunidadesTab'))
 const ProspeccaoTab    = lazy(() => import('../components/ProspeccaoTab'))
-import { getFlagsPncp, contarNovidades } from '../api/pncp'
+import { getFlagsPncp, getFlagDetalhePncp, contarNovidades } from '../api/pncp'
 import { flagDaLinha, celulaPncp, corPncp, olhoPncp, fmtDataPncp, diasAte, PNCP_STATUS, PNCP_CHIPS } from '../utils/pncp'
 import { varrerItemPncp, varrerParesPncp, getStatusVarredura } from '../api/pncp'
+import { getLicitacoesDoContrato } from '../api/mercado'
+import { useRegrasOrgao } from '../hooks/useRegrasOrgao'
+import { textoRegra } from '../utils/regras'
 
 /* ═══════════════════════════════════════════════════════════════
    HELPERS
@@ -144,9 +147,24 @@ function ImportModal({ onClose, onImported }) {
 /* Bloco PNCP dentro do modal do contrato.
    Responde: depois que ESTE contrato venceu, quem ficou com o novo?
    O botão busca só este princípio ativo neste órgão — uma consulta, segundos. */
-function BlocoPncp({ contrato, flag, onAtualizado }) {
+function BlocoPncp({ contrato, flag: flagLeve, onAtualizado }) {
   const [buscando, setBuscando] = useState(false)
   const [erro, setErro] = useState('')
+  // 10/11/2026: a lista de flags vem LEVE (sem `itens` nem `historico` — eram
+  // 67 MB a cada abertura da aba). O cartão busca o detalhe da sua chave ao
+  // abrir e sempre que a flag for recalculada (`data_varredura` muda).
+  const [detalhe, setDetalhe] = useState(null)
+  useEffect(() => {
+    setDetalhe(null)
+    if (!flagLeve?.chave) return undefined
+    let vivo = true
+    getFlagDetalhePncp(flagLeve.chave)
+      .then(d => { if (vivo) setDetalhe(d) })
+      .catch(() => { /* sem detalhe o cartão mostra só o resumo */ })
+    return () => { vivo = false }
+  }, [flagLeve?.chave, flagLeve?.data_varredura])
+  const flag = detalhe ? { ...flagLeve, ...detalhe } : flagLeve
+  const carregandoItens = !detalhe && (flagLeve?.itens_total > 0 || flagLeve?.historico_total > 0)
 
   const cnpj = contrato.CNPJ ?? ''
   const pa   = contrato.PRINCIPIO_ATIVO ?? contrato['PRINCIPIO ATIVO'] ?? contrato.PRINCIPIOATIVO ?? ''
@@ -234,7 +252,10 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
                   )}
                 </>
               : achouSucessor
-              ? <>Ficou com <strong>{flag.fornecedor}</strong>{flag.cnpj_fornecedor ? ` (${flag.cnpj_fornecedor})` : ''}</>
+              ? <>Ficou com <strong>{flag.fornecedor}</strong>{flag.cnpj_fornecedor ? ` (${flag.cnpj_fornecedor})` : ''}
+                  {flag.marca ? <> · marca <strong>{flag.marca}</strong></> : null}
+                  {flag.fonte && flag.fonte !== 'PNCP'
+                    ? <span className="block text-xs opacity-80 mt-0.5">Fonte: {flag.fonte} (Vencedores e preços)</span> : null}</>
               : flag.achados
                 ? <>Nenhum item do PNCP casou com <strong>esta apresentação</strong>. Veja abaixo quem ganhou cada uma.</>
                 : 'Nenhum contrato novo encontrado no PNCP para este princípio ativo.'}
@@ -247,7 +268,9 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
               Último registro conhecido:{' '}
               {flag.ultimo_status === 'NOSSO' ? '🟢 ' : flag.ultimo_status === 'CONCORRENTE' ? '🔴 ' : ''}
               <strong>{flag.ultimo_fornecedor}</strong>
+              {flag.ultimo_marca ? ` (${flag.ultimo_marca})` : ''}
               {flag.ultimo_data ? ` em ${fmtDataPncp(flag.ultimo_data)}` : ''}
+              {flag.ultimo_fonte && flag.ultimo_fonte !== 'PNCP' ? ` · ${flag.ultimo_fonte}` : ''}
               {flag.ultimo_preco ? ` · ${fmtBRL(flag.ultimo_preco)}` : ''}
               {flag.ultimo_descricao ? <span className="opacity-70"> — {flag.ultimo_descricao}</span> : null}
             </p>
@@ -274,7 +297,7 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
               conferência. */}
           {achouSucessor && flag.apresentacao_divergente && (
             <p className="text-xs mt-1.5 bg-white/60 rounded px-2 py-1.5 border border-current/20">
-              <strong>~ Pode ser outra apresentação.</strong> Nenhum item do PNCP casou
+              <strong>~ Pode ser outra apresentação.</strong> Nenhum item casou
               com a dose/forma do seu contrato — este é o contrato novo do órgão para
               <strong> {pa}</strong>, o mais recente com vencedor declarado. É sinal de que
               o órgão pode ter atualizado a apresentação. Confira na lista abaixo.
@@ -331,6 +354,7 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
                     <td className="py-1 pr-3 whitespace-nowrap font-medium">
                       {it.status === 'NOSSO' ? '🟢 ' : it.status === 'CONCORRENTE' ? '🔴 ' : '🟡 '}
                       {it.fornecedor || 'sem vencedor divulgado'}
+                      <MarcaFonte it={it} />
                     </td>
                     <td className="py-1 whitespace-nowrap text-right">
                       {it.preco_homologado ? fmtBRL(it.preco_homologado) : ''}
@@ -343,9 +367,112 @@ function BlocoPncp({ contrato, flag, onAtualizado }) {
         </div>
       )}
 
+      {carregandoItens && (
+        <p className="mt-3 text-[11px] opacity-70">Carregando itens e histórico…</p>
+      )}
+
       <HistoricoDoOrgao flag={flag} />
 
       {erro && <p className="text-xs text-red-600 mt-2">{erro}</p>}
+    </div>
+  )
+}
+
+/* Marca e origem de um achado que não veio do PNCP (Vencedores e preços, 08/11/2026). */
+function MarcaFonte({ it }) {
+  if (!it?.marca && (!it?.fonte || it.fonte === 'PNCP')) return null
+  return (
+    <span className="block font-normal opacity-70">
+      {it.marca ? `marca ${it.marca}` : ''}
+      {it.marca && it.fonte && it.fonte !== 'PNCP' ? ' · ' : ''}
+      {it.fonte && it.fonte !== 'PNCP' ? it.fonte : ''}
+    </span>
+  )
+}
+
+/**
+ * Vencedores e preços da molécula no ESTADO do contrato (decisão do Luiz, 08/11/2026).
+ * Duas listas: o mesmo cliente (a mesma regra do olho) e os outros compradores —
+ * estaduais, municipais e federais — como referência de preço. Carrega só ao abrir.
+ */
+const ESFERA_ROTULO = { E: 'Estadual', M: 'Municipal', F: 'Federal' }
+
+function ComprasNoEstado({ contrato }) {
+  const [aberto, setAberto] = useState(false)
+  const [dados, setDados] = useState(null)
+  const [erro, setErro] = useState('')
+  const cnpj = contrato.CNPJ ?? ''
+  const pa = contrato.PRINCIPIO_ATIVO ?? contrato['PRINCIPIO ATIVO'] ?? contrato.PRINCIPIOATIVO ?? ''
+  const uf = contrato.UF || contrato.UFCLIENTE || contrato.UF_CLIENTE || contrato.ESTADO || ''
+  const orgao = contrato.ORGAO || contrato.ÓRGÃO || contrato.CLIENTE || ''
+  if (!uf || !pa) return null
+
+  function abrir() {
+    setAberto(v => !v)
+    if (dados || erro) return
+    getLicitacoesDoContrato({ uf, principio_ativo: pa, cnpj, orgao })
+      .then(setDados)
+      .catch(e => setErro(e?.response?.data?.detail || 'Não foi possível carregar.'))
+  }
+
+  const tabela = (lista) => (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[11px]">
+        <tbody>
+          {lista.map((it, i) => (
+            <tr key={i} className="border-b border-gray-100 last:border-0">
+              <td className="py-1 pr-3 whitespace-nowrap text-gray-500">{it.data ? fmtDataPncp(it.data) : '—'}</td>
+              <td className="py-1 pr-3">
+                {it.orgao}
+                {it.esfera && it.esfera !== 'E' ? <span className="text-gray-400"> · {ESFERA_ROTULO[it.esfera] || it.esfera}</span> : null}
+              </td>
+              <td className="py-1 pr-3 whitespace-nowrap font-medium">
+                {it.nosso ? '🟢 ' : '🔴 '}{it.fornecedor}
+                <span className="block font-normal text-gray-500">{it.marca ? `marca ${it.marca}` : ''}</span>
+              </td>
+              <td className="py-1 pr-3">{it.descricao}</td>
+              <td className="py-1 whitespace-nowrap text-right">
+                {it.preco ? fmtBRL(it.preco) : ''}
+                <span className="block text-gray-400">{it.quantidade ? `${Number(it.quantidade).toLocaleString('pt-BR')} ${it.unidade || ''}` : ''}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+
+  return (
+    <div className="mb-4 rounded-lg border border-gray-200 px-4 py-3">
+      <button type="button" onClick={abrir}
+        className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-600 hover:text-gray-900">
+        <DollarSign size={13} /> Vencedores e preços de {pa} em {uf}
+        <span className="font-normal normal-case tracking-normal text-gray-400">— desde 2025, com marca</span>
+        <span aria-hidden>{aberto ? '▾' : '▸'}</span>
+      </button>
+      {aberto && (
+        <div className="mt-2 space-y-3">
+          {erro && <p className="text-xs text-red-600">{erro}</p>}
+          {!dados && !erro && <p className="text-xs text-gray-400">Carregando…</p>}
+          {dados && (
+            <>
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                  Mesmo cliente ({dados.cliente.length})
+                </p>
+                {dados.cliente.length ? tabela(dados.cliente)
+                  : <p className="text-xs text-gray-400">Nenhuma compra deste cliente nas fontes de Vencedores e preços (não quer dizer que não houve — veja a situação de cada estado na aba Mercado).</p>}
+              </div>
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                  Outros compradores no estado ({dados.outros.length}{dados.total_estado > dados.cliente.length + dados.outros.length ? ` dos ${dados.total_estado} mais recentes` : ''})
+                </p>
+                {dados.outros.length ? tabela(dados.outros) : <p className="text-xs text-gray-400">Nenhuma.</p>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -403,6 +530,7 @@ function HistoricoDoOrgao({ flag }) {
                     <td className="py-1 pr-3 whitespace-nowrap font-medium">
                       {it.status === 'NOSSO' ? '🟢 ' : it.status === 'CONCORRENTE' ? '🔴 ' : '🟡 '}
                       {it.fornecedor || 'sem vencedor divulgado'}
+                      <MarcaFonte it={it} />
                     </td>
                     <td className="py-1 pr-3">{it.descricao || '—'}</td>
                     <td className="py-1 pr-3 whitespace-nowrap text-right">
@@ -478,6 +606,7 @@ function ContratoModal({ contrato, onClose, flagsPncp = {}, recarregarFlags }) {
         </div>
         <div className="flex-1 overflow-y-auto p-6">
           <BlocoPncp contrato={contrato} flag={flagPncp} onAtualizado={recarregarFlags} />
+          <ComprasNoEstado contrato={contrato} />
           {loading && (
             <div className="flex items-center justify-center py-12 text-gray-400 text-sm gap-2">
               <RefreshCw size={16} className="animate-spin" /> Carregando vendas…
@@ -759,6 +888,25 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState('')
   const [loaded, setLoaded]   = useState(false)
+  // Aviso do painel de Regras (11/11/2026): coluna REGRA ao lado do órgão.
+  // As regras chegam por outra chamada, então a coluna é preenchida quando as
+  // duas coisas (contratos e regras) estiverem na mão. `_regras` na lista
+  // marca com qual conjunto de regras ela foi anotada — sem isso o efeito
+  // rodaria para sempre. Um órgão se repete em centenas de contratos: a
+  // resposta por (CNPJ, nome, UF) é guardada num Map.
+  const regrasOrgao = useRegrasOrgao()
+  useEffect(() => {
+    if (!regrasOrgao.length || !allRows.length || allRows._regras === regrasOrgao) return
+    const memo = new Map()
+    const anotadas = allRows.map(r => {
+      const o = { cnpj: r.CNPJ, orgao: r.ORGAO || r['ÓRGÃO'] || r.CLIENTE, uf: r.UF_CLIENTE || r.UFCLIENTE || r.UF }
+      const k = o.cnpj + '|' + o.orgao + '|' + o.uf
+      if (!memo.has(k)) memo.set(k, textoRegra(regrasOrgao, o))
+      return { ...r, REGRA: memo.get(k) }
+    })
+    anotadas._regras = regrasOrgao
+    setAllRows(anotadas)
+  }, [regrasOrgao, allRows])
   // Persistidos: a última busca feita continua na tela ao trocar de aba ou
   // logar de novo, igual à Auditoria.
   const [filtros, setFiltros] = usePersistedState('contratos_filtros', FILTROS_VAZIOS)
@@ -933,7 +1081,7 @@ function TabContratos({ flagsPncp = {}, recarregarFlags }) {
     // grafias ficam na lista porque a origem dos dados varia entre a carga do
     // SQL e a planilha importada — e um nome que não casa simplesmente cai
     // para o fim da tabela em vez de ficar onde deveria.
-    const priority = ['Nº CONTRATO','CONTRATO','NUMEROCONTRATO','ORGAO',
+    const priority = ['Nº CONTRATO','CONTRATO','NUMEROCONTRATO','ORGAO','REGRA',
                       'UF','UF_CLIENTE','UFCLIENTE',
                       'LABORATORIO','PRODUTO','DESCRICAO',
                       'PRINCIPIO_ATIVO','PRINCIPIO ATIVO','PRINCIPIOATIVO',

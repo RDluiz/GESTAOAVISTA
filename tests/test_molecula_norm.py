@@ -165,3 +165,14 @@ def test_discriminadores_curtos_separa_ruido_de_distincao():
     b = mn.discriminadores_curtos("FATOR VIII DE COAGULACAO")
     assert a != b and mn.base_lista(mn.norm("FATOR IX DE COAGULACAO")) == \
         mn.base_lista(mn.norm("FATOR VIII DE COAGULACAO"))
+
+
+def test_colestiramina_sozinha_nao_e_sal():
+    """COLESTIRAMINA é a resina (sal) de "DICLOFENACO DE COLESTIRAMINA", mas
+    também é hipolipemiante sozinha. A lista fechada `MOLECULAS_SAL` só
+    preserva o nome quando ele aparece SOZINHO."""
+    assert mn.base_lista(mn.norm("COLESTIRAMINA")) == ["COLESTIRAMINA"]
+    assert mn.base_lista(mn.norm("DICLOFENACO DE COLESTIRAMINA")) == ["DICLOFENACO"]
+    assert mn.base_lista(mn.norm("DICLOFENACO DE COLESTIRAMINA, PO")) == ["DICLOFENACO"]
+    # Outro sal sozinho continua sendo sal (não vira molécula).
+    assert mn.base_lista(mn.norm("MEGLUMINA")) == []

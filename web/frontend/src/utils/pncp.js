@@ -51,7 +51,10 @@ export const PNCP_STATUS = {
   ABERTO:       { label: 'Proposta aberta', olho: 'azul',  celula: '🔵 Proposta aberta', cor: 'bg-sky-100 text-sky-800 border-sky-200' },
   CONCORRENTE:  { label: 'Concorrente',  olho: 'vermelho', celula: '🔴 Concorrente',  cor: 'bg-red-100 text-red-700 border-red-200' },
   NOSSO:        { label: 'Nosso',        olho: 'verde',    celula: '🟢 Nosso',        cor: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
-  INDEFINIDO:   { label: 'Sem vencedor', olho: 'amarelo',  celula: '🟡 Sem vencedor', cor: 'bg-amber-100 text-amber-700 border-amber-200' },
+  // 09/11/2026: INDEFINIDO dizia "Sem vencedor" — falso em 44% dos casos
+  // medidos, que eram fracassado/deserto. Agora cada um tem o seu nome.
+  SEM_VENCEDOR: { label: 'Sem vencedor (fracassado/deserto)', olho: 'laranja', celula: '🟠 Sem vencedor', cor: 'bg-orange-100 text-orange-700 border-orange-200' },
+  INDEFINIDO:   { label: 'Resultado não divulgado', olho: 'amarelo',  celula: '🟡 Resultado não divulgado', cor: 'bg-amber-100 text-amber-700 border-amber-200' },
   SEM_REGISTRO: { label: 'Nada achado',  olho: 'amarelo',  celula: '🟡 Nada achado',  cor: 'bg-amber-100 text-amber-700 border-amber-200' },
   SEM_ITENS:    { label: 'Sem itens legíveis', olho: 'cinza', celula: '⚪ Sem itens legíveis', cor: 'bg-gray-100 text-gray-500 border-gray-200' },
 }
@@ -60,7 +63,8 @@ export const PNCP_LEGENDA = [
   { cor: 'bg-sky-500',     texto: 'Proposta aberta — dá para disputar' },
   { cor: 'bg-emerald-500', texto: 'Contrato novo ficou conosco' },
   { cor: 'bg-red-500',     texto: 'Contrato novo ficou com concorrente' },
-  { cor: 'bg-amber-400',   texto: 'Buscamos e não achamos contrato novo' },
+  { cor: 'bg-orange-500',  texto: 'Órgão tentou comprar e não conseguiu (fracassado/deserto) — relançamento provável' },
+  { cor: 'bg-amber-400',   texto: 'Buscamos e não achamos contrato novo, ou resultado ainda não divulgado' },
   { cor: 'bg-gray-300',    texto: 'Ainda não buscado — clique no olho' },
 ]
 
@@ -75,7 +79,8 @@ export const PNCP_CHIPS = [
   { key: 'azul',     rot: 'Proposta aberta',      cor: 'bg-sky-100 text-sky-800 border-sky-300',            ponto: 'text-sky-500',     dica: 'Disputa aberta agora — dá para entrar.' },
   { key: 'verde',    rot: 'Ficou conosco',        cor: 'bg-emerald-100 text-emerald-800 border-emerald-300', ponto: 'text-emerald-600', dica: 'O contrato novo ficou conosco.' },
   { key: 'vermelho', rot: 'Ficou com concorrente', cor: 'bg-red-100 text-red-700 border-red-300',            ponto: 'text-red-500',     dica: 'O contrato novo ficou com um concorrente.' },
-  { key: 'amarelo',  rot: 'Não achamos novo',     cor: 'bg-amber-100 text-amber-800 border-amber-300',       ponto: 'text-amber-600',   dica: 'Buscamos no PNCP e não achamos contrato novo.' },
+  { key: 'laranja',  rot: 'Fracassado/deserto',    cor: 'bg-orange-100 text-orange-800 border-orange-300',    ponto: 'text-orange-500',  dica: 'Ninguém venceu: o órgão vai precisar relançar.' },
+  { key: 'amarelo',  rot: 'Não achamos novo',     cor: 'bg-amber-100 text-amber-800 border-amber-300',       ponto: 'text-amber-600',   dica: 'Buscamos no PNCP e não achamos contrato novo — ou achamos e o resultado ainda não foi divulgado.' },
   { key: 'cinza',    rot: 'Ainda não buscado',    cor: 'bg-gray-100 text-gray-600 border-gray-200',          ponto: 'text-gray-400',    dica: 'Este item ainda não foi consultado no PNCP — clique no olho.' },
 ]
 
@@ -126,6 +131,13 @@ export function olhoPncp(flag) {
       break
     case 'CONCORRENTE':
       titulo = `O contrato novo ficou com ${flag.fornecedor}${ref}${item}${inferido}${divergente}`
+      break
+    case 'SEM_VENCEDOR':
+      // 09/11/2026: ninguém venceu — é prospecção quente, não dúvida.
+      titulo = `Ninguém venceu${ref}: item ${flag.situacao_item || 'sem vencedor'} no PNCP — relançamento provável${item}`
+        + (flag.apresentacao_divergente
+            ? ' [~ OUTRA APRESENTAÇÃO: o órgão tentou comprar esta molécula em dose/forma diferente da sua]'
+            : '')
       break
     case 'INDEFINIDO':
       titulo = flag.achados

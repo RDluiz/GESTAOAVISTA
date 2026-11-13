@@ -2,6 +2,8 @@ import api from './client'
 
 export const getResumoPncp   = ()             => api.get('/pncp/resumo').then(r => r.data)
 export const getFlagsPncp    = ()             => api.get('/pncp/flags').then(r => r.data)
+/** Itens e histórico de UMA flag — o cartão do contrato pede ao abrir (10/11/2026). */
+export const getFlagDetalhePncp = (chave)     => api.get('/pncp/flags/detalhe', { params: { chave } }).then(r => r.data)
 export const getCruzamentos  = (params = {})  => api.get('/pncp/cruzamentos', { params }).then(r => r.data)
 export const getAlvosPncp    = (params = {})  => api.get('/pncp/alvos', { params }).then(r => r.data)
 export const varrerPncp      = (body)         => api.post('/pncp/varrer', body).then(r => r.data)

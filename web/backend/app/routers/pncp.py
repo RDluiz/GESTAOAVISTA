@@ -9,7 +9,7 @@ import logging
 import threading
 from datetime import datetime
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
@@ -101,12 +101,31 @@ def resumo_pncp(current_user: dict = Depends(get_current_user), backend=Depends(
 
 @router.get("/flags")
 def flags_pncp(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    """Mapa {"<cnpj>|<PRINCIPIO ATIVO>": {...}} para os selos da aba Contratos."""
+    """Mapa {"<cnpj>|<PRINCIPIO ATIVO>": {...}} para os selos da aba Contratos.
+
+    ALTERADO em 10/11/2026 e 12/11/2026: devolve a flag LEVE enxuta (sem `itens`/`historico`,
+    sem campos longos de objeto/link que só o cartão detalhado usa). Redução de 19 MB
+    para 4.1 MB raw / ~500 KB comprimido via GZipMiddleware.
+    O detalhe completo de uma flag vem sob demanda de `/flags/detalhe`."""
     try:
-        return {"flags": _svc().carregar_flags_cache(backend.db, get_user_ufs(current_user))}
+        corpo = _svc().flags_leves_json(backend.db, get_user_ufs(current_user))
+        return Response(content=corpo, media_type="application/json")
     except Exception as e:
         logger.exception("Erro em flags_pncp")
         return {"flags": {}, "erro": str(e)}
+
+
+@router.get("/flags/detalhe")
+def flag_detalhe_pncp(chave: str = Query(..., min_length=3, max_length=600),
+                      current_user: dict = Depends(get_current_user),
+                      backend=Depends(get_backend)):
+    """Itens e histórico de UMA flag (o cartão do contrato pede ao abrir).
+    O escopo de UF é o do usuário: chave de fora devolve listas vazias."""
+    try:
+        return _svc().detalhe_da_flag(backend.db, get_user_ufs(current_user), chave)
+    except Exception as e:
+        logger.exception("Erro em flag_detalhe_pncp")
+        return {"itens": [], "historico": [], "historico_total": 0, "erro": str(e)}
 
 
 @router.get("/alvos")
@@ -149,7 +168,7 @@ def listar_alvos(
 @router.get("/cruzamentos")
 def listar_cruzamentos(
     uf: str = Query(None),
-    status: str = Query(None, description="CONCORRENTE | NOSSO | INDEFINIDO"),
+    status: str = Query(None, description="ABERTO | CONCORRENTE | NOSSO | SEM_VENCEDOR | INDEFINIDO | SEM_REGISTRO | SEM_ITENS"),
     principio_ativo: str = Query(None),
     cliente: str = Query(None),
     tipo: str = Query(None, description="Edital | Ata | Contrato | Empenho"),

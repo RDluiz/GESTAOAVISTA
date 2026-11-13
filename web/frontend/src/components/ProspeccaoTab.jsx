@@ -9,6 +9,8 @@
  * Aqui não há nenhuma das duas restrições. O objetivo é enxergar o mercado:
  * quem comprou, quando, de quem, e em que ponto do processo está agora.
  */
+import { useRegrasOrgao } from '../hooks/useRegrasOrgao'
+import { textoRegra } from '../utils/regras'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePersistedState } from '../hooks/usePersistedState'
 import {
@@ -21,6 +23,7 @@ import {
 // desce quando o usuário de fato importa ou exporta planilha.
 const carregarXLSX = () => import('xlsx')
 import api from '../api/client'
+import { urlFichaMolecula } from '../api/moleculas'
 import DataTable from './DataTable'
 import EsferaFiltro, { TODAS_ESFERAS, paramEsferas } from './EsferaFiltro'
 import BuscaPorOrgao from './BuscaPorOrgao'
@@ -70,12 +73,12 @@ const FONTES = [
 // PUBLICADO logo depois de PRAZO (pedido do Luiz, 28/10/2026): as duas datas
 // lado a lado dizem de cara se o edital é novo e quanto tempo ainda resta.
 const COLS_ITENS = [
-  'ESTAGIO', 'PRAZO', 'PUBLICADO', 'PRINCIPIO_ATIVO', 'ORGAO', 'UF', 'MUNICIPIO', 'CAPAG',
+  'ESTAGIO', 'PRAZO', 'PUBLICADO', 'PRINCIPIO_ATIVO', 'ORGAO', 'REGRA', 'UF', 'MUNICIPIO', 'CAPAG',
   'TIPO', 'FORNECEDOR', 'RELACAO', 'VALOR', 'VIGENCIA',
   'MODALIDADE', 'OBJETO', 'NUMERO_CONTROLE',
 ]
 const COLS_ORGAOS = [
-  'ESTAGIO', 'ORGAO', 'UF', 'MUNICIPIO', 'CAPAG', 'RELACAO', 'ACHADOS',
+  'ESTAGIO', 'ORGAO', 'REGRA', 'UF', 'MUNICIPIO', 'CAPAG', 'RELACAO', 'ACHADOS',
   'ULTIMA_COMPRA', 'VALOR', 'FORNECEDORES', 'TIPOS', 'ABRIR',
 ]
 // Relatório "por contrato": mesmas colunas de COLS_ITENS, trocando RELACAO e
@@ -377,6 +380,7 @@ export default function ProspeccaoTab() {
   const capagDe = o => o.capag_nota ? o.capag_nota
                      : (o.capag_tipo === 'federal' || o.capag_tipo === 'consorcio') ? '—' : ''
 
+  const regrasOrgao = useRegrasOrgao()
   const linhasItens = useMemo(() => {
     // D3d: o filtro de estágio é do SERVIDOR — `itens` já chegam filtrados.
     const filtrados = itens
@@ -400,6 +404,8 @@ export default function ProspeccaoTab() {
         PRAZO: d === null ? '' : d === 0 ? 'HOJE' : `${d} dia(s)`,
         PRINCIPIO_ATIVO: o.principio_ativo,
         ORGAO: o.orgao || o.unidade,
+        // Aviso do painel de Regras (11/11/2026)
+        REGRA: textoRegra(regrasOrgao, { cnpj: o.cnpj_orgao, orgao: o.orgao, unidade: o.unidade, uf: o.uf }),
         UF: o.uf,
         MUNICIPIO: o.municipio,
         CAPAG: capagDe(o),
@@ -424,7 +430,7 @@ export default function ProspeccaoTab() {
         _raw: o,
       }
     })
-  }, [itens])
+  }, [itens, regrasOrgao])
 
   // A visão por órgão agrupa os documentos de um CNPJ (o estágio da linha é o
   // do documento mais adiantado). O filtro de estágio já vem aplicado no
@@ -435,6 +441,7 @@ export default function ProspeccaoTab() {
     .map(o => ({
       ESTAGIO: rotuloEstagio(o.estagio),
       ORGAO: o.orgao,
+      REGRA: textoRegra(regrasOrgao, { cnpj: o.cnpj_orgao, orgao: o.orgao, unidade: o.unidade, uf: o.uf }),
       UF: o.uf,
       MUNICIPIO: o.municipio,
       CAPAG: capagDe(o),
@@ -449,7 +456,7 @@ export default function ProspeccaoTab() {
       LINK: o.link || '',
       _link: o.link,
       _estagio: o.estagio,
-    })), [orgaos, filtros.excluir_carteira])
+    })), [orgaos, filtros.excluir_carteira, regrasOrgao])
 
   // A ficha (cartão + texto) mora em FichaLabModal — a mesma da busca por órgão.
   function abrirFicha(row) {
@@ -1061,6 +1068,7 @@ export default function ProspeccaoTab() {
           exportPdf
           exportExtraColumns={['LINK', 'MAIS_RECENTE']}
           onRowClick={row => row._link && window.open(row._link, '_blank', 'noopener')}
+          cellLinks={{ PRINCIPIO_ATIVO: { href: row => urlFichaMolecula(row.PRINCIPIO_ATIVO), title: 'Abrir a ficha da molécula numa aba nova' } }}
           rowAction={visao === 'orgaos' ? null : {
             icon: ClipboardList,
             title: 'Dados para o laboratório',

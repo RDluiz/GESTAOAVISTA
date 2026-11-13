@@ -51,6 +51,32 @@ FORMAS: tuple[tuple[str, str], ...] = (
 #: LP/XR/ER aparecem em marcas importadas.
 PROLONGADA = r"(LIB(ERACAO)?\.?\s*(PROLONG\w*|PROL\w*))|(?<![A-Z])(MMX|XR|ER|LP)(?![A-Z])"
 
+#: Insulina com protamina (NPH, misturas 50/50 e 25/75) não é a insulina
+#: simples: a apresentação diverge mesmo quando nenhum dos lados declara dose
+#: em MG (a dose de insulina é em UI, que `extrair_dose_mg` não compara).
+PROTAMINA = r"(?<![A-Z])PROTAMINA(?![A-Z])"
+
+#: A unidade de fornecimento do plano diz a forma quando a descrição não diz
+#: (3ª pré-conferência: TESTOSTERONA em AMPOLA × gel tópico do contrato).
+FORMA_POR_UNIDADE = {
+    "AMPOLA": "INJETAVEL",
+    "FRASCO_AMPOLA": "INJETAVEL",
+    "SERINGA": "INJETAVEL",
+    "BISNAGA": "TOPICO",
+    "SACHE": "TOPICO",
+    "GEL": "TOPICO",
+    # COMPR/CAPS na unidade de fornecimento definem a forma (5ª pré-
+    # conferência, linha 45: "CONCENTRAÇÃO: 50" em COMPR × comprimido 50 mg).
+    "COMPRIMIDO": "COMPRIMIDO",
+    "CAPSULA": "CAPSULA",
+}
+
+#: Ésteres típicos de injetável (testosterona, estradiol). Dois ou mais na
+#: mesma descrição já caracterizam a forma injetável, mesmo sem dose em MG.
+ESTERES_INJETAVEIS = re.compile(
+    r"(?<![A-Z])(PROPIONATO|ISOCAPROATO|DECANOATO|FEMPROPIONATO|ENANTATO|"
+    r"CIPIONATO|UNDECILATO|UNDECANOATO)(?![A-Z])")
+
 #: Unidades de massa aceitas, com o fator para miligramas.
 _UNIDADES = {"MCG": 0.001, "MG": 1.0, "G": 1000.0, "GR": 1000.0}
 
@@ -71,18 +97,29 @@ def _limpar(texto) -> str:
 
 @dataclass(frozen=True)
 class Apresentacao:
-    """Dose em mg, forma farmacêutica e se é de liberação prolongada."""
+    """Dose em mg, forma farmacêutica, liberação, protamina, concentração e volume.
+
+    `dose_mg` é a dose TOTAL declarada. `concentracao_mg_ml` é a concentração
+    quando o texto diz `X MG/ML` ou `CONCENTRAÇÃO: X` (injetável sem unidade
+    de massa); `volume_ml` é o volume do frasco/seringa. A comparação usa a
+    concentração quando um dos lados só a declara (4ª pré-conferência).
+    """
 
     dose_mg: float | None
     forma: str
     prolongada: bool
     texto: str = ""
+    protamina: bool = False
+    concentracao_mg_ml: float | None = None
+    volume_ml: float | None = None
 
     @property
     def chave(self) -> str:
         """Identidade comparável entre a nossa descrição e o item do PNCP."""
         dose = f"{self.dose_mg:g}" if self.dose_mg else "?"
-        return f"{dose}|{self.forma or '?'}|{'LP' if self.prolongada else '-'}"
+        conc = f"{self.concentracao_mg_ml:g}" if self.concentracao_mg_ml else "?"
+        return (f"{dose}|{conc}|{self.forma or '?'}|{'LP' if self.prolongada else '-'}"
+                f"|{'PROT' if self.protamina else '-'}")
 
     @property
     def completa(self) -> bool:
@@ -93,10 +130,16 @@ class Apresentacao:
         partes = []
         if self.dose_mg:
             partes.append(f"{self.dose_mg:g} mg")
+        if self.concentracao_mg_ml:
+            partes.append(f"{self.concentracao_mg_ml:g} mg/mL")
+        if self.volume_ml:
+            partes.append(f"{self.volume_ml:g} mL")
         if self.forma:
             partes.append(self.forma.lower())
         if self.prolongada:
             partes.append("liberação prolongada")
+        if self.protamina:
+            partes.append("com protamina")
         return ", ".join(partes) or "não identificada"
 
 
@@ -119,7 +162,65 @@ def extrair_dose_mg(texto) -> float | None:
             doses.append(float(limpo) * _UNIDADES[unidade])
         except (ValueError, KeyError):
             continue
-    return max(doses) if doses else None
+    if doses:
+        return max(doses)
+    # O plano do órgão publica "CONCENTRAÇÃO: 80" sem unidade. Para comparar
+    # a apresentação (80 x 40), o número da concentração vale como dose.
+    m = re.search(r"CONCENTRACAO\s*:?\s*(\d+(?:[.,]\d+)?)", s)
+    if m:
+        limpo = re.sub(r"\.(?=\d{3}\b)", "", m.group(1)).replace(",", ".")
+        try:
+            return float(limpo)
+        except ValueError:
+            return None
+    return None
+
+
+def _num(texto) -> float | None:
+    limpo = re.sub(r"\.(?=\d{3}\b)", "", texto).replace(",", ".")
+    try:
+        return float(limpo)
+    except (TypeError, ValueError):
+        return None
+
+
+def extrair_concentracao_mg_ml(texto, forma: str = "") -> float | None:
+    """Concentração em mg/mL declarada no texto.
+
+    Vale `X MG/ML` explícito e `CONCENTRAÇÃO: X` sem unidade de massa quando a
+    forma é **líquida injetável** (solução/suspensão/emulsão). Em pó liófilo,
+    o número solto é a dose TOTAL do frasco (HERZUMA 150 MG, por exemplo), não
+    concentração; `CONCENTRAÇÃO: 40MG` também é dose total.
+    """
+    s = _limpar(texto)
+    if not s:
+        return None
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*MG\s*/\s*ML", s)
+    if m:
+        return _num(m.group(1))
+    m = re.search(r"CONCENTRACAO\s*:?\s*(\d+(?:[.,]\d+)?)"
+                  r"(?!\s*(?:MG|MCG|GR|G|%)\b)", s)
+    if m and forma == "INJETAVEL" and not re.search(r"LIOFIL", s) \
+            and re.search(r"SOLUCAO|SUSPENSAO|EMULSAO", s):
+        return _num(m.group(1))
+    return None
+
+
+def extrair_volume_ml(texto) -> float | None:
+    """Volume do frasco/seringa em mL ('4 ML', 'FRASCO COM 10ML', '5 L')."""
+    s = _limpar(texto)
+    if not s:
+        return None
+    for m in re.finditer(r"(\d+(?:[.,]\d+)?)\s*(ML|L)(?![A-Z0-9])", s):
+        ini = m.start(1)
+        # 'MG/ML' não tem número antes do ML; '40MG/4ML' tem (o 4 é volume).
+        if s[max(0, ini - 1):ini] == "/" or s[max(0, ini - 2):ini] == " /":
+            continue
+        valor = _num(m.group(1))
+        if valor is None:
+            continue
+        return valor * (1000.0 if m.group(2) == "L" else 1.0)
+    return None
 
 
 def doses_distintas(texto) -> int:
@@ -168,23 +269,49 @@ def e_prolongada(texto) -> bool:
     return bool(re.search(PROLONGADA, _limpar(texto)))
 
 
+def e_protamina(texto) -> bool:
+    """A descrição é mistura com protamina (NPH, 50/50, 25/75)?"""
+    return bool(re.search(PROTAMINA, _limpar(texto)))
+
+
+def forma_da_unidade(unidade) -> str:
+    """Forma farmacêutica inferida da unidade de fornecimento ('AMPOLA'...)."""
+    return FORMA_POR_UNIDADE.get(str(unidade or "").strip().upper(), "")
+
+
+def e_injetavel_por_esteres(texto) -> bool:
+    """Dois ou mais ésteres de injetável na mesma descrição."""
+    return len(set(ESTERES_INJETAVEIS.findall(_limpar(texto)))) >= 2
+
+
 @lru_cache(maxsize=20000)
-def _analisar_cached(texto: str) -> Apresentacao:
+def _analisar_cached(texto: str, unidade: str = "") -> Apresentacao:
+    forma = extrair_forma(texto)
+    if not forma:
+        forma = forma_da_unidade(unidade)
+    if not forma and e_injetavel_por_esteres(texto):
+        forma = "INJETAVEL"
     return Apresentacao(
         dose_mg=extrair_dose_mg(texto),
-        forma=extrair_forma(texto),
+        forma=forma,
         prolongada=e_prolongada(texto),
         texto=texto.strip(),
+        protamina=e_protamina(texto),
+        concentracao_mg_ml=extrair_concentracao_mg_ml(texto, forma),
+        volume_ml=extrair_volume_ml(texto),
     )
 
 
-def analisar(texto) -> Apresentacao:
+def analisar(texto, unidade="") -> Apresentacao:
     """Lê uma descrição livre (nossa ou do PNCP) como uma apresentação.
 
-    Memoizado: numa carga de flags, 92% das 18 mil descrições são repetidas
-    (só 1.451 distintas), e cada análise custa três varreduras de regex.
+    `unidade` é a unidade de fornecimento já normalizada ('AMPOLA',
+    'FRASCO_AMPOLA', 'BISNAGA'...): quando a descrição não diz a forma, ela
+    decide. Memoizado: numa carga de flags, 92% das 18 mil descrições são
+    repetidas (só 1.451 distintas), e cada análise custa três varreduras de
+    regex.
     """
-    return _analisar_cached(str(texto or ""))
+    return _analisar_cached(str(texto or ""), str(unidade or ""))
 
 
 NIVEL_EXATO = "exato"

@@ -154,6 +154,12 @@ o custo, o trabalho que o índice de itens do PNCP faz de graça. A molécula no
 mudança de contrato da API ou interação do tipo com o filtro — investigar com
 chamada manual antes de confiar em leitura de ata via `q` puro.
 
+**Atualização 15/10/2026 — o que esta decisão NÃO cobre:** a busca por órgão
+SOB DEMANDA, um órgão por vez, só editais com `status=recebendo_proposta`
+(filtro no servidor), foi implementada na aba Prospecção a pedido do Luiz —
+ver `docs/BUSCA_POR_ORGAO.md`. O achado negativo continua valendo para a
+varredura automática em massa.
+
 **Consequência:** T2.2 **CANCELADA** (decisão de 31/08/2026). A varredura
 segue no eixo par órgão × molécula — o cache da T2.1 já elimina a repetição do
 mesmo edital (2.3). O ganho de escala da Onda 2 já está entregue: a T2.1

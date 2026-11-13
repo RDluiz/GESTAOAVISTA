@@ -33,6 +33,7 @@ _RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
+from services import pncp_service as _svc  # noqa: E402
 from services.pncp_service import (   # noqa: E402
     _norm, grupos_de_uma_molecula, bate_grupo_tolerante,
 )
@@ -66,7 +67,8 @@ def main():
     editais = []
     for r in linhas:
         try:
-            itens = json.loads(r["itens"])
+            # 10/11/2026: a coluna pode estar comprimida.
+            itens = json.loads(_svc.desempacotar_itens(r["itens"]))
         except (TypeError, ValueError):
             continue
         descs = [_norm(i.get("descricao")) for i in (itens or [])]

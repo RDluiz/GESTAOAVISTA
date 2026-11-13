@@ -279,7 +279,9 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
     { key: 'aberto',       label: 'Proposta aberta',   icon: Radar,       color: 'bg-sky-500',     valor: resumo?.aberto },
     { key: 'concorrente',  label: 'Perdemos o novo',   icon: ShieldAlert, color: 'bg-red-500',     valor: resumo?.concorrente },
     { key: 'nosso',        label: 'Novo ficou conosco', icon: ShieldCheck, color: 'bg-emerald-500', valor: resumo?.nosso },
-    { key: 'indefinido',   label: 'Sem vencedor',      icon: HelpCircle,  color: 'bg-amber-500',   valor: resumo?.indefinido },
+    // 09/11/2026: fracassado/deserto separado de "ainda não divulgado".
+    { key: 'sem_vencedor', label: 'Fracassado/deserto', icon: StopCircle,  color: 'bg-orange-500',  valor: resumo?.sem_vencedor },
+    { key: 'indefinido',   label: 'Resultado não divulgado', icon: HelpCircle, color: 'bg-amber-500', valor: resumo?.indefinido },
     { key: 'sem_registro', label: 'Nada achado',       icon: Circle,      color: 'bg-gray-400',    valor: resumo?.sem_registro },
     { key: 'sem_itens',    label: 'Sem itens legíveis', icon: Circle,     color: 'bg-gray-300',    valor: resumo?.sem_itens },
   ]
