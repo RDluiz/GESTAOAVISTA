@@ -80,14 +80,20 @@ def listar_planos(client, cnpj: str, ano: int, max_paginas: int = 20) -> list[di
     if len(d) != 14:
         return []
     url = f"{client.PNCP_BASE}/orgaos/{d}/pca/{ano}/consolidado/unidades"
+    # A fonte devolve 10 unidades por página, ignore o tamanhoPagina (medido
+    # em 27/10/2026: SES-PB tem 40). Parar em "< 50" lia só as 10 primeiras.
+    # Depois da última página ela responde 404, que _get já devolve como None.
     unidades: list[dict] = []
-    for pagina in range(1, max_paginas + 1):
+    vistos: set = set()
+    for pagina in range(1, max(max_paginas, 100) + 1):
         lote = _get(client, url, pagina=pagina, tamanhoPagina=50)
         if not isinstance(lote, list) or not lote:
             break
-        unidades.extend(lote)
-        if len(lote) < 50:
+        novos = [u for u in lote if u.get("sequencialPca") not in vistos]
+        if not novos:
             break
+        vistos.update(u.get("sequencialPca") for u in novos)
+        unidades.extend(novos)
     return unidades
 
 
