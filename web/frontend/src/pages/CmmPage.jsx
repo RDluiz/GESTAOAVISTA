@@ -1,10 +1,11 @@
-import { toDate, linhaCSV } from '../utils/format'
+import { linhaCSV } from '../utils/format'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import api from '../api/client'
 import { RefreshCw, AlertTriangle, Info, ChevronUp, ChevronDown, ChevronRight, Check, X, Layers, List, Download } from 'lucide-react'
 import { useConsultor } from '../hooks/useConsultor'
 import { usePersistedState } from '../hooks/usePersistedState'
 import { MAPA_CONSULTORES } from '../utils/consultores'
+import { calcRow } from '../utils/cmm'
 
 function parseNum(v) {
   if (v === '' || v == null) return null
@@ -55,91 +56,17 @@ function drugKey(s, maxTokens = 3) {
   return merged.join(' ')
 }
 
-const MAX_DIAS_ESTOQUE = 3650
+// (11/11/2026) O cálculo da linha (consumo que vale, estoque por saldo corrido,
+// dias de estoque, previsão) saiu daqui para utils/cmm.js, onde o pytest roda
+// a função real via Node (tests/test_cmm_estoque_tela.py).
 
-function calcRow(row) {
-  const consMes   = parseNum(row.CMM_OVERRIDE) ?? parseNum(row['_CONS_MES_MAT']) ?? 0
-  const estSecRaw = parseNum(row.ESTOQUE_SECRETARIA)   // valor bruto informado pela secretaria
-  const ultQtd    = parseNum(row._ULT_COMPRA_QTD)
-  const now       = Date.now()
-
-  // toDate ancora à meia-noite local; `new Date('YYYY-MM-DD')` é parseado como
-  // UTC e desloca o decay em 3h. Pouco, mas não há razão para carregar o erro.
-  const secData = row.ESTOQUE_SECRETARIA_DATA ? toDate(row.ESTOQUE_SECRETARIA_DATA) : null
-  const ultData = row._ULT_COMPRA_DATA        ? toDate(row._ULT_COMPRA_DATA)        : null
-  const secMs   = secData && !isNaN(secData)  ? secData.getTime() : null
-  const ultMs   = ultData && !isNaN(ultData)  ? ultData.getTime() : null
-
-  // ── EST. SEC. ────────────────────────────────────────────────────────────────
-  // Exibe o valor exato que a secretaria informou (sem decay).
-  // Para o cálculo de estBase, aplica decay se a data de lançamento for conhecida.
-  const estSecParaCalc = estSecRaw == null ? null
-    : secMs != null && consMes > 0
-      ? Math.max(0, estSecRaw - (consMes / 30.44) * Math.max(0, (now - secMs) / 86400000))
-      : estSecRaw  // sem data → valor atual conforme secretaria
-
-  // ── EST. CAL. ────────────────────────────────────────────────────────────────
-  // Automático: qtd da última compra decaída pelo CMM desde a data da entrega.
-  let estCal = null
-  if (ultQtd != null && ultMs != null) {
-    if (consMes > 0) {
-      const dias = Math.max(0, (now - ultMs) / 86400000)
-      estCal = Math.max(0, ultQtd - (consMes / 30.44) * dias)
-    } else {
-      estCal = ultQtd
-    }
-  }
-
-  // ── Base para DIAS EST. e PREV. COMPRA ───────────────────────────────────────
-  // Prioridade: EST. SEC. (secretaria é fonte primária) › EST. CAL. (automático)
-  const estBase = estSecParaCalc != null ? estSecParaCalc : estCal
-
-  let diasEstoque = null
-  if (consMes > 0 && estBase != null && estBase >= 0) {
-    diasEstoque = Math.min((estBase / consMes) * 30.44, MAX_DIAS_ESTOQUE)
-  }
-
-  // Consolidado (isPorProduto): mostra data real de esgotamento — igual ao desktop
-  // Por Contrato: avisa COMPRAR quando faltam ≤45 dias (lead time de compra)
-  const isPorProduto = !!row._IS_POR_PRODUTO
-  let prevCompra = 'N/A'
-  if (consMes > 0 && estBase != null && diasEstoque != null) {
-    if (diasEstoque <= 0) {
-      prevCompra = 'COMPRAR'
-    } else if (diasEstoque >= MAX_DIAS_ESTOQUE) {
-      prevCompra = '> 10 anos'
-    } else if (!isPorProduto && diasEstoque <= 45) {
-      prevCompra = 'COMPRAR'
-    } else {
-      const offset = isPorProduto ? 0 : 45
-      const dataCompra = new Date(now + (diasEstoque - offset) * 86400000)
-      if (!isNaN(dataCompra)) {
-        // Só mês/ano, a pedido do usuário — a data exata do dia não é
-        // relevante pra uma previsão, só o mês em que a compra deve ocorrer.
-        const mm = String(dataCompra.getMonth() + 1).padStart(2, '0')
-        const yyyy = dataCompra.getFullYear()
-        prevCompra = mm + '/' + yyyy
-      }
-    }
-  }
-
-  // ── PREV. COMPRA QTD. ──────────────────────────────────────────────────────
-  // Quantidade prevista da próxima compra: padrão de 6 meses de consumo médio
-  // (CMM x 6), baseado no histórico de compras/vendas que já alimenta o CMM.
-  const MESES_PREVISAO = 6
-  const prevCompraQtd = consMes > 0 ? consMes * MESES_PREVISAO : null
-
-  return {
-    _CONS_MES_CALC: consMes,
-    _EST_SEC_VIVO:  estSecRaw,    // bruto (o que a secretaria disse) — exibido em EST. SEC.
-    _EST_CAL:       estCal,       // automático da compra            — exibido em EST. CAL.
-    _EST_BASE:      estBase,
-    _DIAS_ESTOQUE:  diasEstoque,
-    _PREV_COMPRA:   prevCompra,
-    _PREV_COMPRA_QTD: prevCompraQtd,
-  }
+// Inteiro em que o ZERO aparece. `fmtInt` esconde o zero — e era por isso que
+// DIAS EST. e EST. CAL. ficavam em branco quando o estoque tinha acabado, que
+// é justamente quando o número mais importa.
+function fmtIntZero(v) {
+  const n = parseNum(v)
+  return n == null ? '' : Math.round(n).toLocaleString('pt-BR')
 }
-
 
 const PRIORIDADE_OPTS   = ['', 'P0', 'P1', 'P2', 'P3']
 const OPORTUNIDADE_OPTS = ['', 'ALTA', 'MEDIA', 'BAIXA', 'ESTIMATIVA', 'N/A']
@@ -215,17 +142,18 @@ const COLUNAS = [
   { key: '_ULT_COMPRA_QTD',   label: 'ULT. COMPRA',  w: 90  },
   { key: '_ULT_COMPRA_DATA',  label: 'DATA ULT.',     w: 85  },
   { key: '_TOTAL_HISTORICO',  label: 'TOTAL',         w: 80,
-    title: 'Total acumulado de todas as compras no historico (FUNDO + equivalentes unificados)' },
+    title: 'Total liquido comprado (compras menos devolucoes) na base escolhida' },
   { key: '_CONS_MES_CALC',    label: 'CONS./MES',     w: 90, editavel: true, campo: 'cmm_override',       tipo: 'number' },
   { key: '_PREV_COMPRA',      label: 'PREV. COMPRA',  w: 100 },
   { key: '_PREV_COMPRA_QTD',  label: 'QTD. PREVISTA', w: 95,
     title: 'Quantidade prevista da próxima compra: padrão de 6 meses de consumo médio (CMM x 6)' },
   { key: 'QTD_PACIENTES',     label: 'Np PAC.',       w: 65, editavel: true, campo: 'qtd_pacientes',      tipo: 'number' },
   { key: '_EST_SEC_VIVO',     label: 'EST. SEC.',     w: 85, editavel: true, campo: 'estoque_secretaria', tipo: 'number',
-    title: 'Estoque informado pela secretaria (editavel). Data de referencia define o decay no calculo.' },
+    title: 'Estoque informado pela secretaria (editavel, com data). Vale sobre o calculado: parte dele na data informada, abate o consumo e soma as compras feitas depois.' },
   { key: '_EST_CAL',          label: 'EST. CAL.',     w: 80,
-    title: 'Estoque calculado automaticamente: qtd da ultima compra - (CMM x dias desde entrega)' },
-  { key: '_DIAS_ESTOQUE',     label: 'DIAS EST.',     w: 75  },
+    title: 'Estoque calculado por saldo corrido: soma todas as compras, desconta devolucoes e abate o consumo dia a dia. Em branco quando ha uma compra so: informe o consumo (CONS./MES) ou o estoque (EST. SEC.) para calcular.' },
+  { key: '_DIAS_ESTOQUE',     label: 'DIAS EST.',     w: 75,
+    title: 'Dias de estoque = estoque (informado ou calculado) / consumo por dia. 0 = acabou.' },
   { key: 'PRIORIDADE',        label: 'PRIORIDADE',    w: 90, editavel: true, campo: 'prioridade',  opcoes: PRIORIDADE_OPTS },
   { key: 'OPORTUNIDADE',      label: 'OPORTUNIDADE',  w: 110, editavel: true, campo: 'oportunidade', opcoes: OPORTUNIDADE_OPTS },
 ]
@@ -234,7 +162,8 @@ const COLUNAS = [
 // Mesma formatação exibida na tela (fmtCell), reaplicada aqui para o export.
 function formatarValorExport(col, row) {
   const v = row[col.key]
-  if (['_ULT_COMPRA_QTD', '_TOTAL_HISTORICO', '_EST_SEC_VIVO', '_EST_CAL', '_DIAS_ESTOQUE',
+  if (['_EST_CAL', '_DIAS_ESTOQUE'].includes(col.key)) return fmtIntZero(v)
+  if (['_ULT_COMPRA_QTD', '_TOTAL_HISTORICO', '_EST_SEC_VIVO',
        '_PREV_COMPRA_QTD', 'QTD_PACIENTES'].includes(col.key)) {
     return v != null ? fmtInt(v) : ''
   }
@@ -369,9 +298,9 @@ function TabelaCmm({ rows, modoConsolidado, salvando, onSalvar }) {
       return isOverride ? disp + ' *' : disp
     }
     if (col.key === 'QTD_PACIENTES')     return fmtInt(v)
-    if (col.key === '_EST_SEC_VIVO') return v != null ? fmtInt(v) : ''
-    if (col.key === '_EST_CAL')      return v != null ? fmtInt(v) : ''
-    if (col.key === '_DIAS_ESTOQUE')     return v != null ? fmtInt(v) : ''
+    if (col.key === '_EST_SEC_VIVO') return fmtIntZero(v)   // 0 informado e resposta, nao vazio
+    if (col.key === '_EST_CAL')      return fmtIntZero(v)
+    if (col.key === '_DIAS_ESTOQUE')     return fmtIntZero(v)
     if (col.key === '_PREV_COMPRA')      return v || 'N/A'
     if (col.key === '_PREV_COMPRA_QTD')  return v != null ? fmtInt(v) : ''
     return v != null && v !== '' ? String(v) : ''
@@ -420,14 +349,18 @@ function TabelaCmm({ rows, modoConsolidado, salvando, onSalvar }) {
 
           let cellTitle = col.title || displayVal
           if (col.key === '_CONS_MES_CALC') {
-            const meses = row._CMM_MESES, total = row._CMM_TOTAL, dtMax = row._CMM_DATA_MAX
-            const metodo = row._CMM_METODO || (row.CMM_OVERRIDE ? 'MANUAL' : 'MAT/12')
-            if (row.CMM_OVERRIDE && parseNum(row.CMM_OVERRIDE) > 0) {
-              cellTitle = 'Valor manual (override) — calculado automaticamente seria ' + fmtNum(row._CONS_MES_MAT, 2) + ' | ' + metodo
-            } else if (meses) {
-              const dtFmt = dtMax ? dtMax.split('-').reverse().join('/') : '--'
-              cellTitle = fmtNum(total,1) + ' un. em ' + meses + ' mes(es) | ultima: ' + dtFmt + ' | ' + metodo
-              if (isConsolidated) cellTitle = '[Consolidado] ' + cellTitle
+            const metodo = row._CMM_METODO_CALC || ''
+            const n = row._CMM_N_CALC, total = row._CMM_TOTAL_CALC, dtMax = row._ULT_COMPRA_DATA
+            const dtFmt = dtMax ? String(dtMax).split('-').reverse().join('/') : '--'
+            const deQuem = isConsolidated || row._CMM_ORIGEM === 'cliente'
+              ? 'do cliente (todos os contratos)' : 'deste contrato'
+            const hist = n ? fmtNum(total, 0) + ' un. liquidas em ' + n + ' compra(s) ' + deQuem + ' | ultima: ' + dtFmt : ''
+            if (metodo === 'MANUAL') {
+              cellTitle = 'Valor manual — o calculado seria ' + (row._CMM_AUTO != null ? fmtNum(row._CMM_AUTO, 2) : '--') + (hist ? ' | ' + hist : '')
+            } else if (hist) {
+              cellTitle = hist + ' | ' + (metodo === 'ENTRE COMPRAS'
+                ? 'ENTRE COMPRAS: compras antes da ultima / meses entre a primeira e a ultima'
+                : metodo + ': total / meses desde a primeira compra ate hoje')
             } else if (!displayVal || displayVal === '--') {
               cellTitle = 'Sem historico de vendas'
             }
@@ -626,10 +559,15 @@ function TabCmm() {
     }
   }, [modoConsolidado]) // eslint-disable-line
 
+  // Base do consumo na visão Por Contrato (11/11/2026, pedido do Luiz): só as
+  // compras DESTE contrato (separa o JUDICIAL da Assistência Farmacêutica) ou
+  // as de TODOS os contratos do cliente. Troca na hora, sem recarregar.
+  const [baseCmm, setBaseCmm] = usePersistedState('cmm_base_consumo', 'contrato')
+
   const rowsParaTabela = useMemo(() => {
     if (!dados?.dados) return []
-    return dados.dados.map(row => Object.assign({}, row, calcRow(row)))
-  }, [dados])
+    return dados.dados.map(row => Object.assign({}, row, calcRow(row, { base: baseCmm })))
+  }, [dados, baseCmm])
 
   // Alias para retrocompatibilidade com a tabela
   const rowsEnriquecidas = rowsParaTabela
@@ -703,6 +641,22 @@ function TabCmm() {
               Consolidado
             </button>
           </div>
+          {!modoConsolidado && (
+            <div className="flex items-center rounded-lg border border-gray-200 overflow-hidden text-xs font-medium"
+              title="De onde sai o consumo e o estoque calculado de cada linha">
+              <span className="px-2 py-1.5 bg-gray-50 text-gray-500 border-r border-gray-200">Consumo</span>
+              <button onClick={() => setBaseCmm('contrato')}
+                title="So as compras deste contrato (ex.: separar o JUDICIAL da Assistencia Farmaceutica)"
+                className={'px-3 py-1.5 transition ' + (baseCmm !== 'cliente' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50')}>
+                Por contrato
+              </button>
+              <button onClick={() => setBaseCmm('cliente')}
+                title="Todas as compras do cliente para o produto, em qualquer contrato"
+                className={'px-3 py-1.5 transition border-l border-gray-200 ' + (baseCmm === 'cliente' ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50')}>
+                Por cliente
+              </button>
+            </div>
+          )}
           <button onClick={() => carregar(undefined, true)} disabled={loading}
             className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition disabled:opacity-50">
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
@@ -752,122 +706,19 @@ function TabCmm() {
   )
 }
 
-function TabCrescimento() {
-  const anoAtual = new Date().getFullYear()
-  const [dados, setDados]     = useState(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError]     = useState('')
-  // Persistidos: esta aba recarrega sozinha (useEffect abaixo), então
-  // restaurar os valores já refaz a última consulta automaticamente.
-  const [agrup, setAgrup]     = usePersistedState('cmm_cresc_agrup', 'UF')
-  const [anoBase, setAnoBase] = usePersistedState('cmm_cresc_ano_base', anoAtual)
-  const [anoCmp, setAnoCmp]   = usePersistedState('cmm_cresc_ano_cmp', anoAtual - 1)
-
-  function carregar() {
-    setLoading(true); setError('')
-    const params = new URLSearchParams({
-      agrupamento: agrup,
-      ano_base: anoBase,
-      ano_comparacao: anoCmp,
-    })
-    api.get('/cmm/crescimento?' + params.toString())
-      .then(r => setDados(r.data))
-      .catch(e => setError(e.response?.data?.detail || String(e)))
-      .finally(() => setLoading(false))
-  }
-
-  useEffect(() => { carregar() }, [agrup, anoBase, anoCmp])
-
-  const rows = dados?.dados || []
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-4 flex-wrap">
-        <select value={agrup} onChange={e => setAgrup(e.target.value)}
-          className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
-          <option value="UF">Por UF</option>
-          <option value="LABORATORIO">Por Laboratorio</option>
-          <option value="PRODUTO">Por Produto</option>
-        </select>
-        <div className="flex items-center gap-2 text-sm">
-          <label className="text-gray-600">Ano base:</label>
-          <input type="number" value={anoBase} onChange={e => setAnoBase(Number(e.target.value))} min={2018} max={anoAtual}
-            className="border border-gray-300 rounded-lg px-2 py-1.5 w-24 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
-        </div>
-        <div className="flex items-center gap-2 text-sm">
-          <label className="text-gray-600">vs:</label>
-          <input type="number" value={anoCmp} onChange={e => setAnoCmp(Number(e.target.value))} min={2018} max={anoAtual}
-            className="border border-gray-300 rounded-lg px-2 py-1.5 w-24 text-sm focus:ring-2 focus:ring-blue-500 outline-none" />
-        </div>
-        <button onClick={carregar} disabled={loading}
-          className="flex items-center gap-2 px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition disabled:opacity-50">
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          Atualizar
-        </button>
-      </div>
-
-      {error && <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">{error}</div>}
-
-      {rows.length > 0 && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-          <div className="overflow-x-auto text-xs">
-            <table className="min-w-full border-collapse">
-              <thead className="bg-gray-50 border-b border-gray-200">
-                <tr>
-                  {Object.keys(rows[0]).map(k => (
-                    <th key={k} className="px-3 py-2 text-left font-semibold text-gray-600 whitespace-nowrap border-r border-gray-200">{k}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {rows.map((r, i) => (
-                  <tr key={i} className="hover:bg-blue-50 transition-colors">
-               
-                    {Object.values(r).map((v, j) => (
-                      <td key={j} className="px-3 py-1.5 border-r border-gray-100 whitespace-nowrap text-gray-700">
-                        {typeof v === 'number' ? fmtNum(v, 1) : String(v ?? '')}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {!loading && rows.length === 0 && !error && (
-        <div className="text-center py-10 text-gray-400 text-sm">Nenhum dado encontrado para o periodo selecionado</div>
-      )}
-    </div>
-  )
-}
+// (11/11/2026) A aba "Crescimento de Vendas" saiu daqui a pedido do Luiz
+// ("crescimento em vendas pode tirar"). Com uma aba só, a barra de abas também
+// saiu. A rota /cmm/crescimento continua no servidor, sem uso pela tela.
 
 export default function CmmPage() {
-  const [aba, setAba] = usePersistedState('cmm_aba', 'cmm')
-
   return (
     <div className="p-6 space-y-6 max-w-screen-2xl mx-auto">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">CMM / Analise de Vendas</h1>
+        <h1 className="text-2xl font-bold text-gray-900">CMM / Estoque e Pacientes</h1>
         <p className="text-sm text-gray-500 mt-0.5">Consumo medio mensal, estoque e previsao de compra</p>
       </div>
 
-      <div className="border-b border-gray-200">
-        <nav className="flex gap-0">
-          {[['cmm', 'CMM / Estoque e Pacientes'], ['crescimento', 'Crescimento de Vendas']].map(([id, label]) => (
-            <button key={id} onClick={() => setAba(id)}
-              className={'px-5 py-2.5 text-sm font-medium border-b-2 transition ' + (aba === id
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300')}>
-              {label}
-            </button>
-          ))}
-        </nav>
-      </div>
-
-      {aba === 'cmm'         && <TabCmm />}
-      {aba === 'crescimento' && <TabCrescimento />}
+      <TabCmm />
     </div>
   )
 }

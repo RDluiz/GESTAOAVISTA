@@ -10,6 +10,7 @@ from app.deps import (get_current_user, require_admin, get_backend, get_user_ufs
                       require_admin_ou_supervisor)
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
+from services.cmm_consumo import calcular_bases_cmm, resumos_por_cliente, norm_cliente
 
 router = APIRouter(prefix="/api/cmm", tags=["cmm"])
 logger = logging.getLogger("oncoprod.cmm")
@@ -249,6 +250,30 @@ def _get_cmm_base(backend, user_ufs=None):
                 df = _calcular_ultima_compra(df, df_vendas, backend=backend)
             except Exception as e:
                 logger.warning(f"Erro ao calcular ultima compra: {e}")
+            # (11/11/2026) As DUAS bases do consumo, a pedido do Luiz — "por
+            # contrato" e "por cliente" — pela régua do consumo entre compras
+            # (services/cmm_consumo.py), líquido de devolução, com o histórico
+            # de compras para a tela calcular o estoque por saldo corrido.
+            # ANTES só existia o `_cons_mes_mat` acima, que (medido no dado
+            # real) dava a compra inteira como consumo mensal em 2.025 linhas,
+            # ignorava 135.661 unidades devolvidas e deixava 174 contratos
+            # vigentes sem última compra (logo sem estoque e sem dias). As
+            # colunas antigas continuam na base só para a tela reconhecer uma
+            # resposta velha; quem manda agora são `_cmm_contrato`/`_cmm_cliente`.
+            try:
+                equiv = backend.contratos.db.carregar_mapa_equiv_clientes(norm_fn=norm_cliente)
+            except Exception as e:
+                logger.warning(f"Erro ao carregar equivalências de clientes: {e}")
+                equiv = {}
+            df = calcular_bases_cmm(df, df_vendas, equiv)
+            # Continua valendo a regra de 01/07/2026 ("só devem aparecer
+            # contratos que fazem parte do cálculo"): entra quem tem venda
+            # PRÓPRIA. Ter compra só na base do cliente não põe o contrato na
+            # tela — senão todo contrato antigo do cliente voltaria a aparecer.
+            df["_tem_venda_item"] = (
+                df["_tem_venda_item"].fillna(False).astype(bool)
+                | df["_cmm_contrato_n"].notna()
+            )
         else:
             df["_cons_mes_mat"]    = 0.0
             df["_tem_venda_item"]  = False
@@ -423,14 +448,24 @@ def calcular_cmm(
 
     COLS_STR = ["laboratorio", "contrato", "orgao", "uf_cliente", "descricao",
                 "modalidade", "vigencia", "estoque_secretaria_data", "prioridade", "oportunidade",
-                "_ult_compra_data", "_cmm_data_max", "_cmm_metodo"]
+                "_ult_compra_data", "_cmm_data_max", "_cmm_metodo",
+                "_cmm_contrato_metodo", "_cmm_cliente_metodo",
+                "_cmm_contrato_ult_data", "_cmm_cliente_ult_data"]
     COLS_NUM = ["saldo", "_cons_mes_mat", "estoque_secretaria", "estoque_calculado",
                 "estoque_manual", "qtd_pacientes", "cmm_override",
-                "_ult_compra_qtd", "_cmm_meses", "_cmm_total"]
+                "_ult_compra_qtd", "_cmm_meses", "_cmm_total",
+                "_cmm_contrato", "_cmm_cliente", "_cmm_contrato_n", "_cmm_cliente_n",
+                "_cmm_contrato_total", "_cmm_cliente_total",
+                "_cmm_contrato_ult_qtd", "_cmm_cliente_ult_qtd"]
+    # Histórico de compras ([[data, qtd líquida], ...]) de cada base: a tela
+    # calcula o estoque por saldo corrido com o consumo que estiver valendo
+    # (o calculado da base escolhida ou o manual).
+    COLS_LISTA = ["_compras_contrato", "_compras_cliente"]
 
     cols_str = [c for c in COLS_STR if c in df.columns]
     cols_num = [c for c in COLS_NUM if c in df.columns]
-    cols_existentes = cols_str + cols_num
+    cols_lista = [c for c in COLS_LISTA if c in df.columns]
+    cols_existentes = cols_str + cols_num + cols_lista
     df_out = df[[c for c in cols_existentes if c in df.columns]].copy()
     df_out.columns = [c.upper() for c in df_out.columns]
 
@@ -450,7 +485,9 @@ def calcular_cmm(
         rec = {}
         for col in df_out.columns:
             v = row[col]
-            if pd.isna(v) if not isinstance(v, str) else False:
+            if isinstance(v, (list, tuple)):
+                rec[col] = list(v)          # histórico de compras (pd.isna quebraria em lista)
+            elif pd.isna(v) if not isinstance(v, str) else False:
                 rec[col] = None
             else:
                 rec[col] = v
@@ -715,37 +752,19 @@ def _calcular_por_produto(df_contratos, df_vendas, backend, filtros):
     # Gap (dias desde última venda até hoje)
     dt_max_group["_gap_dias"] = (agora - dt_max_group["_dt_max"]).dt.days
 
-    # Para cada grupo: filtra vendas nos 12 meses anteriores à última venda
-    # (usando merge + filtro booleano — SEM .query() que pode travar)
-    dv_com_max = dv.merge(dt_max_group[GRP + ["_dt_max"]], on=GRP, how="inner")
-    data_inicio = dv_com_max["_dt_max"] - pd.Timedelta(days=365)
-    mascara_12m = (dv_com_max["data_emissao"] >= data_inicio) & (dv_com_max["data_emissao"] <= dv_com_max["_dt_max"])
-    dv_12m = dv_com_max[mascara_12m]
-    logger.info(f"[CMM Consolidado] Vendas na janela 12m: {len(dv_12m)} linhas")
-
-    GAP_LIMITE = 365  # 12 meses
-
-    if dv_12m.empty:
-        # Fallback: usa todo o histórico disponível
-        logger.info("[CMM Consolidado] Sem vendas nos últimos 12 meses — usando histórico total")
-        cmm = dv.groupby(GRP, as_index=False).agg(
-            _total=("quantidade", "sum"),
-            _meses=("_mes", "nunique"),
-        )
-        cmm["_cmm"] = cmm["_total"] / cmm["_meses"].clip(lower=1)
-        cmm["_cmm_metodo"] = "MÉDIA GERAL"
-    else:
-        cmm = dv_12m.groupby(GRP, as_index=False).agg(
-            _total=("quantidade", "sum"),
-            _meses=("_mes", "nunique"),
-        )
-
-        # Gap-aware: decide entre MAT/12 e MÉDIA ATIVA
-        cmm = cmm.merge(dt_max_group[GRP + ["_gap_dias"]], on=GRP, how="left")
-        tem_gap = cmm["_gap_dias"].fillna(0) > GAP_LIMITE
-        cmm["_cmm"] = np.where(tem_gap, cmm["_total"] / cmm["_meses"].clip(lower=1), cmm["_total"] / 12.0)
-        cmm["_cmm_metodo"] = np.where(tem_gap, "MÉDIA ATIVA", "MAT/12")
-        cmm.drop(columns=["_gap_dias"], errors="ignore", inplace=True)
+    # (11/11/2026) CMM do grupo pela régua do consumo entre compras, líquido
+    # de devolução (services/cmm_consumo.py) — a mesma da visão Por Contrato.
+    # ANTES: janela de 12 meses terminando na ÚLTIMA compra ÷ 12 (cliente novo
+    # ficava subestimado; grupo parado dividia pelos meses COM entrega e o CMM
+    # virava a compra inteira) e a devolução era descartada com a venda
+    # original contando. `_compras` é o histórico para o estoque corrido.
+    resumos = resumos_por_cliente(df_vendas, equiv_map)
+    linhas_cmm = [
+        dict(zip(GRP, k), _cmm=r["cmm"], _cmm_metodo=r["metodo"], _meses=r["n_compras"],
+             _total=r["total"], _compras=r["compras"])
+        for k, r in resumos.items() if r["cmm"] is not None
+    ]
+    cmm = pd.DataFrame(linhas_cmm, columns=GRP + ["_cmm", "_cmm_metodo", "_meses", "_total", "_compras"])
 
     # Garante que todos os grupos tenham _dt_max
     cmm = dt_max_group[GRP + ["_dt_max"]].merge(cmm, on=GRP, how="left")
@@ -1073,7 +1092,7 @@ def _calcular_por_produto(df_contratos, df_vendas, backend, filtros):
             "_CMM_TOTAL":              _fv("_total"),
             "_TOTAL_HISTORICO":        _fv("_total_hist"),
             "_CMM_DATA_MAX":           dt_str,
-            "_CMM_METODO":             _sv("_cmm_metodo") or "MAT/12",
+            "_CMM_METODO":             _sv("_cmm_metodo") or "",
             "_ULT_COMPRA_QTD":         _fv("_ult_qtd"),
             "_ULT_COMPRA_DATA":        dt_str,
             "ESTOQUE_SECRETARIA":      _fv("_est_sec"),
@@ -1084,6 +1103,7 @@ def _calcular_por_produto(df_contratos, df_vendas, backend, filtros):
             "OPORTUNIDADE":            _sv("_oportunidade"),
             "_SALDO":                  _fv("_saldo"),
             "_VIGENCIA":               _sv("_vigencia"),
+            "_COMPRAS":                (list(row.get("_compras")) if isinstance(row.get("_compras"), (list, tuple)) else []),
             "_IS_POR_PRODUTO":         True,
             "_groupRows":              group_rows,
             "_groupKey":               "|".join(grp_key),
