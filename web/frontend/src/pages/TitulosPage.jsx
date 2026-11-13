@@ -5,7 +5,7 @@ import { useConsultor } from '../hooks/useConsultor'
 import { usePersistedState } from '../hooks/usePersistedState'
 import {
   Upload, Mail, CheckCircle, RefreshCw, AlertCircle, DownloadCloud,
-  Loader2, X, FileText, Inbox, Trash2, Clock, MessageSquare, FileSpreadsheet, Scale,
+  Loader2, X, FileText, Inbox, Trash2, Clock, MessageSquare, FileSpreadsheet, Scale, Printer,
 } from 'lucide-react'
 import { fmtBRL } from '../utils/format'
 import { useImportDate } from '../hooks/useImportDate'
@@ -185,6 +185,81 @@ function ObsInadModal({ row, onSalvar, onClose }) {
 }
 
 /* ═══════════════════════════════════════════════════════════════
+   IMPRESSÃO EM PDF — relatórios de observações
+   Mesma convenção do DataTable: abre janela com HTML próprio e chama
+   print(); o usuário escolhe "Salvar como PDF". Sem dependência nova.
+   ═══════════════════════════════════════════════════════════════ */
+function imprimirObservacoes(titulo, itens, metaDe) {
+  const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const agora = new Date().toLocaleString('pt-BR')
+  const blocos = itens.map(d => `
+<div class="card">
+  <div class="cab"><b>${esc(d.cliente)}</b>${metaDe(d).filter(Boolean).map(m => `<span>${esc(m)}</span>`).join('')}
+    <span class="upd">Atualizado: ${esc(d.atualizado_em)}</span></div>
+  <pre>${esc(d.observacao)}</pre>
+</div>`).join('')
+  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"/><title>${esc(titulo)}</title>
+<style>
+body{font-family:Arial,sans-serif;font-size:11px;margin:10mm;color:#1f2937}
+h2{font-size:15px;margin:0 0 2px;color:#1e3a5f}
+.sub{font-size:10px;color:#6b7280;margin-bottom:10px}
+.card{border:1px solid #d1d5db;border-radius:6px;padding:8px 10px;margin-bottom:8px;page-break-inside:avoid;break-inside:avoid}
+.cab{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;font-size:10px;color:#4b5563;margin-bottom:6px}
+.cab b{font-size:11px;color:#111827}
+.upd{margin-left:auto;font-size:9px;color:#9ca3af}
+pre{background:#f3f4f6;border-radius:4px;padding:6px 8px;margin:0;white-space:pre-wrap;word-wrap:break-word;font-family:Consolas,monospace;font-size:10px;line-height:1.5}
+@media print{@page{size:portrait;margin:10mm}}
+</style></head><body>
+<h2>${esc(titulo)}</h2>
+<div class="sub">${itens.length} registro(s) — emitido em ${esc(agora)}</div>
+${blocos}
+</body></html>`
+  const w = window.open('', '_blank', 'width=1000,height=800')
+  if (!w) { alert('Permita pop-ups para gerar o PDF.'); return }
+  w.document.write(html); w.document.close(); w.focus()
+  setTimeout(() => w.print(), 400)
+}
+
+/* Barra de seleção + botão de impressão, comum aos dois relatórios. */
+function BarraImpressao({ dados, chaveDe, selecionados, setSelecionados, onImprimir }) {
+  const todos = dados.length > 0 && dados.every(d => selecionados.has(chaveDe(d)))
+  const qtd = dados.filter(d => selecionados.has(chaveDe(d))).length
+  function alternarTodos() {
+    setSelecionados(todos ? new Set() : new Set(dados.map(chaveDe)))
+  }
+  return (
+    <div className="px-6 py-2 border-b flex flex-wrap items-center gap-3 text-sm">
+      <label className="flex items-center gap-2 cursor-pointer text-gray-600 select-none">
+        <input type="checkbox" checked={todos} onChange={alternarTodos} disabled={dados.length === 0}
+          className="w-4 h-4 accent-brand-600" />
+        Selecionar todos
+      </label>
+      <span className="text-xs text-gray-400">
+        {qtd > 0 ? `${qtd} selecionado(s)` : 'Nenhum selecionado — imprime todos'}
+      </span>
+      <button onClick={onImprimir} disabled={dados.length === 0}
+        className="ml-auto px-3 py-1.5 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700 disabled:opacity-50 flex items-center gap-1.5">
+        <Printer size={14} />
+        {qtd > 0 ? `Imprimir selecionados (${qtd})` : `Imprimir todos (${dados.length})`}
+      </button>
+    </div>
+  )
+}
+
+function itensParaImprimir(dados, chaveDe, selecionados) {
+  const sel = dados.filter(d => selecionados.has(chaveDe(d)))
+  return sel.length > 0 ? sel : dados
+}
+
+function alternarSelecao(setSelecionados, chave) {
+  setSelecionados(prev => {
+    const n = new Set(prev)
+    n.has(chave) ? n.delete(chave) : n.add(chave)
+    return n
+  })
+}
+
+/* ═══════════════════════════════════════════════════════════════
    MODAL — relatório de observações
    ═══════════════════════════════════════════════════════════════ */
 function RelatorioObsInadModal({ onClose }) {
@@ -192,6 +267,15 @@ function RelatorioObsInadModal({ onClose }) {
   const [loading, setLoading] = useState(true)
   const [filtroConsultor, setFiltroConsultor] = useState('')
   const [filtroCliente, setFiltroCliente] = useState('')
+  const [selecionados, setSelecionados] = useState(() => new Set())
+  const chaveDe = d => `${d.titulo}|${d.cliente}`
+
+  function imprimir() {
+    const fmtValor = v => (v && v !== '0.0') ? `R$ ${parseFloat(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : ''
+    imprimirObservacoes('Relatório de Observações — Inadimplência',
+      itensParaImprimir(dados, chaveDe, selecionados),
+      d => [`Título ${d.titulo}`, d.consultor, d.uf, fmtValor(d.valor)])
+  }
 
   async function carregar() {
     setLoading(true)
@@ -201,6 +285,7 @@ function RelatorioObsInadModal({ onClose }) {
       if (filtroCliente) params.cliente = filtroCliente
       const r = await api.get('/titulos/inadimplencia/observacoes-relatorio', { params })
       setDados(r.data.dados || [])
+      setSelecionados(new Set())
     } catch { alert('Erro ao carregar relatório.') }
     finally { setLoading(false) }
   }
@@ -229,6 +314,8 @@ function RelatorioObsInadModal({ onClose }) {
           </button>
           <span className="text-xs text-gray-500 ml-auto">{dados.length} registro(s)</span>
         </div>
+        <BarraImpressao dados={dados} chaveDe={chaveDe} selecionados={selecionados}
+          setSelecionados={setSelecionados} onImprimir={imprimir} />
 
         {/* Tabela */}
         <div className="flex-1 overflow-y-auto p-6">
@@ -239,8 +326,11 @@ function RelatorioObsInadModal({ onClose }) {
           ) : (
             <div className="space-y-3">
               {dados.map((d, i) => (
-                <div key={i} className="border border-gray-200 rounded-xl p-4 bg-white hover:shadow-sm transition">
+                <div key={i} className={`border rounded-xl p-4 bg-white hover:shadow-sm transition ${selecionados.has(chaveDe(d)) ? 'border-brand-500 ring-1 ring-brand-100' : 'border-gray-200'}`}>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 mb-2">
+                    <input type="checkbox" checked={selecionados.has(chaveDe(d))}
+                      onChange={() => alternarSelecao(setSelecionados, chaveDe(d))}
+                      className="w-4 h-4 accent-brand-600 cursor-pointer" title="Selecionar para impressão" />
                     <span className="font-semibold text-gray-800">{d.cliente}</span>
                     <span>Título {d.titulo}</span>
                     {d.consultor && <span>👤 {d.consultor}</span>}
@@ -345,6 +435,14 @@ function RelatorioObsTitulosModal({ onClose }) {
   const [dados, setDados] = useState([])
   const [loading, setLoading] = useState(true)
   const [filtroNome, setFiltroNome] = useState('')
+  const [selecionados, setSelecionados] = useState(() => new Set())
+  const chaveDe = d => `${d.ndoc}|${d.cliente}`
+
+  function imprimir() {
+    imprimirObservacoes('Relatório de Observações — Títulos',
+      itensParaImprimir(dados, chaveDe, selecionados),
+      d => [`N° Doc. ${d.ndoc}`, d.status])
+  }
 
   async function carregar() {
     setLoading(true)
@@ -353,6 +451,7 @@ function RelatorioObsTitulosModal({ onClose }) {
       if (filtroNome) params.nome = filtroNome
       const r = await api.get('/titulos/observacoes-titulos-relatorio', { params })
       setDados(r.data.dados || [])
+      setSelecionados(new Set())
     } catch { alert('Erro ao carregar relatório.') }
     finally { setLoading(false) }
   }
@@ -377,6 +476,8 @@ function RelatorioObsTitulosModal({ onClose }) {
           </button>
           <span className="text-xs text-gray-500 ml-auto">{dados.length} registro(s)</span>
         </div>
+        <BarraImpressao dados={dados} chaveDe={chaveDe} selecionados={selecionados}
+          setSelecionados={setSelecionados} onImprimir={imprimir} />
         <div className="flex-1 overflow-y-auto p-6">
           {loading ? (
             <div className="text-center text-gray-400 text-sm py-8"><Loader2 size={16} className="animate-spin inline" /> Carregando...</div>
@@ -385,8 +486,11 @@ function RelatorioObsTitulosModal({ onClose }) {
           ) : (
             <div className="space-y-3">
               {dados.map((d, i) => (
-                <div key={i} className="border border-gray-200 rounded-xl p-4 bg-white hover:shadow-sm transition">
+                <div key={i} className={`border rounded-xl p-4 bg-white hover:shadow-sm transition ${selecionados.has(chaveDe(d)) ? 'border-brand-500 ring-1 ring-brand-100' : 'border-gray-200'}`}>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 mb-2">
+                    <input type="checkbox" checked={selecionados.has(chaveDe(d))}
+                      onChange={() => alternarSelecao(setSelecionados, chaveDe(d))}
+                      className="w-4 h-4 accent-brand-600 cursor-pointer" title="Selecionar para impressão" />
                     <span className="font-semibold text-gray-800">{d.cliente}</span>
                     <span>N° Doc. {d.ndoc}</span>
                     {d.status && <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${d.status === 'PAGO' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{d.status}</span>}
@@ -852,6 +956,14 @@ function montarColunasInad(mesesPerda) {
     },
   }))
   return [
+    // Baixa detectada pelo CSV diário (antes da planilha do mês seguinte).
+    // O ⚠ marca a baixa de um título que estava classificado em perda/
+    // recuperação — vale, mas pede conferência. Se a linha reaparecer numa
+    // reimportação da planilha mensal, a baixa é desfeita automaticamente
+    // (relatório oficial manda) — mas fica sinalizada aqui em vez de
+    // simplesmente sumir, porque pode ter sido a planilha que estava
+    // desatualizada, não o CSV diário que errou.
+    { key: 'data_baixa', label: 'BAIXA (CSV DIÁRIO)', render: (v, row) => renderBaixaCsv(v, row) },
     { key: 'loja',            label: 'LOJA' },
     { key: 'cod_sap',         label: 'COD SAP' },
     { key: 'titulo',          label: 'TITULO' },
@@ -879,14 +991,6 @@ function montarColunasInad(mesesPerda) {
     { key: 'perda_recuperacao', label: 'PERDA+RECUPERAÇÃO', render: v => {
       const n = parseFloat(v)||0; return n > 0 ? <span className="font-bold text-purple-600">{fmtBRL(n)}</span> : <span className="text-gray-400">-</span>
     }},
-    // Baixa detectada pelo CSV diário (antes da planilha do mês seguinte).
-    // O ⚠ marca a baixa de um título que estava classificado em perda/
-    // recuperação — vale, mas pede conferência. Se a linha reaparecer numa
-    // reimportação da planilha mensal, a baixa é desfeita automaticamente
-    // (relatório oficial manda) — mas fica sinalizada aqui em vez de
-    // simplesmente sumir, porque pode ter sido a planilha que estava
-    // desatualizada, não o CSV diário que errou.
-    { key: 'data_baixa', label: 'BAIXA (CSV DIÁRIO)', render: (v, row) => renderBaixaCsv(v, row) },
     { key: 'data_pagamento', label: 'DATA DA BAIXA', render: v => v ? <span className="text-blue-600 font-semibold">{v}</span> : null },
   ]
 }

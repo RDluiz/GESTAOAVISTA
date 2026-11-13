@@ -3,7 +3,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useConsultor } from '../hooks/useConsultor'
 import {
   LayoutDashboard, FileText, BarChart3, ShoppingCart, LogOut, ChevronLeft, ChevronRight,
-  Users, Activity, Link2, Warehouse, AlertCircle, Search, Settings, UserCheck, Key, X, Menu, FileSpreadsheet
+  Users, Activity, Link2, Warehouse, AlertCircle, Search, Settings, UserCheck, Key, X, Menu, FileSpreadsheet, Store, Pill, ShieldAlert
 } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { changePassword } from '../api/auth'
@@ -23,6 +23,11 @@ const NAV = [
   { to: '/cmm',       label: 'CMM',              icon: Activity },
   { to: '/dashboard-comparativo', label: 'Dash Vendas', icon: LayoutDashboard },
   { to: '/processos-kpi', label: 'Processos KPI', icon: FileSpreadsheet },
+  { to: '/mercado', label: 'Mercado', icon: Store },
+  { to: '/moleculas', label: 'Moléculas', icon: Pill },
+  // Regras de captação por órgão/laboratório (11/11/2026). Fica no menu de
+  // todos: supervisor edita, consultor lê. O admin também acha em Configurações.
+  { to: '/regras', label: 'Regras', icon: ShieldAlert },
 ]
 
 /** Hook simples de media query inline */

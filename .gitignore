@@ -119,3 +119,12 @@ Onco+/
 
 # Cópia de segurança do scripts/emagrecer_banco.py (30/10/2026)
 dados_antes_emagrecer.db
+
+# Material de trabalho na raiz (não é código) — 13/11/2026
+_backup/
+_to_delete/
+logs/
+Claude outputs/
+LABORATORIOS - MOLECULAS/
+.claude/
+.superpowers/

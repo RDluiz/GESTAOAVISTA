@@ -220,3 +220,47 @@ def test_baixado_aparece_como_zona_no_painel_de_risco(svc, db_vazio, tmp_path):
     assert resumo["zonas"]["baixado"]["qtd"] == 1
     # Não conta mais como valor em risco
     assert resumo["valor_em_risco"] == 0.0
+
+
+def test_reaplicar_merge_nao_reabre_titulo_baixado_pelo_csv(svc, db_vazio, tmp_path):
+    """Regressão: ao final da importação do Outlook, reaplicar_merge_inadimplencia()
+    é chamado. Se o título acabou de ser baixado pelo CSV diário (baixado=1 na
+    inadimplência), o merge NÃO pode reabri-lo para ABERTO nem apagar data_pagamento,
+    e a data de baixa/pagamento deve respeitar data_arquivo do CSV."""
+    svc.importar_inadimplencia(montar_xlsx_titulos(tmp_path, "nov.xlsx", [
+        _linha_titulos(386099, 2132221, "COMANDO DA MARINHA",
+                       **{"VALOR": 21234.0, "PERDA": 0.0, "RECUPERAÇÃO": 0.0}),
+    ]))
+    _inserir_titulo_completo(db_vazio, "2501787922", "386099", "DF",
+                             "25002132221", "25002132221", 21234.0)
+
+    # 04/11: ainda aberto no CSV
+    svc.importar_csv(_csv(tmp_path, [
+        ["2501787922", "386099", "DF", "25002132221", "25002132221", "21.234,00", "COMANDO DA MARINHA"],
+        ["9999999999", "391454", "DF", "28000099999", "28000099999", "10,00", "OUTRO"],
+    ], nome="csv_0411.csv"), data_arquivo="2026-11-04")
+
+    # 06/11: sumiu do CSV -> baixado
+    res = svc.importar_csv(_csv(tmp_path, [
+        ["9999999999", "391454", "DF", "28000099999", "28000099999", "10,00", "OUTRO"],
+    ], nome="csv_0611.csv"), data_arquivo="2026-11-06")
+    assert res["baixas_inad"] == 1
+
+    # Simula o passo final de importar_titulos_outlook
+    svc.reaplicar_merge_inadimplencia()
+
+    linha = linha_inad(db_vazio, "386099", "2132221")
+    assert linha["baixado"] == 1
+    assert linha["data_baixa"] == "2026-11-06"
+
+    conn = db_vazio.get_connection()
+    try:
+        row = conn.execute(
+            "SELECT status, data_pagamento, data_arquivo FROM titulos WHERE ndoc='2501787922'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row[0] == "PAGO"
+    assert row[1] == "2026-11-06"
+    assert row[2] == "2026-11-04"
+

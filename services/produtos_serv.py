@@ -21,6 +21,7 @@ import pandas as pd
 from .apresentacao import analisar as analisar_apresentacao
 from .reme import molecula_base
 from .pncp_service import _norm
+from .razao_social import tirar_razao_social
 
 logger = logging.getLogger("oncoprod.produtos")
 
@@ -73,6 +74,12 @@ def importar(db, caminho: str, apenas_ativos: bool = False,
         pa = str(r.get(mapa["principio_ativo"], "") or "").strip()
         if not pa:
             continue
+        # 09/11/2026: a planilha do LICITASYS trouxe o laboratório colado no
+        # princípio ativo ("GLAXOSMITHKLINE BRASIL LTDA DICLORIDRATO DE
+        # MOMELOTINIBE MONOIDRATADO", produto OJJAARA). Cada palavra virava
+        # termo de busca na aba Mercado — nasceu a "molécula" BRASIL.
+        lab_planilha = str(r.get(mapa.get("laboratorio", ""), "") or "").strip()
+        pa = tirar_razao_social(pa, lab_planilha)
         status = str(r.get(mapa.get("status", ""), "") or "Ativo").strip() or "Ativo"
         if apenas_ativos and _norm(status) != "ATIVO":
             continue

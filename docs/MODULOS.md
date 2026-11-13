@@ -26,6 +26,8 @@
 | **reme** | reme, pca | `MODULO_REME` | 1 |
 | **auditoria** | auditoria | `MODULO_AUDITORIA` | 1 |
 | **kpi** | kpi (planilha KPI DE PROCESSOS DIÁRIO + rotina `kpi_processos`) | `MODULO_KPI` | 1 |
+| **mercado** | mercado (dados abertos PB e CE; rotina `dados_publicos`) | `MODULO_MERCADO` | 1 |
+| **moleculas** | moleculas (ficha da molécula: marcas, onde vendemos, laboratórios, concorrência, preço, próximas compras — só leitura) | `MODULO_MOLECULAS` | 1 |
 | **erros** | erros | — (nunca desliga) | sempre |
 
 ## Como desligar um módulo

@@ -408,8 +408,8 @@ function exportarComparativoCSV(data, cards) {
   L.push('')
   L.push('RESUMO')
   L.push('Indicador;Valor')
-  L.push(`Vendas ${b};${_num2(cards.total_base)}`)
   L.push(`Vendas ${c};${_num2(cards.total_comp)}`)
+  L.push(`Vendas ${b};${_num2(cards.total_base)}`)
   L.push(`Diferenca;${_num2(cards.diferenca)}`)
   L.push(`Crescimento %;${cards.pct_geral}`)
   L.push(`Itens analisados;${cards.itens_analisados}`)
@@ -423,10 +423,10 @@ function exportarComparativoCSV(data, cards) {
     rows.forEach(r => L.push(linhaCSV(cols.map(col => r[col]))))
     L.push('')
   }
-  const colsLab  = ['Laboratório', `Valor ${b}`, `Valor ${c}`, 'Var. R$', 'Cresc%']
-  const colsProd = ['Produto',     `Valor ${b}`, `Valor ${c}`, 'Var. R$', 'Cresc%']
-  const colsCli  = ['Cliente',     `Valor ${b}`, `Valor ${c}`, 'Var. R$', 'Cresc%']
-  const colsUF   = ['UF',          `Valor ${b}`, `Valor ${c}`, 'Var. R$', 'Cresc%']
+  const colsLab  = ['Laboratório', `Valor ${c}`, `Valor ${b}`, 'Var. R$', 'Cresc%']
+  const colsProd = ['Produto',     `Valor ${c}`, `Valor ${b}`, 'Var. R$', 'Cresc%']
+  const colsCli  = ['Cliente',     `Valor ${c}`, `Valor ${b}`, 'Var. R$', 'Cresc%']
+  const colsUF   = ['UF',          `Valor ${c}`, `Valor ${b}`, 'Var. R$', 'Cresc%']
   tabela('LABORATORIOS (completo)', data.full_lab,  colsLab)
   tabela('PRODUTOS (completo)',     data.full_prod, colsProd)
   tabela('CLIENTES (completo)',     data.full_cli,  colsCli)
@@ -485,8 +485,9 @@ function exportarComparativoPDF(data, cards, filtros) {
   const completas = campo => ([
     { tipo: 'idx', t: '#', w: '4%' },
     { k: campo, t: campo, tipo: 'texto', w: '40%' },
-    { k: colB, t: colB, tipo: 'money', w: '15%' },
+    // ordem do calendário: período anterior antes do atual
     { k: colC, t: colC, tipo: 'money', w: '15%' },
+    { k: colB, t: colB, tipo: 'money', w: '15%' },
     { k: 'Var. R$', t: 'Variação R$', tipo: 'delta', w: '16%' },
     { k: 'Cresc%', t: 'Variação %', tipo: 'pct', w: '10%' },
   ])
@@ -658,8 +659,8 @@ function exportarComparativoPDF(data, cards, filtros) {
 ${secao('1', 'Resumo executivo',
   'Todos os números deste relatório já consideram os filtros listados acima.', `
   <div class="kpis">
-    ${kpi(`Vendas ${b}`, money(totB))}
     ${kpi(`Vendas ${c}`, money(totC))}
+    ${kpi(`Vendas ${b}`, money(totB))}
     ${kpi('Variação', pct(cards.pct_geral), sinal(dif), cor(dif))}
     ${kpi('Itens comparados', String(cards.itens_analisados), `${cards.crescendo} em alta · ${cards.caindo} em queda`)}
   </div>
@@ -863,10 +864,10 @@ export default function DashboardComparativoPage() {
   const lblBase = lblBaseDe(cards)
   const lblComp = lblCompDe(cards)
 
-  const colsLab  = ['Laboratório', `Valor ${lblBase}`, `Valor ${lblComp}`, 'Var. R$', 'Cresc%']
-  const colsProd = ['Produto',     `Valor ${lblBase}`, `Valor ${lblComp}`, 'Var. R$', 'Cresc%']
-  const colsCli  = ['Cliente',     `Valor ${lblBase}`, `Valor ${lblComp}`, 'Var. R$', 'Cresc%']
-  const colsUF   = ['UF',          `Valor ${lblBase}`, `Valor ${lblComp}`, 'Var. R$', 'Cresc%']
+  const colsLab  = ['Laboratório', `Valor ${lblComp}`, `Valor ${lblBase}`, 'Var. R$', 'Cresc%']
+  const colsProd = ['Produto',     `Valor ${lblComp}`, `Valor ${lblBase}`, 'Var. R$', 'Cresc%']
+  const colsCli  = ['Cliente',     `Valor ${lblComp}`, `Valor ${lblBase}`, 'Var. R$', 'Cresc%']
+  const colsUF   = ['UF',          `Valor ${lblComp}`, `Valor ${lblBase}`, 'Var. R$', 'Cresc%']
   const colsPareto     = ['Laboratório', `Valor ${lblBase}`, 'Part.%', 'Acum.%']
   const colsParetoProd = ['Produto',     `Valor ${lblBase}`, 'Part.%', 'Acum.%']
 
@@ -906,8 +907,8 @@ export default function DashboardComparativoPage() {
   /* cards KPI */
   const crescInfo = corPct(cards?.pct_geral)
   const kpiCards = cards ? [
-    { icon: DollarSign, iconBg: 'bg-brand-600',  label: `Vendas ${lblBase}`, value: fmtBRLM(cards.total_base), sub: fmtBRL(cards.total_base) },
     { icon: DollarSign, iconBg: 'bg-slate-500',  label: `Vendas ${lblComp}`, value: fmtBRLM(cards.total_comp), sub: fmtBRL(cards.total_comp) },
+    { icon: DollarSign, iconBg: 'bg-brand-600',  label: `Vendas ${lblBase}`, value: fmtBRLM(cards.total_base), sub: fmtBRL(cards.total_base) },
     { icon: crescInfo.icon, iconBg: crescInfo.bg, label: `Crescimento ${lblBase} vs ${lblComp}`,
       value: fmtPct(cards.pct_geral), badge: `${cards.diferenca < 0 ? '' : '+'}${fmtBRLM(cards.diferenca)}`, badgeColor: crescInfo.text },
     { icon: BarChart3, iconBg: 'bg-violet-500',  label: 'Itens Analisados', value: fmtNum(cards.itens_analisados, 0) },

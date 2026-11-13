@@ -10,6 +10,7 @@ const LoginPage = lazy(() => import('./pages/LoginPage'))
 const Layout = lazy(() => import('./components/Layout'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const ContratosPage = lazy(() => import('./pages/ContratosPage'))
+const RegrasPage = lazy(() => import('./pages/RegrasPage'))
 const RelatorioPage = lazy(() => import('./pages/RelatorioPage'))
 const VendasPage = lazy(() => import('./pages/VendasPage'))
 const UsersPage = lazy(() => import('./pages/UsersPage'))
@@ -23,6 +24,8 @@ const TitulosPage = lazy(() => import('./pages/TitulosPage'))
 const AuditoriaPage = lazy(() => import('./pages/AuditoriaPage'))
 const DashboardComparativoPage = lazy(() => import('./pages/DashboardComparativoPage'))
 const ConfiguracoesPage = lazy(() => import('./pages/ConfiguracoesPage'))
+const MercadoPage = lazy(() => import('./pages/MercadoPage'))
+const MoleculasPage = lazy(() => import('./pages/MoleculasPage'))
 
 function Loading() {
   return (
@@ -61,6 +64,9 @@ export default function App() {
                   <Route path="/auditoria" element={<AuditoriaPage />} />
                   <Route path="/dashboard-comparativo" element={<DashboardComparativoPage />} />
                   <Route path="/configuracoes" element={<ConfiguracoesPage />} />
+                  <Route path="/mercado" element={<MercadoPage />} />
+                  <Route path="/regras" element={<RegrasPage />} />
+                  <Route path="/moleculas" element={<MoleculasPage />} />
                 </Route>
                 <Route path="*" element={<Navigate to="/relatorio" replace />} />
               </Routes>

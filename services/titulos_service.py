@@ -424,7 +424,7 @@ class TitulosService:
             cur = conn.cursor()
 
             # Marca como PAGO (baixado)
-            # data_pagamento = data_arquivo (último CSV onde apareceu); cai para hoje se NULL
+            # data_pagamento = data_arq (data do CSV em que o título sumiu/baixou)
             # PROTEÇÃO: se o título ainda está vinculado a uma inadimplência ATIVA
             # com perda/recuperação > 0, NÃO marca PAGO — o relatório mensal
             # oficial (inadimplência) prevalece sobre a heurística "sumiu do
@@ -446,9 +446,9 @@ class TitulosService:
                 cur.execute(
                     """UPDATE titulos
                           SET status='PAGO',
-                              data_pagamento=COALESCE(data_arquivo, ?)
+                              data_pagamento=?
                         WHERE ndoc=? AND status='ABERTO'""",
-                    (hoje, ndoc),
+                    (data_arq, ndoc),
                 )
 
             # Upsert: novos e atualizados
@@ -493,7 +493,7 @@ class TitulosService:
         # Propaga a baixa para a inadimplência — só nos vínculos inequívocos.
         # Roda depois do commit para enxergar os títulos já com status PAGO
         # (o critério "nenhum outro título ABERTO na mesma linha" depende disso).
-        baixa = self._propagar_baixa_inadimplencia(sorted(pagos))
+        baixa = self._propagar_baixa_inadimplencia(sorted(pagos), data_baixa=data_arq)
 
         return {
             "total_csv": len(df),
@@ -522,7 +522,7 @@ class TitulosService:
         finally:
             conn.close()
 
-    def _propagar_baixa_inadimplencia(self, ndocs_baixados: list) -> dict:
+    def _propagar_baixa_inadimplencia(self, ndocs_baixados: list, data_baixa: str = None) -> dict:
         """Propaga a baixa dos títulos (CSV diário) para a inadimplência.
 
         Só marca a linha da inadimplência como baixada quando NÃO HÁ DÚVIDA
@@ -547,7 +547,7 @@ class TitulosService:
         if not ndocs_baixados:
             return {"baixados": 0, "conferir": 0, "ignorados": 0, "motivos": {}}
 
-        hoje = datetime.today().strftime("%Y-%m-%d")
+        dt_baixa = data_baixa if data_baixa else datetime.today().strftime("%Y-%m-%d")
         motivos = {"sem_match": 0, "ambiguo": 0, "valor_divergente": 0,
                    "outro_titulo_aberto": 0, "ja_baixado": 0}
         baixados = 0
@@ -671,7 +671,7 @@ class TitulosService:
                     "UPDATE inadimplencia SET baixado=1, data_baixa=?, "
                     "baixa_origem='csv_diario', baixa_ndoc=?, baixa_conferir=? "
                     "WHERE id=?",
-                    (hoje, str(ndoc), precisa_conferir, alvo["id"]),
+                    (dt_baixa, str(ndoc), precisa_conferir, alvo["id"]),
                 )
                 # Fecha o título junto: aqui o vínculo é inequívoco, o que
                 # supera a proteção genérica do importar_csv.
@@ -679,7 +679,7 @@ class TitulosService:
                     "UPDATE titulos SET status='PAGO', "
                     "data_pagamento=COALESCE(data_pagamento, ?) "
                     "WHERE ndoc=? AND status='ABERTO'",
-                    (hoje, str(ndoc)),
+                    (dt_baixa, str(ndoc)),
                 )
                 baixados += 1
                 conferir += precisa_conferir
@@ -2046,6 +2046,11 @@ class TitulosService:
         matches = self._computar_matches_inad(df_inad, df_titulos)
 
         # ── Monta UPDATEs (cnt_cred/nome_cnt_cred só se o título não tiver) ──
+        # Se a linha da inadimplência já está com baixado=1 (baixa confirmada
+        # pelo CSV diário via _propagar_baixa_inadimplencia), NÃO reabre o
+        # título para ABERTO — mantém (ou restaura) status='PAGO' e
+        # data_pagamento. Só reabre quando a inadimplência está em aberto
+        # (baixado=0).
         titulos_por_ndoc = df_titulos.set_index("ndoc")
         updates = []
         for ndoc, match in matches.items():
@@ -2054,6 +2059,8 @@ class TitulosService:
                 else match.get("cod_sap_str", "")
             nome_novo = tit["nome_cnt_cred"] if str(tit.get("nome_cnt_cred") or "").strip() \
                 else str(match.get("cliente", "") or "")
+            ja_baixado = 1 if int(match.get("baixado") or 0) == 1 else 0
+            dt_baixa_inad = str(match.get("data_baixa") or "").strip() or None
             updates.append((
                 str(match.get("consultor",   "") or ""),
                 str(match.get("regional",    "") or ""),
@@ -2063,11 +2070,14 @@ class TitulosService:
                 str(match.get("mes", "") or match.get("provisao", "") or ""),
                 cnt_cred_novo,
                 nome_novo,
+                ja_baixado,
+                ja_baixado,
+                dt_baixa_inad,
                 ndoc,
             ))
         sem_vinculo = len(df_titulos) - len(matches)
 
-        # ── Persiste (reabre PAGO via CASE — SQLite usa o valor antigo) ──
+        # ── Persiste (reabre PAGO via CASE apenas quando baixado=0) ──
         vinculados = 0
         if updates:
             conn = self.db.get_connection()
@@ -2078,8 +2088,16 @@ class TitulosService:
                           SET consultor=?, regional=?, empenho=?,
                               dias_atraso=?, perda=?, inad_mes=?,
                               cnt_cred=?, nome_cnt_cred=?,
-                              status = CASE WHEN status='PAGO' THEN 'ABERTO' ELSE status END,
-                              data_pagamento = CASE WHEN status='PAGO' THEN NULL ELSE data_pagamento END
+                              status = CASE
+                                  WHEN ?=1 THEN 'PAGO'
+                                  WHEN status='PAGO' THEN 'ABERTO'
+                                  ELSE status
+                              END,
+                              data_pagamento = CASE
+                                  WHEN ?=1 THEN COALESCE(NULLIF(data_pagamento, ''), ?)
+                                  WHEN status='PAGO' THEN NULL
+                                  ELSE data_pagamento
+                              END
                         WHERE ndoc=?""",
                     updates,
                 )

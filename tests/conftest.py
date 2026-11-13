@@ -33,6 +33,7 @@ os.environ.setdefault("ONCOPROD_LOG_DIR", tempfile.mkdtemp(prefix="oncoprod_logs
 # um contador no app_meta sempre que um cache é invalidado. Desligado na
 # suíte; tests/test_versao_dados.py religa apontando para um banco temporário.
 os.environ.setdefault("ONCOPROD_VERSAO_DADOS_OFF", "1")
+os.environ.setdefault("AGENDADOR_EXTERNO", "1")
 from pathlib import Path
 
 import pandas as pd

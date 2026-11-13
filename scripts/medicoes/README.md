@@ -33,3 +33,5 @@ Scripts de medição, amostragem e auditoria pontual (somente leitura sobre cóp
 | `medir_sinal_positivo.py` | 31/08/2026 (D2 v3) — Medição de sinal positivo de medicamento nas tabelas reais. |
 | `medir_t41_analise.py` | 09/09/2026 (T4.1) — Análise dos ~720 pares que a regra de irmã custou. |
 | `medir_todos_sql.py` | 10/11/2026 — Mede o 'Todos os estados' em SQL puro contra o painel atual (pandas). |
+
+> **10/11/2026:** `pncp_itens_cache.itens` passou a ser guardado comprimido (zlib). Script daqui que leia essa coluna direto precisa passar o valor por `services.pncp_service.desempacotar_itens` antes do `json.loads`.

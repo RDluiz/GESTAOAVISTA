@@ -247,6 +247,11 @@ export default function ReservasPage() {
         const data = r.data
         setTotal(data.total ?? 0)
         if (data.aviso) setAviso(data.aviso)
+        // 10/11/2026: a lista é limitada no servidor; antes o corte era mudo.
+        else if (data.truncado) setAviso(
+          `Mostrando as primeiras ${Number(data.limite).toLocaleString('pt-BR')} de `
+          + `${Number(data.total).toLocaleString('pt-BR')} reservas — filtre por UF, consultor ou `
+          + 'reserva atual para ver o resto. Os totais no rodapé são do conjunto inteiro.')
         const normalized = normalizarRows(data.reservas ?? [])
         setRows(normalized)
         if (normalized.length > 0) {

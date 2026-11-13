@@ -62,11 +62,19 @@ export function enviarTicket(ticket) {
 
 /** Tenta esvaziar a fila de tickets pendentes (boot ou após reconexão). */
 export async function drenarFila() {
+  // CORRIGIDO em 10/11/2026: sem token, o POST dava 401, o interceptor
+  // apagava a sessão e mandava para /login, a página recarregava e drenava
+  // a fila de novo — laço infinito na tela de login (visto no log do
+  // backend). Sem login a fila fica guardada; o Layout drena depois.
+  let token = ''
+  try { token = localStorage.getItem('oncoprod_token') || '' } catch { token = '' }
+  if (!token) return
   let fila = []
   try { fila = JSON.parse(localStorage.getItem(CHAVE_FILA) || '[]') } catch { fila = [] }
   while (fila.length) {
     try {
-      await api.post('/erros/', fila[0])
+      // `semRedirect401`: relatar um erro nunca pode custar a sessão (client.js).
+      await api.post('/erros/', fila[0], { semRedirect401: true })
       fila.shift()
     } catch {
       break // backend fora ou 429 — mantém a fila para a próxima tentativa

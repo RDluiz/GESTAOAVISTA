@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import api from '../api/client'
+import RegrasPainel from '../components/RegrasPainel'
 import {
   Settings, Save, RefreshCw, AlertCircle, CheckCircle, Wrench,
   AlertTriangle, Trash2, Layers, Edit3, User, MapPin, Mail, FileText,
@@ -14,6 +15,8 @@ const TABS = [
   { id: 'cobranca', label: 'Template Cobrança',     icon: FileText },
   { id: 'notificacao', label: 'Template Notificação', icon: Scale },
   { id: 'manutencao', label: 'Manutenção de Dados',  icon: Database },
+  // Regras de captação por órgão e por laboratório (11/11/2026)
+  { id: 'regras', label: 'Regras',  icon: ShieldCheck },
 ]
 
 const NOTIF_TEXTOS_VAZIO = {
@@ -1154,6 +1157,8 @@ export default function ConfiguracoesPage() {
       )}
 
       {/* ────────────── ABA: MANUTENÇÃO DE DADOS ───────────────── */}
+      {tabAtiva === 'regras' && <RegrasPainel />}
+
       {tabAtiva === 'manutencao' && (
         <div className="space-y-6">
           {/* Reprocessar Empenhos */}

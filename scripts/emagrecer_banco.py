@@ -2,10 +2,14 @@
 
 O QUE FAZ (nesta ordem):
   1. Recusa rodar se o sistema estiver aberto (banco em uso).
-  2. Faz uma cópia de segurança completa: dados_antes_emagrecer.db, na mesma
-     pasta (apague-a quando tiver conferido que está tudo certo).
+  2. Faz uma cópia de segurança completa e NOVA: dados_antes_emagrecer.db, na
+     mesma pasta (apague-a quando tiver conferido que está tudo certo). Se já
+     existe uma cópia de rodada anterior, ela é renomeada com a data dela
+     (dados_antes_emagrecer_AAAAMMDD.db) e NÃO é apagada — ver nota abaixo.
   3. Reescreve pncp_itens_cache guardando só os CAMPOS_ITEM_CACHE de cada
-     item (services/pncp_service.py). Quantidade e ordem dos itens não mudam.
+     item (services/pncp_service.py) e COMPRIMIDO (zlib — desde 10/11/2026;
+     medido: 538 MB → ~50 MB). Quantidade e ordem dos itens não mudam; o
+     sistema lê as duas formas (texto antigo e comprimido).
   4. Apaga as tabelas de cópia kpi_*_bak_* (criadas pela reconstrução do
      histórico do KPI; as cargas diárias seguintes já funcionaram).
   5. VACUUM — devolve o espaço ao disco. Sem ele o arquivo não diminui.
@@ -27,7 +31,9 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ))
 
-from services.pncp_service import enxugar_itens  # noqa: E402
+from services.pncp_service import (  # noqa: E402
+    desempacotar_itens, empacotar_itens, enxugar_itens,
+)
 
 BANCO = RAIZ / "dados.db"
 COPIA = RAIZ / "dados_antes_emagrecer.db"
@@ -40,9 +46,18 @@ def mb(p: Path) -> str:
 
 def contagens(conn):
     """(linhas, soma de itens) do cache — o que NÃO pode mudar."""
-    return conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(json_array_length(itens)),0) "
-        "FROM pncp_itens_cache WHERE json_valid(itens)").fetchone()
+    # ALTERADO em 10/11/2026: era `json_array_length` em SQL, que não lê a
+    # coluna comprimida. Conta em Python, lendo as duas formas.
+    linhas = itens = 0
+    for (valor,) in conn.execute("SELECT itens FROM pncp_itens_cache"):
+        try:
+            lista = json.loads(desempacotar_itens(valor) or "null")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(lista, list):
+            linhas += 1
+            itens += len(lista)
+    return (linhas, itens)
 
 
 def main() -> int:
@@ -71,16 +86,26 @@ def main() -> int:
 
     print(f"Tamanho antes: {mb(BANCO)}")
     if COPIA.exists():
-        # Nunca sobrescreve: numa 2ª rodada a cópia existente é a ORIGINAL,
-        # e o banco atual já está enxuto.
-        print(f"1/5 Cópia de segurança já existe ({COPIA.name}, {mb(COPIA)}) — mantida.")
-    else:
-        print(f"1/5 Cópia de segurança -> {COPIA.name} ...")
-        t = time.time()
-        destino = sqlite3.connect(str(COPIA))
-        conn.backup(destino)
-        destino.close()
-        print(f"    ok ({time.time()-t:.0f}s, {mb(COPIA)})")
+        # ALTERADO em 09/11/2026: antes, uma cópia existente era "mantida" e a
+        # rodada seguia SEM backup novo. Em 09/11 a cópia na pasta era a de
+        # 30/10 (10 dias de vendas, KPI e PNCP a menos) — restaurar dela seria
+        # perder dado. Agora a cópia antiga é renomeada com a data dela e uma
+        # cópia nova do banco atual é feita sempre. Nunca se apaga nada aqui:
+        # quem decide o que apagar é quem conferiu o resultado.
+        carimbo = time.strftime("%Y%m%d", time.localtime(COPIA.stat().st_mtime))
+        antiga = COPIA.with_name(f"dados_antes_emagrecer_{carimbo}.db")
+        n = 1
+        while antiga.exists():
+            antiga = COPIA.with_name(f"dados_antes_emagrecer_{carimbo}_{n}.db")
+            n += 1
+        COPIA.rename(antiga)
+        print(f"1/5 Cópia anterior renomeada para {antiga.name} ({mb(antiga)}).")
+    print(f"1/5 Cópia de segurança -> {COPIA.name} ...")
+    t = time.time()
+    destino = sqlite3.connect(str(COPIA))
+    conn.backup(destino)
+    destino.close()
+    print(f"    ok ({time.time()-t:.0f}s, {mb(COPIA)})")
 
     antes = contagens(conn)
     print(f"2/5 Enxugando pncp_itens_cache ({antes[0]} editais, {antes[1]} itens) ...")
@@ -92,20 +117,26 @@ def main() -> int:
         novos = []
         for chave, itens in conn.execute(
                 f"SELECT chave, itens FROM pncp_itens_cache WHERE chave IN ({marcas})", bloco):
+            texto = desempacotar_itens(itens)
             try:
-                lista = json.loads(itens)
+                lista = json.loads(texto)
             except (TypeError, ValueError):
+                # Não é JSON: preserva o conteúdo, só comprime se ainda é texto.
+                if isinstance(itens, str):
+                    novos.append((empacotar_itens(itens), chave))
                 continue
             novo = json.dumps(enxugar_itens(lista), ensure_ascii=False, separators=(",", ":"))
-            if novo != itens:
-                novos.append((novo, chave))
+            # Regrava se o enxugamento mudou algo OU se a linha ainda está em
+            # texto (10/11/2026: passa a ficar comprimida).
+            if novo != texto or isinstance(itens, str):
+                novos.append((empacotar_itens(novo), chave))
         if novos:
             # atualizado_em fica como está: é a data da coleta, não desta limpeza.
             conn.executemany("UPDATE pncp_itens_cache SET itens=? WHERE chave=?", novos)
             conn.commit()
             mudou += len(novos)
         print(f"    {min(i + LOTE, len(chaves))}/{len(chaves)}", end="\r")
-    print(f"\n    {mudou} editais reescritos")
+    print(f"\n    {mudou} editais reescritos (enxutos e/ou comprimidos)")
 
     print("3/5 Apagando tabelas de cópia do KPI (kpi_*_bak_*) ...")
     baks = [r[0] for r in conn.execute(

@@ -71,7 +71,10 @@ api.interceptors.response.use(
       corpo.detail = textoDoDetail(corpo.detail)
     }
 
-    if (status === 401) {
+    // CORRIGIDO em 10/11/2026: o relator de erros (errorReporter.js) marca
+    // a requisição com `semRedirect401` — um 401 ali não derruba a sessão
+    // nem recarrega a página (era a causa do laço na tela de login).
+    if (status === 401 && !cfg?.semRedirect401) {
       localStorage.removeItem('oncoprod_token')
       localStorage.removeItem('oncoprod_user')
       localStorage.removeItem('oncoprod_consultor')

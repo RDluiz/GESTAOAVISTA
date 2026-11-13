@@ -55,14 +55,14 @@ codifica o seu palpite, não o sistema.
 | Reservas e relatório | `test_reservas.py`, `test_serial_excel_reserva.py`, `test_cache_sem_duplicar.py`, `test_badges.py` |
 | Títulos e inadimplência | `test_inadimplencia_*.py` (4), `test_baixa_automatica.py`, `test_painel_risco.py`, `test_titulos_desempenho.py` |
 | Contratos | `test_importar_contratos_rebuild.py` |
-| PNCP — cliente, busca e conferência | `test_pncp_*.py` (4), `test_paginacao.py`, `test_matcher_25.py`, `test_molecula_norm.py`, `test_catmat.py`, `test_numeros_do_item.py`, `test_item_mudo_objeto.py`, `test_apresentacao_divergente.py`, `test_historico_do_orgao.py`, `test_esfera_orgao.py`, `test_busca_por_orgao.py` |
+| PNCP — cliente, busca e conferência | `test_pncp_*.py` (4), `test_paginacao.py`, `test_matcher_25.py`, `test_molecula_norm.py`, `test_catmat.py`, `test_numeros_do_item.py`, `test_item_mudo_objeto.py`, `test_apresentacao_divergente.py`, `test_status_sem_vencedor.py` (status SEM_VENCEDOR, olho, resumo e backfill), `test_historico_do_orgao.py`, `test_esfera_orgao.py`, `test_busca_por_orgao.py` |
 | Vínculo órgão comprador ↔ publicador | `test_orgao_vinculos.py`, `test_vinculo_ponta_a_ponta.py` |
 | Prospecção e Oportunidades | `test_prospeccao_*.py` (2), `test_teto_segue_a_origem.py`, `test_oportunidades_*.py` (2) |
 | Mercado, PCA e dados abertos | `test_dados_publicos.py`, `test_mercado_cobertura.py`, `test_rateio_compras.py`, `test_classificacao_pca.py`, `test_classificacao_print.py` |
 | KPI de processos | `test_kpi_*.py` (5) |
 | Segurança e escopo | `test_rbac_rotas.py`, `test_isolamento.py`, `test_escopo_usuarios.py`, `test_escopo_antes_da_copia.py` |
 | Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py` |
-| Telas (código do front) | `test_frontend_*.py` (4), `test_chips_reservas_autocorrecao.py`, `test_ordenacao_e_filtros.py`, `test_ficha_lab.py` |
+| Telas (código do front) | `test_frontend_*.py` (5, inclui `test_frontend_status_sem_vencedor.py`), `test_chips_reservas_autocorrecao.py`, `test_ordenacao_e_filtros.py`, `test_ficha_lab.py` |
 
 A maioria dos arquivos abre com uma docstring que conta o bug ou o pedido que o
 originou, com data — é o melhor lugar para entender o que cada um protege.

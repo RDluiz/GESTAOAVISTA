@@ -3,6 +3,7 @@ Servico de contratos - importacao, painel gerencial e relatorios de saldo.
 """
 import logging
 import re
+import threading
 import warnings
 from datetime import datetime, timedelta
 try:
@@ -21,6 +22,26 @@ except ModuleNotFoundError:
 
 from config import CAMINHOS, MAPA_CONSULTORES
 from . import utils
+
+
+def _reconstruir_seguro_desktop(db) -> None:
+    """Cruzamento/preços/rateio após importar contratos, fora da UI.
+
+    No desktop não existe `app.trava_rotina`; o equivalente para não concorrer
+    com outra escrita no SQLite é o `_write_lock` do DatabaseManager — o mesmo
+    lock usado por `inserir_contratos`. Falha só loga: a importação já
+    commitou e o cruzamento fica desatualizado.
+    """
+    try:
+        from services.dados_publicos import cruzamento, repositorio
+        with db._write_lock:
+            cruzamento.reconstruir(db)
+            repositorio.reconstruir_precos(db)
+            repositorio.recalcular_rateio(db)
+            repositorio.recalcular_pago_calc(db)
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception(
+            "Cruzamento/rateio não reconstruído após importar contratos.")
 
 
 class ContratosService:
@@ -252,6 +273,12 @@ class ContratosService:
             # Chama o método do banco para substituir a tabela
             sucesso, msg = self.db.inserir_contratos(df, ano_minimo=ano_minimo)
 
+            # Contratos novos mudam o cruzamento/preços/rateio. Roda fora da
+            # thread da UI, com o lock de escrita do banco; falhar não invalida
+            # a importação, e o Mercado avisa que o cruzamento ficou velho.
+            if sucesso:
+                threading.Thread(target=_reconstruir_seguro_desktop,
+                                 args=(self.db,), daemon=True).start()
             return sucesso, msg
 
         except Exception as e:

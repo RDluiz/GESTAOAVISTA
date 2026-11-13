@@ -18,7 +18,7 @@ from app.etag import ETagMiddleware
 from app.middleware_aviso_escopo import AvisoEscopoMiddleware
 from app.limiter import limiter
 from app.flags import modulo_ativo as MODULO
-from app.routers import auth, contratos, relatorio, vendas, importar, cmm, reservas, clientes_unificados, ajustes, titulos, auditoria, config, meta, pncp, reme, oportunidades, prospeccao, erros, capag, badges, kpi
+from app.routers import auth, contratos, relatorio, vendas, importar, cmm, reservas, clientes_unificados, ajustes, titulos, auditoria, config, meta, pncp, reme, oportunidades, prospeccao, erros, capag, badges, kpi, mercado, moleculas, regras
 
 
 class SecurityHeadersMiddleware:
@@ -165,6 +165,11 @@ app.add_middleware(ETagMiddleware)
 # Headers de segurança — adicionado por último = mais externo (cobre tudo)
 app.add_middleware(SecurityHeadersMiddleware)
 
+# Rotas lentas no log (10/11/2026) — por último = mais externo: mede o tempo
+# que o usuário sente, com GZip/ETag incluídos. Ver app/middleware_tempo.py.
+from app.middleware_tempo import TempoMiddleware  # noqa: E402
+app.add_middleware(TempoMiddleware)
+
 
 @app.middleware("http")
 async def conferir_versao_dados(request: Request, call_next):
@@ -193,6 +198,7 @@ app.include_router(titulos.router)
 app.include_router(config.router)
 app.include_router(meta.router)
 app.include_router(badges.router)
+app.include_router(regras.router)   # painel de Regras (11/11/2026) — núcleo, sem flag
 
 # ── Módulos desligáveis por flag (ver app/flags.py e docs/MODULOS.md) ──
 if MODULO("erros"):
@@ -212,6 +218,10 @@ if MODULO("auditoria"):
     app.include_router(auditoria.router)
 if MODULO("kpi"):
     app.include_router(kpi.router)
+if MODULO("mercado"):
+    app.include_router(mercado.router)
+if MODULO("moleculas"):
+    app.include_router(moleculas.router)
 
 
 @app.get("/api/health")

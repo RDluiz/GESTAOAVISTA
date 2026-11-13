@@ -70,6 +70,8 @@ Atalhos em `web/`: `start_web.bat` (dev), `iniciar_rapido.bat` (uso diário: com
 - **API do PNCP:** o filtro `ufs` vai repetido (`ufs=PB&ufs=RN`); separado por vírgula a API devolve 0 em silêncio. A busca é sempre por princípio ativo (molécula sem sal), nunca por marca; a chave do cruzamento é (CNPJ do órgão, princípio ativo).
 - **`services/molecula_norm.py` é a régua única de normalização de molécula.** Alterar uma constante invalida a comparação com as medições anteriores: re-meça a linha de base no mesmo commit e registre em `docs/PNCP_MELHORIAS_BUSCA.md`. A divergência com `pncp_service._norm` é deliberada — não unificar sem re-medir.
 - **Identidade dos registros:** vendas deduplicam por `hash_venda` (`services/utils.py`, versão no `app_meta`, índice UNIQUE + `INSERT OR IGNORE`); reservas por `COLUNAS_ESTAVEIS_RESERVA` (QTD e STATUS ficam fora de propósito). Travadas por `tests/test_chaves.py` e `tests/test_reservas.py`.
+- **Cache de itens comprimido (10/11/2026):** `pncp_itens_cache.itens` é BLOB zlib (linhas antigas ainda podem estar em texto). Toda leitura passa por `pncp_service.desempacotar_itens`; SQL com `json_each`/`json_array_length` sobre essa coluna não enxerga linha comprimida.
+- **`garantir_tabela(s)(db)`** dos serviços leva `@uma_vez_por_banco` (`services/ddl_unico.py`): leitura não abre conexão de DDL a cada requisição; quem escreve esquema de propósito passa `forcar=True`.
 - **Fuso:** `DATE('now')` do SQLite é UTC; o sistema trabalha no horário local. Já causou bug (ver `tests/*fuso*.py`).
 
 ## Testes

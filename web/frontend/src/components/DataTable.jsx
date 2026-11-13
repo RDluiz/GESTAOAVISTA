@@ -9,6 +9,7 @@ const EYE_CORES = {
   azul:     'text-sky-600 hover:text-sky-700 hover:bg-sky-50',
   verde:    'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50',
   vermelho: 'text-red-600 hover:text-red-700 hover:bg-red-50',
+  laranja:  'text-orange-500 hover:text-orange-700 hover:bg-orange-50',  // 09/11/2026: SEM_VENCEDOR
   amarelo:  'text-amber-500 hover:text-amber-600 hover:bg-amber-50',
   cinza:    'text-gray-300 hover:text-brand-600 hover:bg-gray-100',
 }
@@ -97,6 +98,11 @@ export default function DataTable({
   // Ordem ao abrir a tabela: { col, dir }. Regra do Luiz (30/10/2026): onde
   // há data de PUBLICAÇÃO, abre do mais novo para o mais antigo.
   ordemInicial = null,
+  // Células que viram link para uma aba nova (10/11/2026 — a molécula da
+  // Prospecção/Oportunidades abre a ficha da aba Moléculas):
+  // { COLUNA: { href: (row) => url | null, title?: string } }.
+  // O clique no link NÃO dispara o onRowClick (que abre o edital no portal).
+  cellLinks = null,
 }) {
   const [page,     setPage]     = useState(1)
   const [pageSize, setPageSize] = useState(initPageSize)
@@ -432,7 +438,15 @@ export default function DataTable({
                       title={String(row[c] ?? '')}
                       className={`px-4 py-2.5 text-gray-700 whitespace-nowrap max-w-xs truncate ${cellAlign(tipo)}`}
                     >
-                      {display}
+                      {cellLinks?.[c] && cellLinks[c].href(row)
+                        ? (
+                          <a href={cellLinks[c].href(row)} target="_blank" rel="noopener noreferrer"
+                            title={cellLinks[c].title || ''} onClick={e => e.stopPropagation()}
+                            className="text-brand-700 hover:underline">
+                            {display}
+                          </a>
+                        )
+                        : display}
                     </td>
                   )
                 })}

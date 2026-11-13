@@ -79,6 +79,18 @@ Não acessa o sistema. Recebe e-mails de cobrança gerados por ele.
 ### 3.5 PNCP e prospecção
 - Varre o PNCP por **princípio ativo** (molécula, sem sal — tabela `produtos_prioritarios`) × **CNPJ de órgão**.
 - Cruzamento PNCP × contratos: acha editais onde um concorrente nos sucedeu (perda) ou órgão comprando a molécula.
+- Status de cada item do cruzamento (olho da aba Contratos), em ordem de relevância — **atualizado em 09/11/2026**:
+
+  | Status | Cor | Significa |
+  |---|---|---|
+  | `ABERTO` | 🔵 | proposta ainda aberta — dá para disputar; vence qualquer outro |
+  | `CONCORRENTE` / `NOSSO` | 🔴 / 🟢 | fornecedor declarado (CNPJ manda; nome só sem CNPJ) — mesmo que a situação do item diga "Fracassado" |
+  | `SEM_VENCEDOR` | 🟠 | proposta encerrada, sem fornecedor e situação do item `Fracassado`, `Deserto` ou `Anulado/Revogado/Cancelado` — ninguém venceu, relançamento provável. Medido em 09/11/2026: 1.959 das 4.443 linhas antes INDEFINIDO (44%) |
+  | `INDEFINIDO` | 🟡 | proposta encerrada e resultado ainda não divulgado (`Em andamento`, `Homologado` sem resultado) — ainda pode sair vencedor |
+  | `SEM_REGISTRO` | 🟡 | par varrido e nada encontrado no PNCP (não é falta de coleta) |
+  | `SEM_ITENS` | ⚪ | achado sem itens legíveis |
+
+  No olho de uma linha de contrato, **pendente prevalece**: o par só fica 🟠 quando todo achado posterior é `SEM_VENCEDOR`; um `INDEFINIDO` no meio mantém 🟡. A situação vem de `situacaoCompraItemNome` do item (coluna `pncp_cruzamentos.situacao_item`); o passado foi corrigido offline por `scripts/backfill_situacao_item.py` a partir do cache de itens.
 - Oportunidades: editais com status "recebendo proposta".
 - REME (Relação Municipal/Estadual de Medicamentos) e PCA (Planos de Contratação Anual): classificam responsabilidade de compra (1A/1B/2/SES) e antecipam compras planejadas.
 - Varreduras rodam em **threads em background** (com cancelamento cooperativo) e uma vez por dia no boot do servidor.

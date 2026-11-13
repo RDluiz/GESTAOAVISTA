@@ -71,6 +71,12 @@ def _base_reservas_vazia() -> bool:
     return base is None or base.empty
 
 
+#: Quantas linhas a LISTA devolve. A tela pagina no navegador e não aguenta o
+#: acervo inteiro (13.698 linhas × 53 colunas em 10/11/2026). O corte é só da
+#: lista — e é DITO na resposta (`truncado`, `total`); os totais nunca cortam.
+LIMITE_LISTAGEM = 5000
+
+
 def _carregar_reservas(backend, user_ufs=None):
     """Retorna o DataFrame de cache_reservas, usando cache com assinatura.
 
@@ -378,8 +384,13 @@ def listar_reservas(
     # `descompactar_texto`: `fillna("")` recusa coluna `category` sem ""
     # entre as categorias, e o cache guarda várias assim.
     from services.utils import descompactar_texto
-    df = descompactar_texto(df.head(5000)).fillna("").astype(str)
-    return {"total": len(df), "total_filtrado": len(df), "reservas": df.to_dict(orient="records")}
+    # CORRIGIDO em 10/11/2026: `total` era contado DEPOIS do corte — sem filtro
+    # a tela dizia "5.000 registros" para um acervo de 13.698, sem aviso.
+    total_real = len(df)
+    df = descompactar_texto(df.head(LIMITE_LISTAGEM)).fillna("").astype(str)
+    return {"total": total_real, "total_filtrado": total_real,
+            "truncado": total_real > LIMITE_LISTAGEM, "limite": LIMITE_LISTAGEM,
+            "reservas": df.to_dict(orient="records")}
 
 
 @router.get("/totais")
@@ -455,9 +466,10 @@ def totais_reservas(
         ).any(axis=1)
         df = df[mask]
 
-    # Limita ao mesmo head da listagem para consistência
-    df = df.head(5000)
-
+    # CORRIGIDO em 10/11/2026: havia aqui um `head(5000)` "para consistência
+    # com a listagem" — a soma de valor e a média saíam só das 5.000 primeiras
+    # linhas e eram mostradas como total. Totais são do conjunto filtrado
+    # INTEIRO; quem é limitada é a lista, e ela avisa.
     total = len(df)
 
     # Soma de VALOR

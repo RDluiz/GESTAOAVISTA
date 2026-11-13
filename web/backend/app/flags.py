@@ -43,6 +43,10 @@ MODULOS = {
     "reme": _ligado("MODULO_REME"),
     "auditoria": _ligado("MODULO_AUDITORIA"),
     "kpi": _ligado("MODULO_KPI"),
+    # Aba Mercado — dados abertos dos estados (services/dados_publicos)
+    "mercado": _ligado("MODULO_MERCADO"),
+    # Ficha da molécula — marcas, onde vendemos, concorrência e preço (09/11/2026)
+    "moleculas": _ligado("MODULO_MOLECULAS"),
 }
 
 

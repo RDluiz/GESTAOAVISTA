@@ -71,5 +71,7 @@ def test_amostras_saem_da_raiz_para_scripts_medicoes_amostras():
     for nome in ARQUIVOS_AMOSTRAS:
         assert not (RAIZ / nome).exists(), f"{nome} ainda está na raiz"
         assert nome in txt, f"{nome} não documentado em scripts/medicoes/amostras/README.md"
-        if nome != "BEVACIZUMABE PB.csv":
-            assert (pasta_am / nome).is_file(), f"{nome} não encontrado em scripts/medicoes/amostras/"
+        # CORRIGIDO em 10/11/2026: os CSVs de amostra NÃO estão no git. Exigir
+        # que existam quebrava o teste numa cópia limpa ou depois de apagar
+        # uma amostra velha — sem nada ter mudado no sistema. O que se trava
+        # é que saíram da raiz e estão documentados; a presença física não.

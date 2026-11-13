@@ -6,7 +6,9 @@ import os
 import tempfile
 import hashlib
 import logging
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query
+from contextlib import nullcontext
+
+from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, HTTPException, Query
 import pandas as pd
 
 from app.deps import get_current_user, require_admin, get_backend
@@ -18,12 +20,43 @@ router = APIRouter(prefix="/api/importar", tags=["importar"])
 logger = logging.getLogger("oncoprod.importar")
 
 
+def _reconstruir_cobertura_seguro(db, origem: str = "importacao") -> bool:
+    """Reconstrói cruzamento/preços/rateio em segundo plano.
+
+    A importação já foi commitada quando esta função roda. Qualquer falha é
+    logada e o cruzamento fica marcado como desatualizado pela impressão
+    digital de contratos; nunca desfaz a importação.
+    """
+    try:
+        from app import trava_rotina
+        from services.dados_publicos import cruzamento, repositorio
+
+        nome = "reconstruir_cobertura"
+        if not trava_rotina.reivindicar(db, nome, 900, origem=origem):
+            logger.info("Reconstrução do cruzamento: outra rotina está rodando; pulada.")
+            return False
+        try:
+            lock = getattr(db, "_write_lock", None)
+            with (lock or nullcontext()):
+                cruzamento.reconstruir(db)
+                repositorio.reconstruir_precos(db)
+                repositorio.recalcular_rateio(db)
+                repositorio.recalcular_pago_calc(db)
+        finally:
+            trava_rotina.liberar(db, nome)
+        return True
+    except Exception:  # noqa: BLE001
+        logger.exception("Cruzamento/rateio não reconstruído; importação segue válida.")
+        return False
+
+
 # ---------------------------------------------------------------------------
 # CONTRATOS
 # ---------------------------------------------------------------------------
 
 @router.post("/contratos")
 async def importar_contratos(
+    background: BackgroundTasks,
     file: UploadFile = File(...),
     ano_minimo: int | None = Query(None, description="Ano mínimo dos contratos (ex: 2020). Contratos anteriores serão ignorados."),
     current_user: dict = Depends(require_admin),
@@ -74,6 +107,10 @@ async def importar_contratos(
         invalidar_cache_contratos()
 
         set_import_date(backend, "contratos_ultima_importacao")
+        # Contratos novos mudam o cruzamento com o PCA, os preços de
+        # referência e o rateio. Roda DEPOIS da resposta e do commit; falha
+        # não desfaz a importação (o meta fica desatualizado e a tela avisa).
+        background.add_task(_reconstruir_cobertura_seguro, backend.db, "importacao")
         return {
             "ok": True,
             "mensagem": msg,

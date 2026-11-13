@@ -610,6 +610,20 @@ class DatabaseManager:
                 except sqlite3.OperationalError:
                     pass
 
+        # CORRIGIDO em 10/11/2026: `idx_vendas_contrato` e `idx_vendas_empenho`
+        # são tentados lá em cima, ANTES deste ALTER — num banco novo as
+        # colunas ainda não existiam, o índice era "ignorado" com warning e só
+        # nascia no 2º boot. Repetidos aqui, depois das colunas, o banco novo
+        # (instalação em servidor) já sai completo. IF NOT EXISTS = idempotente.
+        for _sql in (
+            'CREATE INDEX IF NOT EXISTS idx_vendas_contrato ON vendas(contrato)',
+            'CREATE INDEX IF NOT EXISTS idx_vendas_empenho ON vendas(empenho)',
+        ):
+            try:
+                cursor.execute(_sql)
+            except Exception as e:
+                logging.getLogger(__name__).warning(f"Índice vendas ignorado ({_sql}): {e}")
+
         # Índice que faz o `INSERT OR IGNORE` de `inserir_vendas` valer alguma
         # coisa. Sem UNIQUE ele nunca ignorava nada, e reimportar a mesma
         # planilha duplicava a base inteira em silêncio.
@@ -1044,6 +1058,7 @@ class DatabaseManager:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nome TEXT NOT NULL UNIQUE,
                 ufs TEXT NOT NULL,
+                clientes TEXT DEFAULT '[]',
                 ativo INTEGER DEFAULT 1,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -1200,6 +1215,12 @@ class DatabaseManager:
                 -- 'relacionada'). '' = linha antiga / registro sem
                 -- classificação (sem_itens).
                 faixa             TEXT DEFAULT '',
+                -- ADICIONADO em 09/11/2026: situação do ITEM no PNCP
+                -- ("Fracassado", "Deserto", "Em andamento"...). Separa
+                -- "ninguém venceu" (SEM_VENCEDOR) de "vencedor ainda não
+                -- divulgado" (INDEFINIDO) — medido: 44% dos INDEFINIDO
+                -- eram fracassado/deserto/anulado.
+                situacao_item     TEXT DEFAULT '',
                 data_varredura    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(cnpj_orgao, principio_ativo, numero_controle, numero_item)
             )
@@ -1277,7 +1298,9 @@ class DatabaseManager:
                              # | 'relacionada'). '' = linha antiga ou registro
                              # sem classificação (sem_itens) — nunca 'atual'
                              # forçado, para não mentir sobre o passado.
-                             ("faixa", "TEXT DEFAULT ''")):
+                             ("faixa", "TEXT DEFAULT ''"),
+                             # 09/11/2026: situação do item (SEM_VENCEDOR).
+                             ("situacao_item", "TEXT DEFAULT ''")):
             try:
                 cursor.execute(f"ALTER TABLE pncp_cruzamentos ADD COLUMN {coluna} {tipo}")
             except Exception:
