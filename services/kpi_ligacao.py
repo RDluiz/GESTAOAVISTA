@@ -38,7 +38,8 @@ logger = logging.getLogger("oncoprod.kpi")
 #: recalcula na hora, sem esperar o dia virar (em 26/10/2026 o de-para de
 #: produtos entrou às 11:48 e os não captados do dia, feitos às 11:22, só
 #: seriam refeitos no dia seguinte).
-VERSAO_REGRA = "2026-10-26b"   # b: coluna moleculas (filtro produto/molécula)
+VERSAO_REGRA = "2026-11-16"   # contrato só do mesmo ciclo (processo judicial recorrente)
+# 2026-10-26b: coluna moleculas (filtro produto/molécula)
 _META_VERSAO = "kpi_versao_ligacao"
 
 
@@ -80,6 +81,11 @@ def grupo_modalidade(m) -> str:
     if "ADES" in s:
         return "Adesão de ata"
     return "Outras"
+
+
+#: Contrato assinado até 30 dias ANTES da abertura ainda é do mesmo ciclo
+#: (datas da planilha e do contrato nem sempre batem; 10% dos pares têm −3 dias).
+TOLERANCIA_CONTRATO_DIAS = 30
 
 
 def _dig(s) -> str:
@@ -157,7 +163,7 @@ def _ler(db):
         cl = pd.read_sql_query("""
             SELECT chave, codigo, seq_norm AS seq, cnpj_dig, processo_dig, id_item_norm,
                    modalidade, regional, uf, cliente, status_checklist, data_abertura,
-                   valor_total AS valor_checklist, cod_edital, produto, id_erp, cnpj
+                   valor_total AS valor_checklist, cod_edital, produto, id_erp, cnpj, equipe
             FROM kpi_checklist WHERE ativo = 1""", conn)
         pr = pd.read_sql_query("""
             SELECT chave, checklist_origem, seq_norm, status_item
@@ -165,7 +171,7 @@ def _ler(db):
         # Sem a tabela (banco novo, testes do módulo KPI) = nada ligado, não erro.
         ct = _ler_se_existe(conn, "contratos", [
             "contrato", "cnpj", "processo", "item", "uf_cliente", "descricao",
-            "qtd_contratada", "faturado", "saldo", "vl_total", "vigencia"])
+            "qtd_contratada", "faturado", "saldo", "vl_total", "vigencia", "data_contrato"])
         vd = _ler_se_existe(conn, "vendas", ["contrato", "uf", "produto", "data_emissao", "valor_total"])
     finally:
         conn.close()
@@ -204,17 +210,58 @@ def calcular(cl, pr, ct, vd, hoje: str | None = None) -> pd.DataFrame:
     ct["primeira_nf"] = pd.to_datetime(ct.kv.map(v_ini), errors="coerce")
     ct["valor_vendido"] = ct.kv.map(v_val).fillna(0.0)
 
-    g = ct.groupby("k").agg(
+    # 16/11/2026 (caso TASIGNA, checklist 36215): o trio CNPJ + processo + item
+    # NÃO identifica uma compra quando o processo é judicial — a SES-PB usa o
+    # mesmo nº do processo (0807338-66.2021.8.15.0000) em cada nova dispensa
+    # para o paciente. O checklist de nov/2026 ligava no contrato de fev/2026
+    # (ciclo anterior) e mostrava "vendeu" com nota de mar/2026. Medido:
+    # 758 pares com contrato mais de 30 dias antes da abertura (dispensa 457,
+    # ação judicial 171, prorrogações 122). Regra:
+    #  - contrato só vale para checklist aberto até 30 dias depois dele
+    #    (data do contrato >= abertura − 30 dias);
+    #  - entre os checklists do mesmo trio, o contrato fica com o último aberto
+    #    até a data dele (o ciclo dele); se nenhum, com o primeiro aberto depois
+    #    — o ciclo anterior não herda o contrato do seguinte e vice-versa;
+    #  - havendo checklist "Ganho" aberto até 90 dias antes do contrato, só eles concorrem;
+    #  - processo vazio (dos dois lados) só liga com contrato até 180 dias
+    #    depois da abertura — sem processo, só a data separa as compras;
+    #  - PRORROGAÇÕES liga a qualquer contrato do trio (é o contrato que se prorroga).
+    ct["_id"] = range(len(ct))
+    x["k"] = list(zip(x.cnpj_dig.fillna("").map(_dig), x.processo_dig.fillna("").map(_proc), x.id_item_norm.fillna("").map(_item)))
+    if "equipe" not in x.columns:
+        x["equipe"] = None
+    pares = x[["chave", "k", "data_abertura", "equipe", "resultado"]].merge(ct, on="k")
+    if len(pares):
+        ab = pd.to_datetime(pares.data_abertura, errors="coerce")
+        dc = pd.to_datetime(pares.data_contrato, errors="coerce")
+        prorr = pares.equipe.fillna("").astype(str).str.upper().str.startswith("PRORROG")
+        sem_proc = pares.k.map(lambda k: not k[1])
+        ok = dc.isna() | ab.isna() | (dc >= ab - pd.Timedelta(days=TOLERANCIA_CONTRATO_DIAS))
+        ok &= ~sem_proc | dc.isna() | ab.isna() | (dc <= ab + pd.Timedelta(days=180))
+        ok |= prorr & ~sem_proc
+        pares = pares[ok].assign(_ab=ab[ok], _dc=dc[ok], _prorr=prorr[ok])
+        ciclo = pares[~pares._prorr].copy()
+        # contrato nasce de item ganho: havendo candidato "Ganho", só eles concorrem
+        # (só os abertos até 90 dias antes do contrato: o ganho de um ciclo antigo
+        # não puxa o contrato novo enquanto o checklist atual ainda está em sessão)
+        ganho = ciclo.resultado.eq("Ganho") & (ciclo._dc.isna() | ciclo._ab.isna()
+                                                | (ciclo._ab >= ciclo._dc - pd.Timedelta(days=90)))
+        ciclo = ciclo[ganho | ~ganho.groupby(ciclo._id).transform("any")]
+        antes = ciclo._ab.notna() & ciclo._dc.notna() & (ciclo._ab <= ciclo._dc)
+        ultimo_antes = ciclo._ab.where(antes).groupby(ciclo._id).transform("max")
+        primeiro_depois = ciclo._ab.where(~antes).groupby(ciclo._id).transform("min")
+        alvo = ultimo_antes.fillna(primeiro_depois)
+        fica = ciclo._ab.isna() | ciclo._dc.isna() | alvo.isna() | (ciclo._ab == alvo)
+        pares = pd.concat([ciclo[fica], pares[pares._prorr]], ignore_index=True)
+    g = pares.groupby("chave").agg(
         n_contratos=("contrato", "nunique"),
         contratos=("contrato", lambda s: " | ".join(sorted({str(v) for v in s if v})[:5])),
         qtd_contratada=("qtd_contratada", "sum"), qtd_faturada=("faturado", "sum"),
         saldo=("saldo", "sum"), vl_contratado=("vl_total", "sum"),
         valor_vendido=("valor_vendido", "sum"), primeira_nf=("primeira_nf", "min"),
         vigencia_contrato=("vigencia", lambda s: max((str(v)[:10] for v in s if v), default=None)))
-    procs = set(ct.kp)
-
-    x["k"] = list(zip(x.cnpj_dig.fillna("").map(_dig), x.processo_dig.fillna("").map(_proc), x.id_item_norm.fillna("").map(_item)))
-    x = x.join(g, on="k")
+    procs = {kp for kp in ct.kp if kp[1]}
+    x = x.join(g, on="chave")
     x["tem_contrato"] = x.n_contratos.notna().astype(int)
     x["processo_tem_contrato"] = [int((_dig(a), _proc(b)) in procs) for a, b in zip(x.cnpj_dig.fillna(""), x.processo_dig.fillna(""))]
     for c in ("n_contratos", "qtd_contratada", "qtd_faturada", "saldo", "vl_contratado", "valor_vendido"):

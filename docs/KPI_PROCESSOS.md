@@ -473,6 +473,35 @@ admin). Filtros gerais recolhidos num botão; segmentações (ano, equipe,
 analista, indústria, modalidade, status, autorização) no topo do Painel e do
 Checklist; clicar em qualquer linha do painel abre o Checklist filtrado.
 
+## Contrato do ciclo certo (16/11/2026)
+
+**Ocorrência.** Linha do tempo do checklist 36215 (TASIGNA 200MG, SES-PB,
+dispensa aberta em 10/11/2026) mostrava "já vendeu", contrato 12338-11-2025 e
+1ª nota em 17/03/2026 — antes do próprio checklist. Causa: a ligação era só
+pelo trio CNPJ + processo + item, e o "processo" desse caso é JUDICIAL
+(0807338-66.2021.8.15.0000), repetido a cada nova dispensa para o paciente.
+O checklist novo herdava o contrato de fev/2026 (ciclo anterior) e as notas
+dele. Medido: 758 pares checklist × contrato com o contrato mais de 30 dias
+antes da abertura; 596 itens sem resultado "Ganho" com contrato ligado.
+
+**Regra nova** (`kpi_ligacao.calcular`, VERSAO_REGRA "2026-11-16"):
+1. Contrato só vale para checklist aberto até 30 dias depois dele.
+2. Havendo checklist "Ganho" no trio, aberto até 90 dias antes do contrato,
+   só eles concorrem (contrato nasce de item ganho; a cota ME "não
+   participada" deixa de herdar o contrato da cota principal).
+3. O contrato fica com o último checklist aberto até a data dele; se nenhum,
+   com o primeiro aberto depois.
+4. Processo vazio dos dois lados: só contrato até 180 dias após a abertura.
+5. Equipe PRORROGAÇÕES liga a qualquer contrato do trio.
+
+**Efeito (banco de 16/11):** 36215 passa a ligar no contrato dele
+(16835-11-2026), sem venda. Itens com contrato 8.990 → 8.543; "vendeu"
+5.042 → 4.711; não-ganhos com contrato 596 → 137; ganhos com contrato
+estáveis (71 perderam — o contrato era de outro ciclo —, 83 ganharam). DL
+ganho→venda 46,5% → 43,3%; checklist→venda 24,3% → 21,7%; ganhos ligados
+até jun/26 92,3% → 91,6%. Os números antigos estavam inflados pelos ciclos
+anteriores.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.
