@@ -623,8 +623,19 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
     # do próprio banco (moléculas com linha em pncp_prospeccao). Se dependesse
     # de quem chama lembrar de passar, o aborto viraria válvula morta — pior
     # que nenhuma, porque dá confiança falsa.
-    if com_historico is None:
-        historico = _moleculas_com_historico(db)
+    #
+    # CORRIGIDO em 16/11/2026 (alarme falso relatado pelo Luiz: "ABORTADA —
+    # varreu 31 de 469 ... ANIDULAFUNGINA"):
+    #  · no modo "somente em aberto" a sonda NÃO vale: vazio é a resposta
+    #    normal ali (a ANIDULAFUNGINA tinha 33 achados antigos no CE e nenhum
+    #    edital recebendo proposta). Falha real do PNCP nesse modo já aborta
+    #    por exceção em `buscar_em_aberto` (13/11/2026).
+    #  · no modo completo, o histórico vale só no ESCOPO da busca — UFs
+    #    marcadas e janela de `dias`. Achado na PB não diz nada sobre o CE.
+    if apenas_abertos:
+        historico = set()
+    elif com_historico is None:
+        historico = _moleculas_com_historico(db, ufs=ufs, dias=dias)
     else:
         historico = set(com_historico)
     vazias_seguidas_historico = 0
@@ -781,17 +792,33 @@ _COLS = ["numero_controle", "principio_ativo", "tipo", "titulo", "objeto",
          "ja_cliente", "ja_fornecemos", "contratacao_origem", "confirmado_por"]
 
 
-def _moleculas_com_historico(db) -> set[str]:
+def _moleculas_com_historico(db, ufs: list[str] | None = None,
+                             dias: int | None = None) -> set[str]:
     """Moléculas com linha em pncp_prospeccao — a sonda do FURO 2.
 
     Derivada do próprio banco (não de quem chama lembrar de passar): é o que
     distingue "molécula que naturalmente não tem nada" de "API devolvendo
     zero espúrio".
+
+    16/11/2026: o silêncio só é informativo dentro do escopo que a fonte
+    olhou (ver `silencio_da_fonte`). Com `ufs`, conta só linha dessas UFs; com
+    `dias`, só o que foi publicado dentro da janela da busca. Linha sem UF ou
+    sem data entra (não dá para dizer que está fora do escopo).
     """
+    sql = "SELECT DISTINCT principio_ativo FROM pncp_prospeccao WHERE 1=1"
+    params: list = []
+    ufs = [_norm(u) for u in (ufs or []) if _norm(u)]
+    if ufs:
+        sql += (" AND (TRIM(COALESCE(uf,'')) = '' OR UPPER(TRIM(uf)) IN "
+                f"({','.join('?' * len(ufs))}))")
+        params += ufs
+    if dias:
+        inicio = (date.today() - timedelta(days=int(dias))).isoformat()
+        sql += " AND (TRIM(COALESCE(data_publicacao,'')) = '' OR data_publicacao > ?)"
+        params.append(inicio)
     conn = db.get_connection()
     try:
-        return {r[0] for r in conn.execute(
-            "SELECT DISTINCT principio_ativo FROM pncp_prospeccao")}
+        return {r[0] for r in conn.execute(sql, params)}
     finally:
         conn.close()
 
