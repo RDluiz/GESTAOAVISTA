@@ -37,7 +37,7 @@ class TempoMiddleware:
         if scope.get("type") != "http" or self.limite_ms <= 0:
             return await self.app(scope, receive, send)
         inicio = time.perf_counter()
-        estado = {"status": 0, "sse": False}
+        estado = {"status": 0, "sse": False, "fim": None}
 
         async def enviar(mensagem):
             if mensagem.get("type") == "http.response.start":
@@ -46,11 +46,18 @@ class TempoMiddleware:
                     if chave == b"content-type" and b"text/event-stream" in valor:
                         estado["sse"] = True
             await send(mensagem)
+            if mensagem.get("type") == "http.response.body" and not mensagem.get("more_body"):
+                # CORRIGIDO em 17/11/2026: o relógio para quando a resposta
+                # termina de ser ENVIADA. Antes parava no fim da chamada, que
+                # inclui as BackgroundTasks do Starlette — o POST /pncp/varrer
+                # aparecia com 702 s (a varredura inteira), mas a tela recebe
+                # "Varredura iniciada" na hora.
+                estado["fim"] = time.perf_counter()
 
         try:
             await self.app(scope, receive, enviar)
         finally:
-            ms = (time.perf_counter() - inicio) * 1000
+            ms = ((estado["fim"] or time.perf_counter()) - inicio) * 1000
             if ms >= self.limite_ms and not estado["sse"]:
                 logger.warning("ROTA LENTA %s %s -> %s em %.0f ms",
                                scope.get("method", "?"), scope.get("path", "?"),

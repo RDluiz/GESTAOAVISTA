@@ -53,3 +53,21 @@ def test_main_registra_o_middleware():
     from pathlib import Path
     main = (Path(__file__).resolve().parent.parent / "web" / "backend" / "app" / "main.py").read_text(encoding="utf-8")
     assert "TempoMiddleware" in main
+
+
+def test_tarefa_em_segundo_plano_nao_entra_na_conta(caplog):
+    """17/11/2026: o POST /pncp/varrer aparecia com 702 s porque o relógio
+    incluía as BackgroundTasks — a resposta já tinha saído na hora."""
+    from fastapi import BackgroundTasks
+
+    app = FastAPI()
+    app.add_middleware(TempoMiddleware, limite_ms=100)
+
+    @app.post("/api/dispara")
+    def dispara(bg: BackgroundTasks):
+        bg.add_task(time.sleep, 0.3)
+        return {"ok": True}
+
+    with caplog.at_level(logging.WARNING, logger="oncoprod.tempo"):
+        assert TestClient(app).post("/api/dispara").status_code == 200
+    assert not [r for r in caplog.records if r.name == "oncoprod.tempo"]
