@@ -40,6 +40,7 @@ INVALIDADORES = [
     ("app.cache", "cache.invalidate_all"),
     ("app.routers.cmm", "invalidar_cache_vendas"),
     ("app.mapa", "invalidar_cache_consultores"),
+    ("app.routers.relatorio", "invalidar_cache_resposta"),
 ]
 
 _estado = {"vista": None, "conferido_em": 0.0}
