@@ -3328,6 +3328,11 @@ def _resumo_item(r: dict) -> dict:
 # `/flags` recalculavam tudo a cada abertura de tela.
 _cache_flags: dict = {}
 _lock_flags = threading.Lock()
+#: 17/11/2026: um cálculo de flags por vez. Medido numa cópia do banco: 5-9 s
+#: por montagem (16 mil selos), não os ~600 ms do comentário acima. Sem esta
+#: trava, o aquecimento em segundo plano e a tela pediam a mesma coisa juntos
+#: e cada um montava a sua.
+_trava_calculo_flags = threading.RLock()
 
 
 def _versao_dados(db) -> tuple:
@@ -3364,9 +3369,14 @@ def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None) -> dict:
         guardado = _cache_flags.get(chave)
         if guardado and guardado[0] == versao:
             return guardado[1]
-    flags = carregar_flags(db, ufs_permitidas)
-    with _lock_flags:
-        _cache_flags[chave] = (versao, flags)
+    with _trava_calculo_flags:
+        with _lock_flags:   # quem esperou a trava pode achar pronto
+            guardado = _cache_flags.get(chave)
+            if guardado and guardado[0] == versao:
+                return guardado[1]
+        flags = carregar_flags(db, ufs_permitidas)
+        with _lock_flags:
+            _cache_flags[chave] = (versao, flags)
     return flags
 
 
@@ -3424,13 +3434,39 @@ def flags_leves_json(db, ufs_permitidas: list[str] | None = None) -> bytes:
         guardado = _cache_flags_json.get(chave)
         if guardado and guardado[0] == versao:
             return guardado[1]
-    flags = carregar_flags_cache(db, ufs_permitidas)
-    corpo = json.dumps({"flags": flags_leves(flags)}, ensure_ascii=False, allow_nan=False,
-                       separators=(",", ":"), default=_json_padrao).encode("utf-8")
-    with _lock_flags:
-        _cache_flags_json[chave] = (versao, corpo)
-        _cache_flags_gzip.pop(chave, None)
+    with _trava_calculo_flags:
+        with _lock_flags:
+            guardado = _cache_flags_json.get(chave)
+            if guardado and guardado[0] == versao:
+                return guardado[1]
+        flags = carregar_flags_cache(db, ufs_permitidas)
+        corpo = json.dumps({"flags": flags_leves(flags)}, ensure_ascii=False, allow_nan=False,
+                           separators=(",", ":"), default=_json_padrao).encode("utf-8")
+        with _lock_flags:
+            _cache_flags_json[chave] = (versao, corpo)
+            _cache_flags_gzip.pop(chave, None)
     return corpo
+
+
+def aquecer_flags(db, escopos: list) -> int:
+    """Monta (ou confirma em memória) as flags leves de cada escopo de UF.
+
+    CRIADO em 17/11/2026: a aba Contratos pagava 6-9 s na primeira abertura
+    depois de cada reinício e a cada mudança nos dados do PNCP (log de rotas
+    lentas: /api/pncp/flags, mediana 7,5 s). Chamado em segundo plano pela
+    API (main.py) — quem abre a tela encontra pronto. `escopos`: lista de
+    `ufs_permitidas` (None = admin/supervisor). Devolve quantos montou de fato."""
+    montados = 0
+    for ufs in escopos:
+        chave = (tuple(sorted(ufs)) if ufs else None,)
+        versao = _versao_dados(db)
+        with _lock_flags:
+            guardado = _cache_flags_json.get(chave)
+        if guardado and guardado[0] == versao:
+            continue
+        flags_leves_json(db, ufs)
+        montados += 1
+    return montados
 
 
 def flags_leves_gzip(db, ufs_permitidas: list[str] | None = None) -> bytes:

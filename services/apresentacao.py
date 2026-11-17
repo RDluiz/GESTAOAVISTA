@@ -89,7 +89,15 @@ def _limpar(texto) -> str:
     """
     if texto is None:
         return ""
-    s = unicodedata.normalize("NFKD", str(texto))
+    return _limpar_str(str(texto))
+
+
+@lru_cache(maxsize=50000)
+def _limpar_str(texto: str) -> str:
+    """Memoizado (17/11/2026): numa carga dos selos do PNCP a mesma descrição
+    era limpa ~65 mil vezes (cada extrator chama `_limpar` de novo), ~2 s
+    dos 7-9 s da rota /api/pncp/flags — medido com cProfile numa cópia do banco."""
+    s = unicodedata.normalize("NFKD", texto)
     s = "".join(c for c in s if not unicodedata.combining(c)).upper()
     s = re.sub(r"(?<=[0-9A-Z])X(?=[0-9])", " X ", s)
     return re.sub(r"\s+", " ", s).strip()

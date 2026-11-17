@@ -122,8 +122,60 @@ async def lifespan(app: FastAPI):
             nomes = _rotinas.iniciar_no_boot(b)
             print(f"Rotinas diárias iniciadas em segundo plano: {', '.join(nomes)}.")
 
+        _iniciar_aquecimento_selos(b)
+
     app.state.backend = b
     yield
+
+
+#: Intervalo do aquecimento dos selos do PNCP (segundos). 0 desliga.
+AQUECER_SELOS_S = int(os.environ.get("AQUECER_SELOS_S", "120") or 0)
+
+
+def _iniciar_aquecimento_selos(b) -> None:
+    """Mantém prontos os selos do PNCP da aba Contratos (17/11/2026).
+
+    O log de rotas lentas mostrou /api/pncp/flags com mediana de 7,5 s: a
+    montagem (16 mil selos) só acontecia quando alguém abria a tela, depois
+    de cada reinício e de cada mudança nos dados. Aqui uma thread monta logo
+    no boot e confere a cada `AQUECER_SELOS_S` se os dados mudaram (custa uma
+    consulta de ~0,1 s; só remonta quando mudou). Um escopo por perfil:
+    admin/supervisor (None) e o conjunto de UFs de cada consultor.
+    """
+    from app.flags import modulo_ativo
+    if AQUECER_SELOS_S <= 0 or not modulo_ativo("pncp"):
+        return
+    import logging
+    import threading
+    import time as _t
+
+    def _escopos():
+        escopos, vistos = [None], set()
+        try:
+            from app.mapa import get_mapa_consultores
+            for ufs in get_mapa_consultores().values():
+                chave = tuple(sorted(u.upper() for u in (ufs or [])))
+                if chave and chave not in vistos:
+                    vistos.add(chave)
+                    escopos.append(list(chave))
+        except Exception:
+            pass
+        return escopos
+
+    def _laco():
+        _t.sleep(20)   # deixa o boot e as rotinas respirarem
+        while True:
+            try:
+                from services import pncp_service as _p
+                n = _p.aquecer_flags(b.db, _escopos())
+                if n:
+                    logging.getLogger("oncoprod.pncp").info(
+                        "Selos do PNCP aquecidos: %s escopo(s) montado(s).", n)
+            except Exception as e:  # noqa: BLE001 — aquecer nunca derruba a API
+                logging.getLogger("oncoprod.pncp").warning("Aquecimento dos selos falhou: %s", e)
+            _t.sleep(AQUECER_SELOS_S)
+
+    threading.Thread(target=_laco, name="aquecer-selos", daemon=True).start()
 
 
 # Swagger/Redoc: desligados por padrão (a especificação completa da API não
