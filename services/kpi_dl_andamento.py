@@ -29,6 +29,7 @@ Tabela `kpi_dl_andamento` (DERIVADA, refeita junto com os não captados).
 from __future__ import annotations
 
 from services.ddl_unico import uma_vez_por_banco
+from services.um_por_vez import nova_trava, serializar
 import logging
 import re
 import time
@@ -47,6 +48,10 @@ logger = logging.getLogger("oncoprod.kpi")
 #: seriam refeitos no dia seguinte).
 VERSAO_REGRA = "2026-10-26b"
 _META_VERSAO = "kpi_versao_dl_andamento"
+
+
+#: Um recálculo por vez (17/11/2026) — ver services/um_por_vez.py.
+_TRAVA_RECALCULO = nova_trava()
 
 
 def _versao_gravada(db):
@@ -291,6 +296,7 @@ def calcular(pncp, cl, res, vin, mapa, conf=None, hoje: str | None = None) -> pd
     return df.astype(object).where(pd.notna(df), None)
 
 
+@serializar(_TRAVA_RECALCULO)
 def recalcular(db, desde: str = "2025-01-01") -> dict:
     t0 = time.time()
     garantir_tabela(db)
@@ -320,6 +326,7 @@ def calculado_em(db) -> str | None:
         conn.close()
 
 
+@serializar(_TRAVA_RECALCULO)
 def recalcular_se_velho(db) -> dict | None:
     q = calculado_em(db)
     if q and q[:10] == date.today().isoformat() and _versao_gravada(db) == VERSAO_REGRA:

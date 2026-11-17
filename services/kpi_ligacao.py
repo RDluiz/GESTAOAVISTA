@@ -23,6 +23,7 @@ uma linha sumir só significa que o item saiu do checklist ativo.
 from __future__ import annotations
 
 from services.ddl_unico import uma_vez_por_banco
+from services.um_por_vez import nova_trava, serializar
 import logging
 import re
 import sqlite3
@@ -41,6 +42,10 @@ logger = logging.getLogger("oncoprod.kpi")
 VERSAO_REGRA = "2026-11-16"   # contrato só do mesmo ciclo (processo judicial recorrente)
 # 2026-10-26b: coluna moleculas (filtro produto/molécula)
 _META_VERSAO = "kpi_versao_ligacao"
+
+
+#: Um recálculo por vez (17/11/2026) — ver services/um_por_vez.py.
+_TRAVA_RECALCULO = nova_trava()
 
 
 def _versao_gravada(db):
@@ -303,6 +308,7 @@ def _moleculas_dos_itens(db) -> dict:
         return {}
 
 
+@serializar(_TRAVA_RECALCULO)
 def recalcular(db) -> dict:
     """Refaz `kpi_vinculos` e devolve o resumo de aceitação."""
     t0 = time.time()
@@ -417,6 +423,7 @@ def calculado_em(db) -> str | None:
         conn.close()
 
 
+@serializar(_TRAVA_RECALCULO)
 def recalcular_se_velho(db) -> dict | None:
     """Recalcula quando a tabela está vazia ou é de outro dia.
 
