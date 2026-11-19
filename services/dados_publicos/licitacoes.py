@@ -27,9 +27,11 @@ Regras (as mesmas da aba Mercado):
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
-from datetime import date, datetime
+import time
+from datetime import date, datetime, timedelta
 
 from . import pb
 from .comum import CNPJ_ONCOPROD_RAIZ, ErroFonte, cnpj14, norm, so_digitos
@@ -45,8 +47,9 @@ NOMES = {"AC": "Acre", "AL": "Alagoas", "AP": "Amapá", "AM": "Amazonas", "BA": 
          "RS": "Rio Grande do Sul", "RO": "Rondônia", "RR": "Roraima", "SC": "Santa Catarina", "SP": "São Paulo",
          "SE": "Sergipe", "TO": "Tocantins"}
 #: Fonte de cada UF. RS: LicitaCon do TCE-RS (vencedor e preço homologado por item,
-#: 4,4 MB, baixado só quando muda — 08/11/2026). PB e SE: portal do estado (a PB não lança o resultado no
-#: PNCP — 1 em 2025; o ComprasNet.SE traz a ata com CNPJ). Os demais: dados
+#: 4,4 MB, baixado só quando muda — 08/11/2026). PB e SE: portal do estado (o ComprasNet.SE traz a ata com
+#: CNPJ). A PB lista os processos, mas EMBARALHA item × resultado: o par vem do
+#: PNCP — ver conferir_pb_no_pncp (18/11/2026). Os demais: dados
 #: abertos do Compras.gov.br (resultados do PNCP), que substituem PDF e
 #: planilha (MA e RN) — decisão do Luiz em 03/11/2026.
 FONTES = {uf: "compras_gov" for uf in NOMES}
@@ -100,6 +103,13 @@ def garantir_tabela(db, forcar: bool = False) -> None:
             if "esfera" not in colunas:
                 # E estadual, M municipal, F federal. Tudo o que existia era estadual.
                 conn.execute("ALTER TABLE dp_licitacao_itens ADD COLUMN esfera TEXT DEFAULT 'E'")
+            if "vigencia_fim" not in colunas:
+                # 18/11/2026: fim da vigência do contrato federal (transparencia_contratos.py);
+                # vazio nas outras fontes.
+                conn.execute("ALTER TABLE dp_licitacao_itens ADD COLUMN vigencia_fim TEXT")
+            if "quantidade_consumida" not in colunas:
+                # 18/11/2026: quanto da ata já foi consumido (SES-RS); vazio nas outras fontes.
+                conn.execute("ALTER TABLE dp_licitacao_itens ADD COLUMN quantidade_consumida REAL")
             for f in FONTES_APOSENTADAS:
                 if conn.execute("SELECT 1 FROM dp_licitacao_itens WHERE fonte=? LIMIT 1", (f,)).fetchone():
                     conn.execute("DELETE FROM dp_licitacao_itens WHERE fonte=?", (f,))
@@ -156,7 +166,10 @@ def item_pb(it: dict, contr: dict | None) -> dict:
     qtd = _f(it.get("quantidade"))
     unit = _f(it.get("valorUnitarioHomologado"))
     # Pessoa física: não guardamos CPF (só o nome), nem raiz de CNPJ inventada.
-    pf = str(it.get("tipoPessoa") or "").strip().upper().startswith("F")
+    # 18/11/2026: o tipoPessoa também vem trocado na fonte (Novartis como "PF").
+    # Documento com 14 dígitos é CNPJ, seja qual for o rótulo.
+    pf = (str(it.get("tipoPessoa") or "").strip().upper().startswith("F")
+          and len(so_digitos(it.get("cpfCnpjFornecedor"))) != 14)
     forn = "" if pf else cnpj14(it.get("cpfCnpjFornecedor"))
     data = _data(contr)
     return {
@@ -176,7 +189,175 @@ def item_pb(it: dict, contr: dict | None) -> dict:
     }
 
 
-def coletar_pb(sessao, hoje: date | None = None):
+# ── PB: item × resultado vem do PNCP (18/11/2026) ───────────────────────
+# MEDIDO no pregão 047/2026 da SEAD-PB (PNCP 08761140000194-1-000113/2026): a
+# API da PB junta, em cada linha, descrição + estimado de um item (itens 1..12,
+# em ordem) com quantidade + fornecedor + homologado de OUTRO item (os 12
+# resultados fora de ordem). MEPOLIZUMABE aparecia vencido pela Cristália a
+# R$ 41,30 — era a SOMATROPINA 4 UI. ~30% das linhas da PB tinham preço absurdo.
+# Casar pela quantidade também erra (guselcumabe 30 un × vedolizumabe 30 un).
+# Regra: o par item × vencedor vem do resultado OFICIAL do PNCP; fora do PNCP,
+# só entra o processo cujas linhas se confirmam sozinhas (quantidade do item,
+# tirada do estimado total ÷ unitário, = quantidade do resultado em TODAS).
+
+PNCP_API = "https://pncp.gov.br/api/pncp/v1"
+PNCP_INTERVALO = 0.1          # entre chamadas ao PNCP
+PB_PNCP_RELER_DIAS = 7        # processo recente: conferido de novo após N dias
+PB_PNCP_ESTAVEL_DIAS = 120    # processo mais velho que isto: a conferência guardada vale
+
+
+def _pncp_get(sessao, caminho: str, params=None):
+    """JSON (200), None (204/404 = não há) ou ErroFonte (fora do ar)."""
+    try:
+        r = sessao.get(PNCP_API + caminho, params=params, timeout=60)
+    except Exception as e:  # noqa: BLE001
+        raise ErroFonte(f"PNCP {caminho}: {e}") from e
+    if r.status_code in (204, 404):
+        return None
+    if r.status_code != 200:
+        raise ErroFonte(f"PNCP {caminho}: HTTP {r.status_code}")
+    try:
+        return r.json()
+    except ValueError as e:
+        raise ErroFonte(f"PNCP {caminho}: resposta não é JSON") from e
+
+
+def resultados_pncp(sessao, url_pncp: str, e_remedio=None, dormir=time.sleep) -> list | None:
+    """[(item, resultado)] oficiais da contratação; None = não está no PNCP ou
+    ainda sem resultado de medicamento. ErroFonte se o PNCP falhar."""
+    m = _URL_PNCP.search(url_pncp or "")
+    if not m:
+        return None
+    base = f"/orgaos/{m.group(1)}/compras/{m.group(2)}/{int(m.group(3))}"
+    itens, pagina = [], 1
+    while True:
+        lote = _pncp_get(sessao, f"{base}/itens", {"pagina": pagina, "tamanhoPagina": 500}) or []
+        dormir(PNCP_INTERVALO)
+        itens += lote
+        if len(lote) < 500:
+            break
+        pagina += 1
+    pares = []
+    for it in itens:
+        if not it.get("temResultado"):
+            continue
+        if e_remedio and not e_remedio(_s(it.get("descricao"))):
+            continue
+        res = _pncp_get(sessao, f"{base}/itens/{it.get('numeroItem')}/resultados") or []
+        dormir(PNCP_INTERVALO)
+        for r in (res if isinstance(res, list) else []):
+            pares.append(({k: it.get(k) for k in ("numeroItem", "descricao", "quantidade", "unidadeMedida",
+                                                    "valorUnitarioEstimado")},
+                          {k: r.get(k) for k in ("niFornecedor", "nomeRazaoSocialFornecedor", "tipoPessoa",
+                                                  "valorUnitarioHomologado", "quantidadeHomologada")}))
+    return pares or None
+
+
+def item_pb_pncp(proc: str, ano, item: dict, res: dict, contr: dict) -> dict:
+    """Par oficial do PNCP -> mesma linha que item_pb produziria."""
+    bruto = {"ano": ano, "nuProcesso": proc, "descricao": item.get("descricao"),
+             "quantidade": res.get("quantidadeHomologada") or item.get("quantidade"),
+             "unidadeMedida": item.get("unidadeMedida"), "valorUnitarioEstimado": item.get("valorUnitarioEstimado"),
+             "valorUnitarioHomologado": res.get("valorUnitarioHomologado"), "tipoPessoa": res.get("tipoPessoa"),
+             "cpfCnpjFornecedor": res.get("niFornecedor"), "razaoSocialFornecedor": res.get("nomeRazaoSocialFornecedor")}
+    out = item_pb(bruto, contr)
+    out["chave"] = _chave(proc, "pncp", item.get("numeroItem"), out["fornecedor_cnpj"], out["quantidade"],
+                          out["valor_unit_homologado"])
+    return out
+
+
+def _linha_se_confirma(it: dict) -> bool:
+    """A quantidade do ITEM (estimado total ÷ unitário) é a do RESULTADO?"""
+    tot, unit, qtd = _f(it.get("valorTotalEstimado")), _f(it.get("valorUnitarioEstimado")), _f(it.get("quantidade"))
+    if not (tot > 0 and unit > 0 and qtd > 0):
+        return False
+    return abs(tot / unit - qtd) <= max(0.5, qtd * 0.001)
+
+
+class CachePbPncp:
+    """Conferências já feitas no PNCP (por processo), para não reler o que é estável."""
+
+    def __init__(self, db):
+        self.db = db
+        conn = db.get_connection()
+        try:
+            with conn:
+                conn.execute("CREATE TABLE IF NOT EXISTS dp_pb_pncp (processo TEXT PRIMARY KEY, lido_em TEXT, "
+                             "pares TEXT)")
+        finally:
+            conn.close()
+
+    def get(self, proc):
+        conn = self.db.get_connection()
+        try:
+            r = conn.execute("SELECT lido_em, pares FROM dp_pb_pncp WHERE processo=?", (proc,)).fetchone()
+        finally:
+            conn.close()
+        return (r[0], json.loads(r[1]) if r[1] else None) if r else None
+
+    def put(self, proc, lido_em, pares):
+        conn = self.db.get_connection()
+        try:
+            with conn:
+                conn.execute("INSERT INTO dp_pb_pncp (processo, lido_em, pares) VALUES (?,?,?) ON CONFLICT(processo) "
+                             "DO UPDATE SET lido_em=excluded.lido_em, pares=excluded.pares",
+                             (proc, lido_em, json.dumps(pares, ensure_ascii=False) if pares else None))
+        finally:
+            conn.close()
+
+
+def _precisa_reler(guardado, data_proc: str, hoje: date) -> bool:
+    if not guardado:
+        return True
+    try:
+        if (hoje - date.fromisoformat(data_proc[:10])).days > PB_PNCP_ESTAVEL_DIAS:
+            return False
+    except ValueError:
+        pass
+    try:
+        return (hoje - date.fromisoformat(guardado[0][:10])).days >= PB_PNCP_RELER_DIAS
+    except ValueError:
+        return True
+
+
+def conferir_pb(sessao, brutos: list, contratacoes: dict, hoje: date, cache=None, e_remedio=None,
+                progresso=None, dormir=time.sleep):
+    """Linhas cruas da PB -> (itens confiáveis, {ano: [problemas]}, descartadas)."""
+    por_proc: dict = {}
+    for it in brutos:
+        por_proc.setdefault(_s(it.get("nuProcesso")), []).append(it)
+    itens, problemas, descartadas = [], {}, 0
+    for n, (proc, linhas) in enumerate(por_proc.items(), 1):
+        c = contratacoes.get(proc)
+        ano = linhas[0].get("ano")
+        url = _s((c or {}).get("urlPncp"))
+        pares = None
+        if url:
+            guardado = cache.get(proc) if cache else None
+            if _precisa_reler(guardado, _data(c), hoje):
+                if progresso and n % 20 == 0:
+                    progresso(f"PB: conferindo no PNCP {n}/{len(por_proc)} processos")
+                try:
+                    pares = resultados_pncp(sessao, url, e_remedio, dormir)
+                except ErroFonte as e:
+                    problemas.setdefault(ano, []).append(str(e))
+                    continue                       # incompleto: nada deste processo é trocado
+                pares = [list(p) for p in pares] if pares else None
+                if cache:
+                    cache.put(proc, hoje.isoformat(), pares)
+            else:
+                pares = guardado[1]
+        if pares:
+            itens += [item_pb_pncp(proc, ano, i, r, c) for i, r in pares]
+            descartadas += len(linhas)
+        elif all(_linha_se_confirma(it) for it in linhas):
+            itens += [item_pb(it, c) for it in linhas]
+        else:
+            descartadas += len(linhas)
+    return itens, problemas, descartadas
+
+
+def coletar_pb(sessao, hoje: date | None = None, cache=None, e_remedio=None, progresso=None):
     """(itens, relatórios por ano). Lê as contratações (para órgão/data/PNCP)
     e os itens de 2025 até o ano atual. Ano cujos itens falharam fica
     incompleto e não é gravado pela metade."""
@@ -191,7 +372,7 @@ def coletar_pb(sessao, hoje: date | None = None):
         except ErroFonte as e:
             falha_contr.append(str(e))
             logger.warning("%s", e)
-    itens = []
+    todos_brutos = []
     for ano in anos_itens:
         rel = {"uf": "PB", "fonte": "pb_compras", "ano": ano, "completo": True, "lidos": 0,
                "declarados": 0, "gravados": 0, "detalhe": list(falha_contr)}
@@ -206,15 +387,23 @@ def coletar_pb(sessao, hoje: date | None = None):
             rels[ano] = rel
             continue
         rel["lidos"] = rel["declarados"] = len(brutos)
-        sem_processo = 0
-        for it in brutos:
-            c = contratacoes.get(_s(it.get("nuProcesso")))
-            if c is None:
-                sem_processo += 1
-            itens.append(item_pb(it, c))
+        sem_processo = sum(1 for it in brutos if _s(it.get("nuProcesso")) not in contratacoes)
         if sem_processo:
             rel["detalhe"].append(f"{sem_processo} itens sem contratação correspondente (órgão/data desconhecidos)")
         rels[ano] = rel
+        todos_brutos.extend(brutos)
+    itens, problemas, descartadas = conferir_pb(sessao, todos_brutos, contratacoes, hoje, cache, e_remedio,
+                                                progresso)
+    for ano, erros in problemas.items():
+        rel = rels.get(ano) or next(iter(rels.values()), None)
+        if rel is not None:
+            rel["completo"] = False
+            rel["detalhe"] += erros[:5]
+    if descartadas:
+        r0 = next(iter(rels.values()), None)
+        if r0 is not None:
+            r0["detalhe"].append(f"{descartadas} linhas da PB com item × resultado embaralhado (par tirado do PNCP "
+                                 f"ou descartado)")
     return itens, list(rels.values())
 
 
@@ -261,13 +450,16 @@ _COLS = ("uf", "chave", "fonte", "orgao", "orgao_cnpj", "processo", "numero_lici
          "registro_preco", "numero_controle_pncp", "data", "ano_mes", "descricao", "unidade_medida",
          "quantidade", "valor_unit_estimado", "valor_unit_homologado", "valor_total_homologado",
          "fornecedor_cnpj", "fornecedor_raiz", "fornecedor_nome", "moleculas", "molecula_chave",
-         "dose_mg", "forma", "marca", "esfera", "coletado_em")
+         "dose_mg", "forma", "marca", "esfera", "vigencia_fim", "quantidade_consumida", "coletado_em")
 # marca: só a busca por molécula traz; a fusão de duplicatas copia para a linha do
 # órgão — uma nova coleta do órgão (sem marca) não pode apagá-la.
+# vigencia_fim (18/11/2026): só o contrato federal traz; também é gravada na linha da
+# Pesquisa de Preço do mesmo item — uma nova coleta dela não pode apagá-la.
 _SQL = (f"INSERT INTO dp_licitacao_itens ({', '.join(_COLS)}) VALUES ({', '.join('?' * len(_COLS))}) "
         "ON CONFLICT(uf, chave) DO UPDATE SET "
         + ", ".join(f"{c}=excluded.{c}" if c != "marca" else "marca=COALESCE(NULLIF(excluded.marca,''), marca)"
-                    for c in _COLS if c not in ("uf", "chave")))
+                    for c in _COLS if c not in ("uf", "chave"))).replace(
+            "vigencia_fim=excluded.vigencia_fim", "vigencia_fim=COALESCE(NULLIF(excluded.vigencia_fim,''), vigencia_fim)")
 
 #: Mesma compra lida por dois caminhos (órgão no PNCP / portal e busca por molécula):
 #: mesmo estado, fornecedor, molécula, quantidade e preço, datas até 120 dias de distância
@@ -378,8 +570,16 @@ def atualizar(db, uf: str, sessao=None, hoje: date | None = None, progresso=None
     from .comum import nova_sessao
     sessao = sessao or nova_sessao()
     hoje = hoje or date.today()
+    agora = datetime.now().isoformat(timespec="seconds")
     if uf == "PB":
-        itens, rels = coletar_pb(sessao, hoje)
+        garantir_tabela(db, forcar=True)
+        conn = db.get_connection()
+        try:
+            _u, indice = _universo(conn)
+        finally:
+            conn.close()
+        itens, rels = coletar_pb(sessao, hoje, cache=CachePbPncp(db), progresso=progresso,
+                                 e_remedio=lambda d: classificar({"descricao": d}, indice) is not None)
     elif uf == "SE":
         from . import se_compras
         itens, rels = se_compras.coletar(sessao, hoje, inicio=int(INICIO[:4]))
@@ -403,7 +603,18 @@ def atualizar(db, uf: str, sessao=None, hoje: date | None = None, progresso=None
         mensal = db.get_meta(META_MENSAL.format(uf=uf), "")
         ultima = (db.get_meta(META.format(uf=uf), "") or "") if mensal else ""
         itens, rels = br_compras.coletar(sessao, uf, hoje, inicio=int(INICIO[:4]), progresso=progresso, ultima=ultima)
-    res = gravar(db, itens, rels)
+    res = gravar(db, itens, rels, agora=agora)
+    if res["completo"] and uf == "PB":
+        # 18/11/2026: linhas da PB montadas com par embaralhado (derivadas por nós,
+        # não ausência na fonte) — a leitura completa substitui todas.
+        conn = db.get_connection()
+        try:
+            with conn:
+                res["substituidas"] = conn.execute(
+                    "DELETE FROM dp_licitacao_itens WHERE fonte='pb_compras' AND COALESCE(coletado_em,'')<>?",
+                    (agora,)).rowcount
+        finally:
+            conn.close()
     if res["completo"]:
         db.set_meta(META.format(uf=uf), hoje.isoformat())
         if FONTES.get(uf, "compras_gov") == "compras_gov":
