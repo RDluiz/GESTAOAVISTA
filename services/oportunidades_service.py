@@ -510,8 +510,10 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
                     descartes.append({
                         "numero_controle": linha.get("numero_controle", controle),
                         "principio_ativo": molecula,
-                        "motivo": "item sem leitura não cita a molécula "
-                                  "e objeto/título também não",
+                        # 19/11/2026: o texto dizia "item sem leitura" — mas aqui os
+                        # itens FORAM lidos; nenhum cita a molécula (o Luiz leu como erro).
+                        "motivo": "os itens do edital foram lidos e nenhum cita a "
+                                  "molécula; objeto/título também não",
                     })
             elif falhou_rede:
                 # Não conseguiu nem listar: mantém o par SEM confirmação em

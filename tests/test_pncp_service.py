@@ -1982,3 +1982,31 @@ def test_grupos_uma_molecula_remove_sal_obrigatorio():
         g = svc.grupos_de_uma_molecula(mol)
         assert "SODICA" not in g[0], f"sal não pode ser obrigatório: {g}"
         assert svc.bate_grupo_tolerante(desc, g, ja_normalizado=True), f"{mol} x {desc}"
+
+
+# 19/11/2026 — a Prospecção descartou IMUNOGLOBULINA ANTI-RHO(D) num edital que
+# tinha "IMUNOGLOBULINA ANTI RHO (D), 300MCG" (SES-?, 07598634000137-1-000168/2026).
+# O token com hífen e < 8 letras sem hífen ("ANTI-RHO") não casava NEM com o
+# próprio nome da molécula: o texto é quebrado em palavras sem hífen.
+def test_token_com_hifen_curto_casa_escrito_com_hifen_espaco_ou_junto():
+    from services.pncp_service import bate_grupo_tolerante, grupos_de_uma_molecula
+    g = grupos_de_uma_molecula("IMUNOGLOBULINA ANTI-RHO(D)")
+    for texto in ("IMUNOGLOBULINA ANTI RHO (D), 300MCG, SOLUCAO INJETAVEL, SERINGA PREENCHIDA 2ML",
+                  "IMUNOGLOBULINA ANTI-RHO(D) 300MCG",
+                  "IMUNOGLOBULINA ANTI-RHO (D) 300 MCG",
+                  "IMUNOGLOBULINA ANTIRHO (D) 300 MCG"):
+        assert bate_grupo_tolerante(texto, g), texto
+    # e não vira curinga: as partes precisam vir juntas e na ordem
+    assert not bate_grupo_tolerante("DOSAGEM DE IMUNOGLOBULINA E (IGE) ANTI HBS RHO D", g)
+    assert not bate_grupo_tolerante("DOSAGEM DE IMUNOGLOBULINA A (IGA)", g)
+
+
+def test_traco_solto_e_hifen_de_varicela_nao_descartam_a_vacina():
+    from services.pncp_service import bate_grupo_tolerante, grupos_de_uma_molecula
+    assert bate_grupo_tolerante("VACINA MENINGOCOCICA B RECOMBINANTE (BEXSERO) SUSP INJ",
+                                grupos_de_uma_molecula("BEXSERO - VACINA"))
+    assert not bate_grupo_tolerante("VACINA HPV QUADRIVALENTE", grupos_de_uma_molecula("BEXSERO - VACINA"))
+    g = grupos_de_uma_molecula("VIRUS DA VARICELA -ZOSTER")
+    assert bate_grupo_tolerante("VACINA CONTRA VIRUS DA VARICELA-ZOSTER ATENUADO", g)
+    assert bate_grupo_tolerante("VACINA VIRUS VARICELA ZOSTER", g)
+    assert not bate_grupo_tolerante("IMUNOGLOBULINA HUMANA 5G", g)

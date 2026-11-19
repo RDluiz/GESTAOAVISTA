@@ -448,6 +448,23 @@ def _token_no_texto(token: str, texto: str, palavras: list | None = None,
     """
     if palavras is None:
         palavras = _RE_PALAVRA.findall(texto)
+    if "-" in token:
+        # 19/11/2026: token com hífen CURTO ("ANTI-RHO", 7 letras sem hífen) não
+        # casava nem com o próprio nome — o ramo do hífen abaixo exige ≥ 8 letras
+        # e o do prefixo procura palavras que começam com "ANTI-", mas o texto é
+        # quebrado em palavras SEM hífen. A Prospecção descartou IMUNOGLOBULINA
+        # ANTI-RHO(D) num edital com "IMUNOGLOBULINA ANTI RHO (D), 300MCG".
+        # Casa quando as partes vêm JUNTAS e NA ORDEM (hífen, espaço ou colado).
+        partes = [x for x in token.split("-") if x]
+        if not partes:
+            # Traço SOLTO ("BEXSERO - VACINA", "HPV - VACINA"…, 13 nomes do
+            # vocabulário) virava token "-" e nunca casava: a vacina era sempre
+            # descartada. Pontuação não decide o produto.
+            return True
+        n = len(partes)
+        if "".join(partes) in palavras or any(palavras[i:i + n] == partes
+                                               for i in range(len(palavras) - n + 1)):
+            return True
     if token in texto:
         # Token presente como substring. TOKEN DE 1 CARACTERE (o "1"/"E" de
         # "1, 2, 3 E 4"): casa só como PALAVRA do texto — um "1" dentro de
