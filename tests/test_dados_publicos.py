@@ -678,13 +678,13 @@ def _fonte_pb_fake(monkeypatch, completo=lambda a, m: True):
     return pedidos
 
 
-def test_automatico_nunca_busca_estado_que_nunca_foi_pedido(db, monkeypatch):
-    """Decisão do Luiz: busca por demanda. Nada em uso -> nada é buscado."""
+def test_automatico_busca_estado_com_leitor_mesmo_nunca_pedido(db, monkeypatch):
+    """Decisão do Luiz (18/11/2026), substitui a de busca só por demanda: a
+    coleta é nacional — estado com leitor entra sozinho, em fatias."""
     pedidos = _fonte_pb_fake(monkeypatch)
-    chamou_plano = []
-    monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: chamou_plano.append(1) or {})
-    assert coleta.rotina_automatica(_B(db), date(2026, 10, 27)) is None
-    assert pedidos == [] and chamou_plano == []
+    monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: {})
+    assert coleta.rotina_automatica(_B(db), date(2026, 10, 27)) is False     # 1ª fatia
+    assert pedidos[0] == "2025-01" and len(pedidos) == coleta.meses_por_rodada()
 
 
 def test_primeira_busca_por_demanda_vai_desde_jan_2025(db, monkeypatch):
@@ -706,9 +706,10 @@ def test_atualizar_busca_so_o_que_falta_mais_a_releitura(db, monkeypatch):
     assert pedidos == ["2026-07", "2026-08", "2026-09", "2026-10"]
 
 
-def test_automatico_atualiza_so_o_que_esta_em_uso_e_venceu(db, monkeypatch):
+def test_automatico_atualiza_so_o_que_venceu(db, monkeypatch):
     pedidos = _fonte_pb_fake(monkeypatch)
     monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: {})
+    db.set_meta(coleta.META_PCA, "2026-10-20")
     coleta.atualizar_estado(db, "PB", hoje=date(2026, 10, 20))
     pedidos.clear()
     assert coleta.rotina_automatica(_B(db), date(2026, 10, 26)) is None    # 6 dias: ainda em dia
@@ -740,14 +741,14 @@ def test_atualizacao_incompleta_nao_marca_a_data_e_o_automatico_tenta_de_novo(db
     assert coleta.rotina_automatica(_B(db), date(2026, 10, 27)) is True
 
 
-def test_plano_automatico_so_se_ja_estiver_em_uso_e_vencido(db, monkeypatch):
+def test_plano_automatico_quando_vencido_mesmo_sem_uso(db, monkeypatch):
+    """18/11/2026: o plano de compras também é nacional — não espera alguém usar."""
     _fonte_pb_fake(monkeypatch)
+    db.set_meta(coleta.META_UF.format(uf="PB"), "2026-10-27")
     chamadas = []
     monkeypatch.setattr(coleta, "coletar_pca", lambda db_, anos=None, sessao=None, catalogo=None: chamadas.append(anos) or {})
-    assert coleta.rotina_automatica(_B(db), date(2026, 10, 27)) is None and chamadas == []
-    _grava_pca(db, [it(1, "OMALIZUMABE 150 MG")])                   # plano passou a ser usado
     db.set_meta(coleta.META_PCA, "2026-10-25")
-    assert coleta.rotina_automatica(_B(db), date(2026, 10, 27)) is None
+    assert coleta.rotina_automatica(_B(db), date(2026, 10, 27)) is None and chamadas == []
     assert coleta.rotina_automatica(_B(db), date(2026, 11, 1)) is True
     assert chamadas == [[2026, 2027]]
 
@@ -1090,3 +1091,105 @@ def test_pca_plano_unico_do_estado_le_so_as_unidades_de_saude():
     lidos, uns, rel = pca.coletar_orgao(sess, org, 2026)
     assert [u.sequencial for u in uns] == [1] and len(lidos) == 2 and rel.completo
     assert not any(u.endswith("/2/itens") for u, _ in sess.chamadas)
+
+
+# ── 19/11/2026: mês "ainda não publicado" e buracos que a rotina não relia ──
+# GO publica com ~2 meses de atraso: "mês ainda não publicado" virava falha e a
+# rotina tentava de hora em hora o dia inteiro. E MA fev/2025 e mar/2026 (HTTP
+# 500 em 28/10) saíram da janela de releitura e NUNCA mais foram buscados.
+
+def _fonte_pb_com_detalhe(monkeypatch, falha: dict):
+    """falha[ano_mes] = texto do erro (mês incompleto); ausente = completo."""
+    pedidos = []
+
+    def fake_mes(sessao, ano, mes):
+        am = f"{ano}-{mes:02d}"
+        pedidos.append(am)
+        ok = am not in falha
+        return [], [], [comum.RelatorioMes("PB", am, "pb_empenhos", completo=ok,
+                                           detalhe=[] if ok else [falha[am]])]
+    monkeypatch.setitem(coleta.FONTES, "PB", fake_mes)
+    monkeypatch.setattr(coleta, "nova_sessao", lambda: None)
+    monkeypatch.setenv("DADOS_PUBLICOS_UFS", "PB")
+    return pedidos
+
+
+def _completo(db, am):
+    return next(c["completo"] for c in repositorio.coletas(db) if c["uf"] == "PB" and c["ano_mes"] == am)
+
+
+def test_mes_ainda_nao_publicado_e_espera_nao_falha(db, monkeypatch):
+    _fonte_pb_com_detalhe(monkeypatch, {"2026-10": "PB 2026-10: mês ainda não publicado"})
+    monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: {})
+    r = coleta.atualizar_estado(db, "PB", hoje=date(2026, 10, 27))
+    assert r["incompletos"] == [] and r["aguardando"] == ["2026-10"]
+    assert coleta.ultima_atualizacao(db, "PB") == date(2026, 10, 27)
+    assert not _completo(db, "2026-10")                 # continua pendente: nada concluído por ausência
+
+
+def test_buraco_fora_da_janela_e_relido(db, monkeypatch):
+    falha = {"2025-02": "PB UG 1 02/2025: HTTP 500"}
+    pedidos = _fonte_pb_com_detalhe(monkeypatch, falha)
+    coleta.atualizar_estado(db, "PB", hoje=date(2026, 3, 10))
+    db.set_meta(coleta.META_UF.format(uf="PB"), "2026-03-10")      # o resto ficou completo e marcado
+    falha.clear()
+    pedidos.clear()
+    r = coleta.atualizar_estado(db, "PB", hoje=date(2026, 10, 27))
+    assert "2025-02" in pedidos and r["buracos"] == {"relidos": ["2025-02"], "pendentes": []}
+    assert _completo(db, "2025-02")
+
+
+def test_buraco_que_continua_falhando_nao_trava_a_marcacao(db, monkeypatch):
+    falha = {"2025-02": "PB UG 1 02/2025: HTTP 500"}
+    _fonte_pb_com_detalhe(monkeypatch, falha)
+    coleta.atualizar_estado(db, "PB", hoje=date(2026, 3, 10))
+    db.set_meta(coleta.META_UF.format(uf="PB"), "2026-03-10")
+    r = coleta.atualizar_estado(db, "PB", hoje=date(2026, 10, 27))
+    assert r["incompletos"] == [] and r["buracos"]["pendentes"] == ["2025-02"]
+    assert coleta.ultima_atualizacao(db, "PB") == date(2026, 10, 27)
+
+
+def test_buraco_que_a_fonte_nao_publica_nao_e_relido(db, monkeypatch):
+    falha = {"2025-02": "PB: não há CSV de despesas detalhadas de 2025"}
+    pedidos = _fonte_pb_com_detalhe(monkeypatch, falha)
+    coleta.atualizar_estado(db, "PB", hoje=date(2026, 3, 10))
+    db.set_meta(coleta.META_UF.format(uf="PB"), "2026-03-10")
+    pedidos.clear()
+    r = coleta.atualizar_estado(db, "PB", hoje=date(2026, 10, 27))
+    assert "2025-02" not in pedidos and r["buracos"] == {"relidos": [], "pendentes": []}
+
+
+def test_mes_ainda_nao_publicado_nao_e_confundido_com_fonte_que_nao_publica():
+    # 19/11/2026: "n[ãa]o publica" casava com "não publicaDO" — o buraco de GO
+    # seria tratado como "a fonte nunca publica" e nunca mais relido.
+    assert not coleta._FONTE_NAO_PUBLICA.search("GO 2026-09: mês ainda não publicado")
+    assert coleta._FONTE_NAO_PUBLICA.search("PE: não há CSV de despesas detalhadas de 2025")
+    assert coleta._FONTE_NAO_PUBLICA.search("a fonte não publica despesa detalhada")
+
+
+def test_estado_ja_coletado_com_releitura_longa_nao_fica_preso_em_fatias(db, monkeypatch):
+    """19/11/2026: CE (releitura de 12 meses) e MA (6) ficaram presos — a rotina
+    fatiava de 6 em 6 meses, a fatia nunca chegava a hoje, a data não era marcada
+    e a rodada seguinte recomeçava do MESMO mês. "Falhou" toda hora, para sempre."""
+    pedidos = _fonte_pb_fake(monkeypatch)
+    monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: {})
+    db.set_meta(coleta.META_PCA, "2026-11-19")
+    monkeypatch.setitem(coleta.RELEITURA, "PB", 12)
+    coleta.coletar_periodo(db, ["PB"], "2025-01", "2026-11")          # tudo já coletado, sem data marcada
+    pedidos.clear()
+    assert coleta.rotina_automatica(_B(db), date(2026, 11, 19)) is True
+    assert coleta.ultima_atualizacao(db, "PB") == date(2026, 11, 19)
+
+
+@pytest.mark.parametrize("plano, esperado", [
+    ({"SES-PE 2026": {"completo": False, "possivel_corte": True}}, True),     # teto de 1.000 do PNCP
+    ({"SES-PE 2026": {"completo": False, "possivel_corte": False}}, False),   # falha de verdade
+])
+def test_corte_de_1000_no_plano_nao_e_falha_da_rotina(db, monkeypatch, plano, esperado):
+    """19/11/2026: SES-PE, HEMOPE e Estado do Ceará publicam exatamente 1.000 itens
+    (teto do PNCP). O aviso fica no plano, mas a rotina não pode "falhar" e tentar
+    de hora em hora — repetir traz os mesmos 1.000."""
+    _fonte_pb_fake(monkeypatch)
+    db.set_meta(coleta.META_UF.format(uf="PB"), "2026-11-19")
+    monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: plano)
+    assert coleta.rotina_automatica(_B(db), date(2026, 11, 19)) is esperado

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from datetime import date, datetime
 
@@ -95,6 +96,15 @@ def _mes_anterior(d: date, n: int = 1) -> str:
     return f"{a:04d}-{m:02d}"
 
 
+#: 19/11/2026 — mês que a fonte AINDA não publicou (GO publica com ~2 meses de
+#: atraso): fica pendente no banco (nada se conclui por ausência), mas não é
+#: falha — não trava a marcação nem faz a rotina tentar de hora em hora.
+_AGUARDANDO = re.compile(r"ainda n[ãa]o publicad", re.I)
+#: Buraco que a FONTE não tem como preencher (PE não publica despesa detalhada
+#: de 2025): não adianta reler.
+_FONTE_NAO_PUBLICA = re.compile(r"n[ãa]o h[áa] CSV|n[ãa]o publica\b", re.I)
+
+
 def coletar_periodo(db, ufs, desde: str, ate: str, sessao=None, catalogo=None) -> dict:
     """Coleta mês a mês. Um mês que falha fica registrado como incompleto e a
     coleta segue para o próximo. Devolve o resumo por estado."""
@@ -105,7 +115,8 @@ def coletar_periodo(db, ufs, desde: str, ate: str, sessao=None, catalogo=None) -
     resumo = {}
     for uf in ufs:
         fn = FONTES[uf]
-        r = resumo.setdefault(uf, {"meses": 0, "incompletos": [], "compras": 0, "pagamentos": 0, "sem_mudanca": 0})
+        r = resumo.setdefault(uf, {"meses": 0, "incompletos": [], "aguardando": [], "compras": 0, "pagamentos": 0,
+                                   "sem_mudanca": 0})
         for ano, mes in meses(desde, ate):
             _set(mensagem=f"{uf} {mes:02d}/{ano}")
             compras, pagamentos, rels = fn(sessao, ano, mes)
@@ -118,7 +129,11 @@ def coletar_periodo(db, ufs, desde: str, ate: str, sessao=None, catalogo=None) -
             r["compras"] += len(compras)
             r["pagamentos"] += len(pagamentos)
             if not all(x.completo for x in rels):
-                r["incompletos"].append(f"{ano:04d}-{mes:02d}")
+                motivos = [d for x in rels if not x.completo for d in (x.detalhe or [])]
+                if motivos and all(_AGUARDANDO.search(str(d)) for d in motivos):
+                    r["aguardando"].append(f"{ano:04d}-{mes:02d}")
+                else:
+                    r["incompletos"].append(f"{ano:04d}-{mes:02d}")
     _guardar_versoes(db, sessao, resumo)
     if ufs:
         repositorio.marcar_sem_descricao(db)
@@ -267,18 +282,61 @@ def periodo_atualizacao(db, uf: str, hoje: date | None = None) -> tuple:
     return max(desde, INICIO_PADRAO), ate
 
 
-def atualizar_estado(db, uf: str, desde=None, ate=None, hoje=None, sessao=None, catalogo=None) -> dict:
+def atualizar_estado(db, uf: str, desde=None, ate=None, hoje=None, sessao=None, catalogo=None,
+                     marcar: bool = True) -> dict:
     """Atualiza um estado. Só marca a data da atualização quando todos os
-    meses vieram completos — senão a próxima tentativa refaz o período."""
+    meses vieram completos — senão a próxima tentativa refaz o período.
+    `marcar=False`: fatia de uma carga maior — não marca a data (a carga não acabou)."""
     hoje = hoje or date.today()
     if not desde or not ate:
         d, a = periodo_atualizacao(db, uf, hoje)
         desde, ate = desde or d, ate or a
     r = coletar_periodo(db, [uf], desde, ate, sessao=sessao, catalogo=catalogo)[uf]
     r.update(desde=desde, ate=ate)
-    if not r["incompletos"]:
+    if marcar:
+        r["buracos"] = reler_buracos(db, uf, desde, sessao=sessao, catalogo=catalogo)
+    if not r["incompletos"] and marcar:
         db.set_meta(META_UF.format(uf=uf), hoje.isoformat())
     return r
+
+
+def buracos(db, uf: str, antes_de: str) -> list:
+    """Meses incompletos ANTERIORES à janela de releitura (`antes_de`, AAAA-MM),
+    fora os que a fonte não tem como preencher."""
+    return sorted({c["ano_mes"] for c in repositorio.coletas(db)
+                   if c["uf"] == uf and not c["completo"] and c["ano_mes"] < antes_de
+                   and not _FONTE_NAO_PUBLICA.search(str(c.get("detalhe") or ""))})
+
+
+def reler_buracos(db, uf: str, antes_de: str, sessao=None, catalogo=None) -> dict:
+    """19/11/2026: mês que falhou e saiu da janela de releitura nunca mais era
+    buscado (MA fev/2025 e mar/2026, HTTP 500 em 28/10). Agora cada atualização
+    completa relê esses meses um a um. O que continuar falhando fica pendente
+    no banco e NÃO trava a marcação do estado (senão a janela cresceria sem fim)."""
+    out = {"relidos": [], "pendentes": []}
+    for am in buracos(db, uf, antes_de):
+        try:
+            r = coletar_periodo(db, [uf], am, am, sessao=sessao, catalogo=catalogo)[uf]
+        except Exception:  # noqa: BLE001 — buraco é bônus; não derruba a atualização
+            logger.exception("Releitura do buraco %s %s", uf, am)
+            out["pendentes"].append(am)
+            continue
+        out["pendentes" if (r["incompletos"] or r["aguardando"]) else "relidos"].append(am)
+    return out
+
+
+def meses_por_rodada() -> int:
+    """Teto de meses por estado em cada rodada automática (carga inicial fatiada)."""
+    try:
+        return max(1, int(os.environ.get("DADOS_PUBLICOS_MESES_POR_RODADA", "6")))
+    except ValueError:
+        return 6
+
+
+def _somar_meses(ano_mes: str, n: int) -> str:
+    a, m = map(int, ano_mes.split("-"))
+    t = a * 12 + (m - 1) + n
+    return f"{t // 12:04d}-{t % 12 + 1:02d}"
 
 
 def plano_em_uso(db) -> bool:
@@ -350,6 +408,15 @@ def coletar_licitacoes_em_segundo_plano(db, ufs) -> bool:
                 except Exception as e:  # noqa: BLE001
                     logger.exception("Vencedores e preços %s falhou", uf)
                     res[f"licitacoes_{uf}"] = {"erro": str(e)}
+            # 18/11/2026: contratos federais vigentes (nacional, no máximo 1×/dia)
+            try:
+                from . import transparencia_contratos as TC
+                _set(mensagem="contratos federais (Portal da Transparência)")
+                r = TC.atualizar(db, progresso=lambda texto: _set(mensagem=texto))
+                res["contratos_federais"] = {k: v for k, v in r.items() if k != "orgaos"}
+            except Exception as e:  # noqa: BLE001
+                logger.exception("Contratos federais falharam")
+                res["contratos_federais"] = {"erro": str(e)}
             _set(resultado=res, mensagem="concluída")
         finally:
             _set(rodando=False, fim=datetime.now().isoformat(timespec="seconds"))
@@ -390,7 +457,12 @@ def situacao(db, hoje: date | None = None) -> dict:
 def rotina_automatica(b, hoje: date | None = None):
     """Rotina do agendador (app/rotinas.py), conferida a cada 10 minutos.
 
-    Só atualiza o que JÁ ESTÁ EM USO e passou de `auto_dias()` sem atualizar.
+    Decisão do Luiz (18/11/2026): a coleta é NACIONAL — todo estado com leitor
+    (e o plano de compras) é atualizado sozinho quando passa de `auto_dias()`,
+    mesmo que ninguém o tenha pedido antes (antes: só o que já estava em uso).
+    Estado nunca coletado entra em fatias de `meses_por_rodada()` meses, para a
+    1ª carga não segurar o banco horas; a fatia que não chega a hoje devolve
+    False e a próxima rodada continua do último mês completo.
     None = nada vencido (ou desligado, ou coleta manual rodando);
     True = atualizou tudo completo; False = algo ficou incompleto (entra na
     espera de 1 h do agendador e tenta de novo depois)."""
@@ -400,9 +472,8 @@ def rotina_automatica(b, hoje: date | None = None):
     if dias == 0 or estado()["rodando"]:
         return None
     repositorio.garantir_tabelas(db)
-    vencidos = [uf for uf in ufs_ativas()
-                if em_uso(db, uf) and _vencido(ultima_atualizacao(db, uf), hoje, dias)]
-    plano = plano_em_uso(db) and _vencido(_data(db.get_meta(META_PCA, "")), hoje, dias)
+    vencidos = [uf for uf in ufs_ativas() if _vencido(ultima_atualizacao(db, uf), hoje, dias)]
+    plano = _vencido(_data(db.get_meta(META_PCA, "")), hoje, dias)
     if not vencidos and not plano:
         return None
     _set(rodando=True, mensagem="atualização automática", inicio=datetime.now().isoformat(timespec="seconds"), fim=None)
@@ -410,13 +481,117 @@ def rotina_automatica(b, hoje: date | None = None):
         resumo, ok = {}, True
         catalogo = repositorio.carregar_catalogo(db)
         for uf in vencidos:
-            resumo[uf] = atualizar_estado(db, uf, hoje=hoje, catalogo=catalogo)
-            ok = ok and not resumo[uf]["incompletos"]
+            desde, ate = periodo_atualizacao(db, uf, hoje)
+            fim_fatia = ate
+            if ultima_atualizacao(db, uf) is None:
+                # 1ª carga em fatias, CONTINUANDO do último mês completo. CORRIGIDO
+                # 19/11/2026: a fatia recomeçava sempre do mesmo mês (o período sai da
+                # janela de releitura — 12 meses no CE, 6 no MA) e nunca chegava a
+                # hoje: a data não era marcada e a rotina "falhava" toda hora.
+                feitos = [c["ano_mes"] for c in repositorio.coletas(db) if c["uf"] == uf and c["completo"]]
+                if feitos:
+                    desde = min(ate, max(desde, _somar_meses(max(feitos), -1)))   # relê o último
+                fim_fatia = min(ate, _somar_meses(desde, meses_por_rodada() - 1))
+            try:
+                resumo[uf] = atualizar_estado(db, uf, desde=desde, ate=fim_fatia, hoje=hoje, catalogo=catalogo,
+                                              marcar=fim_fatia == ate)
+                ok = ok and not resumo[uf]["incompletos"] and fim_fatia == ate
+            except Exception as e:  # noqa: BLE001 — um estado fora do ar não para os outros
+                logger.exception("Atualização automática de %s falhou", uf)
+                resumo[uf] = {"erro": str(e)}
+                ok = False
         if plano:
             resumo["plano_de_compras"] = atualizar_plano(db, hoje=hoje, catalogo=catalogo)
-            ok = ok and all(p["completo"] for p in resumo["plano_de_compras"].values())
+            # 19/11/2026: mesmo critério de atualizar_plano — o teto de 1.000 itens do
+            # PNCP (SES-PE, HEMOPE, Estado do Ceará) é aviso no plano, não falha: repetir
+            # de hora em hora traz os mesmos 1.000.
+            ok = ok and all(p["completo"] or p.get("possivel_corte")
+                            for p in resumo["plano_de_compras"].values())
         _set(resultado=resumo, mensagem="atualização automática concluída" if ok else "atualização automática incompleta")
         logger.info("Dados abertos (automático): %s", resumo)
+        return ok
+    finally:
+        _set(rodando=False, fim=datetime.now().isoformat(timespec="seconds"))
+
+
+# ── itens licitados das 27 UFs + contratos federais (18/11/2026) ────────
+
+def _sem_orgao_mapeado(uf: str) -> bool:
+    """UF lida pelo Compras.gov sem nenhum órgão publicador mapeado (hoje: PR).
+    A coleta dela é sempre incompleta e não adianta repetir a cada hora."""
+    from . import br_compras, licitacoes
+    return licitacoes.FONTES.get(uf) == "compras_gov" and not br_compras.ORGAOS.get(uf)
+
+
+def _fontes_extras() -> list:
+    """Fontes estaduais próprias que complementam vencedor e preço (18/11/2026):
+    atas da SESAP-RN e dados abertos da SES-RS (contratos e estoque)."""
+    from . import rn_atas, rs_saude
+    return [("atas SESAP-RN", rn_atas), ("SES-RS (contratos e estoque)", rs_saude)]
+
+
+def rotina_licitacoes_nacional(b, hoje: date | None = None, forcar: bool = False):
+    """Rotina do agendador (decisão do Luiz, 18/11/2026: coleta nacional).
+
+    Itens licitados (vencedor e preço) das 27 UFs — cada uma no máximo 1×/dia,
+    incremental pela meta da própria UF — e depois os contratos federais
+    vigentes (Portal da Transparência). Uma UF fora do ar não para as outras.
+    None = nada a fazer (ou outra coleta rodando); True = tudo completo;
+    False = algo ficou incompleto (o agendador espera 1 h e tenta o que faltou)."""
+    from . import licitacoes
+    from . import transparencia_contratos as TC
+    db = b.db
+    hoje = hoje or date.today()
+    # forcar (atualizador geral, --forcar): refaz também o que já rodou hoje.
+    pendentes = [uf for uf in licitacoes.FONTES
+                 if (forcar or db.get_meta(licitacoes.META.format(uf=uf), "") != hoje.isoformat())
+                 and not _sem_orgao_mapeado(uf)]
+    tc_feito = not forcar and db.get_meta(TC.META_DIA, "") == hoje.isoformat()
+    extras = [(nome, m) for nome, m in _fontes_extras()
+              if forcar or db.get_meta(m.META_DIA, "") != hoje.isoformat()]
+    if not pendentes and tc_feito and not extras:
+        return None
+    with _lock:
+        if _estado["rodando"]:
+            return None
+        _estado.update(rodando=True, mensagem="vencedores e preços (Brasil)",
+                       inicio=datetime.now().isoformat(timespec="seconds"), fim=None, resultado=None)
+    res, ok = {}, True
+    try:
+        for uf in pendentes:
+            _set(mensagem=f"vencedores e preços: {uf}")
+            try:
+                r = licitacoes.atualizar(db, uf, hoje=hoje,
+                                         progresso=lambda texto, uf=uf: _set(mensagem=f"{uf} · {texto}"))
+                res[uf] = {"completo": bool(r.get("completo")), "gravados": r.get("gravados", 0)}
+                ok = ok and bool(r.get("completo"))
+            except Exception as e:  # noqa: BLE001
+                logger.exception("Vencedores e preços %s falhou", uf)
+                res[uf] = {"erro": str(e)}
+                ok = False
+        if not tc_feito:
+            _set(mensagem="contratos federais (Portal da Transparência)")
+            try:
+                r = TC.atualizar(db, hoje=hoje, progresso=lambda texto: _set(mensagem=texto), forcar=forcar)
+                res["contratos_federais"] = {k: v for k, v in r.items() if k != "orgaos"}
+                ok = ok and bool(r.get("completo") or r.get("ja_feita_hoje"))
+            except Exception as e:  # noqa: BLE001
+                logger.exception("Contratos federais falharam")
+                res["contratos_federais"] = {"erro": str(e)}
+                ok = False
+        for nome, m in extras:
+            _set(mensagem=nome)
+            try:
+                r = m.atualizar(db, hoje=hoje, progresso=lambda texto: _set(mensagem=texto), forcar=forcar)
+                res[nome] = {k: v for k, v in r.items() if k != "detalhe"} | {"detalhe": r.get("detalhe", [])[:3]}
+                ok = ok and bool(r.get("completo") or r.get("ja_feita_hoje"))
+            except Exception as e:  # noqa: BLE001
+                logger.exception("%s falhou", nome)
+                res[nome] = {"erro": str(e)}
+                ok = False
+        _set(resultado=res, mensagem="vencedores e preços (Brasil) concluída" if ok
+             else "vencedores e preços (Brasil) incompleta")
+        logger.info("Vencedores e preços (automático): %s", res)
         return ok
     finally:
         _set(rodando=False, fim=datetime.now().isoformat(timespec="seconds"))
