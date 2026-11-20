@@ -314,3 +314,37 @@ def test_primeira_leitura_mensal_e_completa_mesmo_com_coleta_antiga(db_vazio, mo
     res = L.atualizar(db_vazio, "RN", sessao=s, hoje=date(2026, 11, 8))
     assert min(c["dataInclusaoPncpInicial"] for c in s.chamadas) == "2025-01-01"
     assert res["completo"] and db_vazio.get_meta(L.META_MENSAL.format(uf="RN"), "") == "2026-11-08"
+
+
+def test_orgao_incluido_depois_da_ultima_leitura_e_lido_desde_o_inicio(db_vazio, monkeypatch):
+    """19/11/2026: a SEADPREV-PI (central de compras do PI, PNCP 06553481000300)
+    entrou no mapa depois da última leitura completa do PI. Na leitura
+    incremental ela seria lida só dos últimos 90 dias — o 2025 dela sumiria."""
+    monkeypatch.setitem(B.ORGAOS, "RN", [("08241754000145", "SESAP-RN"), ("11111111000191", "CENTRAL-RN")])
+    monkeypatch.setitem(B.INCLUIDO_EM, "11111111000191", "2026-11-05")
+    db_vazio.set_meta(L.META.format(uf="RN"), "2026-11-03")
+    db_vazio.set_meta(L.META_MENSAL.format(uf="RN"), "2026-11-03")
+    s = Sessao({})
+    s.resultados = {"08241754000145": 1, "11111111000191": 1}     # os dois lançam resultado no PNCP
+    L.atualizar(db_vazio, "RN", sessao=s, hoje=date(2026, 11, 8))
+    ini = {}
+    for c in s.chamadas:
+        ini.setdefault(c["orgaoEntidadeCnpj"], []).append(c["dataInclusaoPncpInicial"])
+    assert min(ini["11111111000191"]) == B.INICIO_LEITURA          # órgão novo: desde o início
+    assert min(ini["08241754000145"]) == "2026-08-05"              # o antigo continua incremental
+
+
+def test_centrais_de_compras_estaduais_no_mapa():
+    # 19/11/2026: compravam medicamento e só apareciam pela busca por molécula
+    # (PE 1.440 itens/281 moléculas, AL 778/243, AC 291/163)
+    for uf, cnpj in (("PI", "06553481000300"), ("PE", "10572022000180"), ("AL", "07424905000138"),
+                     ("AC", "16958425000148")):
+        assert cnpj in {c for c, _n in B.ORGAOS[uf]}, uf
+        assert B.INCLUIDO_EM.get(cnpj) == "2026-11-19", uf
+
+
+def test_orgao_ja_lido_inteiro_no_dia_da_inclusao_volta_ao_incremental():
+    """20/11/2026: incluídos em 19/11 e lidos inteiros em 19/11 — com ">=" a
+    leitura completa (2 h com a API lenta) se repetia em 20/11."""
+    assert B._ultima_do_orgao("06553481000300", "2026-11-19") == "2026-11-19"   # incremental
+    assert B._ultima_do_orgao("06553481000300", "2026-11-18") == ""             # ainda não lido inteiro

@@ -1193,3 +1193,16 @@ def test_corte_de_1000_no_plano_nao_e_falha_da_rotina(db, monkeypatch, plano, es
     db.set_meta(coleta.META_UF.format(uf="PB"), "2026-11-19")
     monkeypatch.setattr(coleta, "coletar_pca", lambda *a, **k: plano)
     assert coleta.rotina_automatica(_B(db), date(2026, 11, 19)) is esperado
+
+
+def test_situacao_separa_falha_de_espera_e_de_fonte_que_nao_publica(db, monkeypatch):
+    """20/11/2026: a tela mostrava "PE · 12 incompletos" e "GO · 3 incompletos" como
+    falha — PE 2025 a fonte não publica e GO ainda vai publicar. Só MA era buraco."""
+    _fonte_pb_com_detalhe(monkeypatch, {"2026-08": "PB UG 1 08/2026: HTTP 500",
+                                        "2026-09": "PB 2026-09: mês ainda não publicado",
+                                        "2025-03": "PB: não há CSV de despesas detalhadas de 2025"})
+    coleta.coletar_periodo(db, ["PB"], "2025-01", "2026-10")
+    e = next(x for x in coleta.situacao(db, hoje=date(2026, 10, 27))["estados"] if x["uf"] == "PB")
+    assert e["incompletos"] == ["2026-08"]
+    assert e["aguardando"] == ["2026-09"]
+    assert e["fonte_nao_publica"] == ["2025-03"]

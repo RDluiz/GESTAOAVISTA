@@ -429,6 +429,15 @@ def _vencido(ultima, hoje: date, dias: int) -> bool:
     return dias > 0 and (ultima is None or (hoje - ultima).days >= dias)
 
 
+def _tipo_pendencia(c: dict) -> str:
+    det = str(c.get("detalhe") or "")
+    if _AGUARDANDO.search(det):
+        return "aguardando"
+    if _FONTE_NAO_PUBLICA.search(det):
+        return "fonte_nao_publica"
+    return "incompleto"
+
+
 def situacao(db, hoje: date | None = None) -> dict:
     """O que a tela mostra: cada estado e o plano, quando atualizou, se venceu."""
     hoje = hoje or date.today()
@@ -442,7 +451,13 @@ def situacao(db, hoje: date | None = None) -> dict:
             "uf": uf, "nome": NOMES.get(uf, uf), "em_uso": bool(meses_uf),
             "ultima_atualizacao": ultima.isoformat() if ultima else "",
             "meses": len({c["ano_mes"] for c in meses_uf}),
-            "incompletos": sorted({c["ano_mes"] for c in meses_uf if not c["completo"]}),
+            # 20/11/2026: separados — só "incompletos" é falha nossa/da fonte fora do ar.
+            "incompletos": sorted({c["ano_mes"] for c in meses_uf if not c["completo"]
+                                   and _tipo_pendencia(c) == "incompleto"}),
+            "aguardando": sorted({c["ano_mes"] for c in meses_uf if not c["completo"]
+                                  and _tipo_pendencia(c) == "aguardando"}),
+            "fonte_nao_publica": sorted({c["ano_mes"] for c in meses_uf if not c["completo"]
+                                         and _tipo_pendencia(c) == "fonte_nao_publica"}),
             "de": min((c["ano_mes"] for c in meses_uf), default=""),
             "ate": max((c["ano_mes"] for c in meses_uf), default=""),
             "desatualizado": bool(meses_uf) and _vencido(ultima, hoje, dias)})

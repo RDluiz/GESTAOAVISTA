@@ -67,8 +67,11 @@ INICIO_LEITURA = "2024-01-01"
 #: (03/11/2026). Centrais de compras (SEPLAG, SAD, SEA...) entram porque
 #: compram para a Saúde; a classe/classificador separa o que é remédio.
 ORGAOS: dict[str, list[tuple[str, str]]] = {
-    "AC": [("04034526000143", "SESACRE")],
-    "AL": [("12200259000165", "SESAU-AL"), ("12517793000108", "UNCISAL")],
+    # 19/11/2026 (AC, AL, PE): centrais de compras que compram medicamento e só
+    # apareciam pela busca por molécula — PE 1.440 itens/281 moléculas, AL 778/243, AC 291/163.
+    "AC": [("04034526000143", "SESACRE"), ("16958425000148", "SEICT-AC (central de licitação)")],
+    "AL": [("12200259000165", "SESAU-AL"), ("12517793000108", "UNCISAL"),
+           ("07424905000138", "AMGESP-AL (central de compras)")],
     "AM": [("00697295000105", "SES-AM"), ("34570820000130", "FCECON-AM"), ("63678320000115", "HEMOAM"),
            ("09472725000157", "CEMA-AM"), ("06168092000108", "FHAJ-AM"), ("21245455000147", "FHCFM-AM")],
     "AP": [("23086176000103", "SESA-AP"), ("50956623000100", "FUNDESA-AP"), ("01762561000190", "HEMOAP")],
@@ -83,9 +86,13 @@ ORGAOS: dict[str, list[tuple[str, str]]] = {
     "MT": [("57252971000146", "SES-MT")],
     "PA": [("05054929000117", "SESPA"), ("05837521000111", "HEMOPA")],
     "PE": [("10572048000390", "SES-PE"), ("10572048001523", "SES-PE (filial 1523)"),
+           ("10572022000180", "SAD-PE (central de compras)"),
            ("11430018000140", "FES-PE"), ("10564953000136", "HEMOPE")],
-    "PI": [("06553564000138", "SESAPI")],
-    "PR": [],
+    # 19/11/2026: a SEADPREV-PI (UASG 927161) faz o pregão centralizado do estado
+    # — inclusive de medicamento; a SESAPI sozinha deixava o PI com ~0 vencedores.
+    "PI": [("06553564000138", "SESAPI"), ("06553481000300", "SEADPREV-PI (central de compras)")],
+    # 18/11/2026: FUNSAUDE publica edital de medicamento no PNCP (pncp_oportunidades: 30)
+    "PR": [("08597121000174", "FUNSAUDE-PR")],
     "RJ": [("42498600000171", "Estado do Rio de Janeiro")],
     "RN": [("08241754000145", "SESAP-RN")],
     "RO": [("00733062000102", "FES-RO")],
@@ -245,6 +252,21 @@ def _e_candidato(x: dict) -> bool:
     return not c or c.startswith("65")
 
 
+#: Data em que o órgão entrou no mapa (19/11/2026). Órgão incluído DEPOIS da
+#: última leitura completa da UF é lido desde o início — a leitura incremental
+#: só pegaria os últimos JANELA_DIAS dele. Órgão sem data: está desde o começo.
+INCLUIDO_EM: dict[str, str] = {"06553481000300": "2026-11-19", "10572022000180": "2026-11-19",
+                                "07424905000138": "2026-11-19", "16958425000148": "2026-11-19"}
+
+
+def _ultima_do_orgao(cnpj: str, ultima: str) -> str:
+    """`ultima` da UF, ou "" (leitura desde o início) se o órgão entrou depois dela."""
+    entrou = INCLUIDO_EM.get(cnpj, "")
+    # ">" e não ">=" (20/11/2026): incluído e lido inteiro no MESMO dia já está
+    # lido — com ">=" a leitura completa (2 h com a API lenta) se repetia no dia seguinte.
+    return "" if (ultima and entrou and entrou > ultima[:10]) else ultima
+
+
 def janelas(hoje: date, inicio: int, ultima: str = "") -> list[tuple[str, str, int]]:
     """[(início, fim, ano do relatório)] por ano-calendário. Sem `ultima`: desde
     INICIO_LEITURA. Com `ultima` (data da última coleta completa): só os últimos
@@ -340,7 +362,8 @@ def coletar(sessao, uf: str, hoje: date | None = None, inicio: int = 2025, progr
     _preparar(sessao)
     orgaos = ORGAOS.get(uf) or []
     jans = janelas(hoje, inicio, ultima)
-    anos = sorted({j[2] for j in jans}) or [hoje.year]
+    jans_org = {cnpj: janelas(hoje, inicio, _ultima_do_orgao(cnpj, ultima)) for cnpj, _n in orgaos}
+    anos = sorted({j[2] for js in [jans, *jans_org.values()] for j in js}) or [hoje.year]
     rels = {a: {"uf": uf, "fonte": "compras_gov", "ano": a, "completo": True, "lidos": 0,
                 "declarados": 0, "gravados": 0, "detalhe": []} for a in anos}
     if not orgaos:
@@ -348,7 +371,7 @@ def coletar(sessao, uf: str, hoje: date | None = None, inicio: int = 2025, progr
             r["completo"] = False
             r["detalhe"].append("sem órgão publicador mapeado para este estado")
         return [], list(rels.values())
-    tarefas = [(cnpj, nome, jan) for jan in jans for cnpj, nome in orgaos]
+    tarefas = [(cnpj, nome, jan) for cnpj, nome in orgaos for jan in jans_org[cnpj]]
     if ultima:
         for r in rels.values():
             r["detalhe"].append(f"incremental: desde {jans[0][0]}")

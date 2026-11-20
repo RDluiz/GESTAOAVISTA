@@ -381,7 +381,9 @@ function StatusColeta({ status, admin, aoAtualizar, coletando }) {
               <td className="pr-2 text-xs"><Situacao ultima={e.ultima_atualizacao} desatualizado={e.desatualizado} emUso={e.em_uso} /></td>
               <td className="pr-2 text-xs text-gray-500">
                 {e.em_uso ? `${mesBR(e.de)} a ${mesBR(e.ate)} · ${e.meses} meses` : ''}
-                {e.incompletos?.length > 0 && <span className="text-amber-700"> · {e.incompletos.length} incompletos</span>}
+                {e.incompletos?.length > 0 && <span className="text-amber-700" title={e.incompletos.join(', ')}> · {e.incompletos.length} incompletos (tenta de novo)</span>}
+                {e.aguardando?.length > 0 && <span className="text-gray-500" title={e.aguardando.join(', ')}> · {e.aguardando.length} aguardando o estado publicar</span>}
+                {e.fonte_nao_publica?.length > 0 && <span className="text-gray-400" title={e.fonte_nao_publica.join(', ')}> · {e.fonte_nao_publica.length} sem dado na fonte</span>}
               </td>
               <td className="text-right">
                 {admin && (
