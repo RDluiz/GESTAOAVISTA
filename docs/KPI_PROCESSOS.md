@@ -525,6 +525,24 @@ planilha mais antiga; a rotina automática recusaria o arquivo por não ser
 (ano do e-mail; se cair > 7 dias no futuro, ano anterior) e
 `garantir_tabelas` conserta cargas antigas sem data.
 
+## Procurar nas duas agendas (23/11/2026)
+
+Pedido do Luiz: achar qualquer processo da planilha, esteja na agenda
+checklist ou já na agenda proposta. Caixa "Procurar processo" no topo da
+página (sempre à vista) → aba "Busca".
+
+`kpi_dashboard.procurar()` / `GET /api/kpi/procurar?q=`: mesma busca por
+palavras (`_casa_busca`) nos dois lados — checklist (cliente, produto, nº,
+edital, processo, CNPJ, ID ERP, indústria) e proposta (nº da proposta,
+checklist de origem, edital, processo, produto, fabricante, concorrente).
+Resultado: um grupo por checklist, com todos os itens do checklist e todas
+as propostas que saíram dele (itens e resultado), marcado "Agenda checklist"
+(sem proposta) ou "Agenda proposta". Proposta cujo checklist não está na
+planilha vira grupo próprio (8 propostas em 23/11). Valem os filtros gerais
+de setor (consultor, regional, UF, cliente), não o período; opção "incluir
+os que saíram da planilha"; nº exato primeiro, depois abertura mais recente.
+Clicar no grupo abre a linha do tempo do checklist.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

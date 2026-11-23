@@ -296,3 +296,83 @@ def _grupo_pr(df: pd.DataFrame) -> list[dict]:
         out.append({"nome": nome, "itens": int(len(g)), "disputados": d, "ganhos": gan,
                     "pct_ganho": _pct(gan, d), "valor_ganho": float(g[g.status_item == "Ganho"].subtotal.sum())})
     return sorted(out, key=lambda x: -x["itens"])
+
+
+# ── Procurar processo nas duas agendas (23/11/2026) ─────────────────────────
+
+def _limpo(df: pd.DataFrame) -> list[dict]:
+    return df.astype(object).where(pd.notna(df), None).to_dict(orient="records")
+
+
+def procurar(db, busca: str, filtrar=None, incluir_fora=False, limite=100) -> dict:
+    """Uma busca só para a agenda checklist E a agenda proposta (pedido do
+    Luiz: "preciso achar todos os processos que estão na planilha").
+
+    Devolve um grupo por checklist (= processo captado), com os itens do
+    checklist e as propostas que saíram dele. A palavra pode casar em qualquer
+    lado (cliente, produto, edital, processo, CNPJ, nº do checklist, nº da
+    proposta, concorrente...): o grupo vem inteiro. Proposta cujo checklist não
+    está na planilha vira grupo próprio. `incluir_fora`: também itens que
+    saíram da planilha."""
+    if not busca or not busca.strip():
+        return {"total": 0, "grupos": []}
+    K.garantir_tabelas(db)
+    where = "" if incluir_fora else "WHERE ativo = 1"
+    conn = db.get_connection()
+    try:
+        cl = pd.read_sql_query(f"""SELECT chave, codigo, cnpj_dig AS cnpj, uf, regional, cliente, id_erp, modalidade,
+                   equipe, cod_edital, cod_processo, data_abertura, data_lancamento, status_checklist, autoriz,
+                   seq, id_item, produto, industria, valor_total, responsavel_captacao, ativo
+                   FROM kpi_checklist {where}""", conn)
+        pr = pd.read_sql_query(f"""SELECT chave, cod_proposta, checklist_origem, cliente, uf, regional, modalidade,
+                   status, status_item, nome_item, fabricante, edital, processo, data_sessao, sequenc_edital,
+                   id_item, subtotal, concorrente, ativo FROM kpi_proposta {where}""", conn)
+    finally:
+        conn.close()
+    cl["codigo"] = cl.codigo.astype(str)
+    pr["codigo"] = pr.checklist_origem.astype(str).str.replace(r"\.0$", "", regex=True)
+    pr = pr.merge(cl.drop_duplicates("codigo")[["codigo", "cnpj"]], on="codigo", how="left")
+    cl["moleculas"] = None
+    if filtrar is not None:
+        cl = filtrar(cl, "uf", "cliente", "regional", col_cnpj="cnpj", col_produto="produto")
+        pr = filtrar(pr.assign(produto=pr.nome_item), "uf", "cliente", "regional", col_cnpj="cnpj",
+                     col_produto="produto")
+    m_cl = _casa_busca(cl, busca, ["cliente", "produto", "codigo", "cod_edital", "cod_processo", "industria",
+                                   "id_erp", "modalidade"], ["cnpj", "cod_processo", "id_erp"])
+    m_pr = _casa_busca(pr.assign(cod_proposta=pr.cod_proposta.astype(str)), busca,
+                       ["cliente", "nome_item", "codigo", "cod_proposta", "edital", "processo", "concorrente",
+                        "fabricante", "modalidade"], ["cnpj", "processo"])
+    codigos = set(cl[m_cl].codigo) | set(pr[m_pr].codigo)
+    cl, pr = cl[cl.codigo.isin(codigos)], pr[pr.codigo.isin(codigos)]
+    alvo = busca.strip()
+    grupos = []
+    for cod in codigos:
+        c = cl[cl.codigo == cod].sort_values("seq")
+        p = pr[pr.codigo == cod].sort_values(["cod_proposta", "sequenc_edital"])
+        base = c.iloc[0] if len(c) else p.iloc[0]
+        props = []
+        for cp, g in p.groupby("cod_proposta", sort=False):
+            props.append({"cod_proposta": str(cp), "status": g.status.iloc[0], "data_sessao": g.data_sessao.iloc[0],
+                          "edital": g.edital.iloc[0],
+                          "itens": _limpo(g[["chave", "sequenc_edital", "id_item", "nome_item", "status_item",
+                                             "subtotal", "concorrente", "ativo"]])})
+        exato = cod == alvo or any(pp["cod_proposta"] == alvo for pp in props) or \
+            (len(c) and str(c.cod_edital.iloc[0]) == alvo)
+        grupos.append({
+            "codigo": cod, "exato": bool(exato),
+            "fase": "proposta" if props else "checklist",
+            "cliente": base.cliente, "uf": base.uf, "modalidade": base.modalidade,
+            "cod_edital": (c.cod_edital.iloc[0] if len(c) else base.edital),
+            "cod_processo": (c.cod_processo.iloc[0] if len(c) else base.processo),
+            "data_abertura": c.data_abertura.iloc[0] if len(c) else None,
+            "equipe": c.equipe.iloc[0] if len(c) else None,
+            "valor_total": float(pd.to_numeric(c.valor_total, errors="coerce").fillna(0).sum()),
+            "sem_checklist": not len(c),
+            "checklist": _limpo(c[["chave", "seq", "id_item", "produto", "status_checklist", "autoriz",
+                                   "industria", "valor_total", "ativo"]]),
+            "propostas": props,
+        })
+    grupos.sort(key=lambda g: (not g["exato"], -(int(str(g["data_abertura"] or "0000-00-00")[:10].replace("-", "")))))
+    return {"total": len(grupos), "grupos": grupos[:limite],
+            "por_fase": {"checklist": sum(g["fase"] == "checklist" for g in grupos),
+                         "proposta": sum(g["fase"] == "proposta" for g in grupos)}}

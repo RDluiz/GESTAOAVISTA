@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowRight, ChevronDown, X } from 'lucide-react'
-import { getKpiChecklistItens, getKpiDashboard, getKpiPropostaResumo } from '../api/kpi'
+import { getKpiChecklistItens, getKpiDashboard, getKpiPropostaResumo, procurarKpi } from '../api/kpi'
 import { BotaoCsv, Carregando, Pill, Secao, baixarCsv, fmtDia, fmtInt, fmtMi, fmtPct, paramsDe } from './KpiAbas'
 import { clicouLinha, useLinhaDoTempo } from './KpiLinhaDoTempo'
 
@@ -371,6 +371,76 @@ export function PropostaResumo({ filtros, capa, mudarCapa }) {
           </table></div>
         </Secao>
       </>)}
+    </div>
+  )
+}
+
+
+// ═══ Procurar processo nas duas agendas (23/11/2026) ════════════════════════
+
+const TOM_ST_CL = { Proposta: 'info', Negado: 'ruim', Liberado: 'ok', Solicitado: 'alerta' }
+
+export function ProcurarProcessos({ filtros, termo }) {
+  const [d, setD] = useState(null)
+  const [erro, setErro] = useState('')
+  const [fora, setFora] = useState(false)
+  const [fase, setFase] = useState('')
+  const abrirLinha = useLinhaDoTempo()
+  useEffect(() => {
+    if (!termo?.trim()) { setD(null); return }
+    setD(null); setErro('')
+    const { de, ate, ...gerais } = paramsDe(filtros)
+    procurarKpi({ ...gerais, q: termo.trim(), incluir_fora: fora, limite: 300 })
+      .then(setD).catch(e => setErro(e?.response?.data?.detail || e.message))
+  }, [termo, fora, JSON.stringify(filtros)]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!termo?.trim()) return <p className="text-sm text-gray-600">Digite acima o que procura: nº do checklist ou da proposta, edital, processo, CNPJ, cliente, produto, molécula, concorrente...</p>
+  if (!d) return <Carregando erro={erro} />
+  const grupos = d.grupos.filter(g => !fase || g.fase === fase)
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-gray-700"><b>{fmtInt(d.total)}</b> processos para "<b>{termo}</b>":</span>
+        {[['', `Todos (${fmtInt(d.total)})`], ['checklist', `Agenda checklist (${fmtInt(d.por_fase?.checklist)})`], ['proposta', `Agenda proposta (${fmtInt(d.por_fase?.proposta)})`]].map(([k, rot]) => (
+          <button key={k} type="button" onClick={() => setFase(k)}
+            className={`h-8 px-3 rounded-lg border ${fase === k ? 'border-brand-600 bg-brand-700 text-white' : 'border-gray-300 bg-white text-gray-700'}`}>{rot}</button>))}
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-gray-600"><input type="checkbox" checked={fora} onChange={e => setFora(e.target.checked)} /> incluir os que saíram da planilha</label>
+      </div>
+      {d.total > d.grupos.length && <p className="text-xs text-gray-500">Mostrando os {fmtInt(d.grupos.length)} mais recentes — refine a busca com mais palavras.</p>}
+      {grupos.map(g => (
+        <section key={g.codigo} className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+          <button type="button" onClick={() => abrirLinha({ codigo: g.codigo })} className="w-full text-left px-4 py-3 hover:bg-sky-50 flex flex-wrap items-start gap-x-4 gap-y-1">
+            <span className={`text-xs font-semibold px-2 py-0.5 rounded ${g.fase === 'proposta' ? 'bg-violet-100 text-violet-900' : 'bg-sky-100 text-sky-900'}`}>
+              {g.fase === 'proposta' ? 'Agenda proposta' : 'Agenda checklist'}</span>
+            <span className="font-semibold text-gray-900">{g.sem_checklist ? `Checklist ${g.codigo} (fora da planilha)` : `Checklist ${g.codigo}`}</span>
+            <span className="text-sm text-gray-800">{g.cliente} · {g.uf}</span>
+            <span className="text-xs text-gray-500">{g.modalidade}{g.cod_edital ? ` · edital ${g.cod_edital}` : ''}{g.cod_processo ? ` · processo ${g.cod_processo}` : ''}{g.data_abertura ? ` · abertura ${fmtDia(g.data_abertura)}` : ''}{g.valor_total ? ` · ${fmtMi(g.valor_total)}` : ''}</span>
+            <span className="ml-auto text-xs text-brand-700 underline">linha do tempo</span>
+          </button>
+          <div className="grid gap-0 md:grid-cols-2 border-t border-gray-100">
+            <div className="px-4 py-2">
+              <p className="text-[11px] font-semibold text-gray-500 uppercase mb-1">Checklist</p>
+              {g.checklist.length ? g.checklist.map(i => (
+                <div key={i.chave} className="text-sm flex flex-wrap gap-2 py-0.5">
+                  <span className="text-gray-500 tabular-nums w-8">{i.seq}</span><span className="flex-1 min-w-[140px]">{i.produto}</span>
+                  <Pill tom={TOM_ST_CL[i.status_checklist]}>{i.status_checklist}</Pill>{!i.ativo && <Pill tom="alerta">saiu</Pill>}
+                </div>)) : <p className="text-xs text-gray-500">Não está na agenda checklist da planilha.</p>}
+            </div>
+            <div className="px-4 py-2 md:border-l border-gray-100">
+              <p className="text-[11px] font-semibold text-gray-500 uppercase mb-1">Proposta</p>
+              {g.propostas.length ? g.propostas.map(p => (
+                <div key={p.cod_proposta} className="mb-1.5">
+                  <div className="text-xs text-gray-600"><b>Proposta {p.cod_proposta}</b> · {p.status}{p.data_sessao ? ` · sessão ${fmtDia(p.data_sessao)}` : ''}</div>
+                  {p.itens.map(i => (
+                    <div key={i.chave} className="text-sm flex flex-wrap gap-2 py-0.5">
+                      <span className="text-gray-500 tabular-nums w-8">{i.sequenc_edital}</span><span className="flex-1 min-w-[140px]">{i.nome_item}</span>
+                      <Pill tom={TOM_RES[i.status_item]}>{i.status_item}</Pill>{!i.ativo && <Pill tom="alerta">saiu</Pill>}
+                      {i.status_item === 'Perdido' && i.concorrente && <span className="text-xs text-gray-500 w-full pl-10">para {i.concorrente}</span>}
+                    </div>))}
+                </div>)) : <p className="text-xs text-gray-500">Ainda não virou proposta.</p>}
+            </div>
+          </div>
+        </section>))}
+      {grupos.length === 0 && <p className="text-sm text-gray-600">Nada encontrado{fase ? ' nesta fase' : ''}. Os filtros gerais (consultor, regional, UF, cliente) também valem aqui.</p>}
     </div>
   )
 }

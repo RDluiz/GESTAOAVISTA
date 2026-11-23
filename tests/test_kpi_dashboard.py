@@ -106,3 +106,24 @@ def test_carga_sem_data_e_consertada(tmp_path):
     c = d.get_connection()
     assert c.execute("SELECT data_planilha FROM kpi_cargas").fetchone()[0] == "2026-11-23"
     c.close()
+
+
+def test_procurar_nas_duas_agendas(db):
+    """23/11/2026: uma busca acha o processo esteja ele na agenda checklist
+    ou já na agenda proposta, com o grupo inteiro (itens + propostas)."""
+    r = D.procurar(db, "1")              # nº do checklist 1 (tem proposta)
+    g = next(x for x in r["grupos"] if x["codigo"] == "1")
+    assert g["exato"] and g["fase"] == "proposta" and len(g["checklist"]) == 2
+    assert g["propostas"][0]["cod_proposta"] == "7995"
+    r = D.procurar(db, "7995")           # nº da proposta acha o checklist de origem
+    assert [x["codigo"] for x in r["grupos"]] == ["1"]
+    r = D.procurar(db, "roche")          # só no checklist
+    assert [(x["codigo"], x["fase"]) for x in r["grupos"]] == [("2", "checklist")]
+    assert D.procurar(db, "  ")["total"] == 0
+
+
+def test_rota_procurar_registrada():
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "web", "backend"))
+    from app.main import app
+    assert "/api/kpi/procurar" in app.openapi()["paths"]

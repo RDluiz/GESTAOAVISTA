@@ -40,3 +40,5 @@ export const getKpiQualidade = () => api.get('/kpi/qualidade').then(r => r.data)
 export const getKpiDashboard = (params = {}) => api.get('/kpi/dashboard', { params, timeout: 180000 }).then(r => r.data)
 export const getKpiChecklistItens = (params = {}) => api.get('/kpi/checklist_itens', { params, timeout: 180000 }).then(r => r.data)
 export const getKpiPropostaResumo = (params = {}) => api.get('/kpi/proposta_resumo', { params, timeout: 180000 }).then(r => r.data)
+// Procurar nas duas agendas (checklist e proposta) de uma vez — 23/11/2026.
+export const procurarKpi = (params = {}) => api.get('/kpi/procurar', { params, timeout: 180000 }).then(r => r.data)

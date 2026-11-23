@@ -533,6 +533,18 @@ def kpi_checklist_itens(regional: str | None = Query(None), consultor: str | Non
                       busca=busca, **sel)
 
 
+@router.get("/procurar")
+def kpi_procurar(q: str = Query(..., min_length=1), incluir_fora: bool = Query(False),
+                 limite: int = Query(100, ge=1, le=1000),
+                 regional: str | None = Query(None), consultor: str | None = Query(None),
+                 ufs: str | None = Query(None), cliente: str | None = Query(None),
+                 clientes: str | None = Query(None), produto: str | None = Query(None),
+                 current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+    """Procura nas duas agendas (checklist e proposta) de uma vez — 23/11/2026."""
+    db, v, f = _base(backend, current_user, regional, consultor, ufs, cliente, clientes, produto)
+    return DASH.procurar(db, q, filtrar=f, incluir_fora=incluir_fora, limite=limite)
+
+
 @router.get("/proposta_resumo")
 def kpi_proposta_resumo(regional: str | None = Query(None), consultor: str | None = Query(None),
                         ufs: str | None = Query(None), cliente: str | None = Query(None),

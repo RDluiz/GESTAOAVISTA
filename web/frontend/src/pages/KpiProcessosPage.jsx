@@ -4,7 +4,7 @@ import { useAuth } from '../hooks/useAuth'
 import { getKpiCargas, getKpiStatus, enviarKpiPlanilha, getKpiOpcoes, getKpiPainel } from '../api/kpi'
 import { AndamentoDl, BarraFiltros, Dispensas, Mudancas, QualidadeDados, FILTROS_VAZIOS, NaoCaptados, SaldoVencer, VisaoGeral, paramsDe } from '../components/KpiAbas'
 import { useConsultor } from '../hooks/useConsultor'
-import { CAPA_VAZIA, ChecklistLista, Painel, PropostaResumo } from '../components/KpiPainel'
+import { CAPA_VAZIA, ChecklistLista, Painel, ProcurarProcessos, PropostaResumo } from '../components/KpiPainel'
 import { LinhaDoTempoProvider } from '../components/KpiLinhaDoTempo'
 
 /**
@@ -67,6 +67,10 @@ export default function KpiProcessosPage() {
   // começa no escolhido no menu lateral (useConsultor).
   const { consultor: consultorGlobal, setorFixo } = useConsultor()
   const [aba, setAba] = useState('painel')
+  // Procurar nas duas agendas (23/11/2026): a caixa fica sempre à vista.
+  const [textoBusca, setTextoBusca] = useState('')
+  const [termo, setTermo] = useState('')
+  const procurar = (e) => { e.preventDefault(); setTermo(textoBusca); setAba('busca') }
   const [subDl, setSubDl] = useState('sem_venda')
   // Segmentações da capa (ano, equipe, analista...): valem para Painel e Checklist;
   // a aba Proposta tem as suas (lá status/indústria significam outra coluna).
@@ -194,6 +198,15 @@ export default function KpiProcessosPage() {
         </div>
       )}
 
+      {ult && (
+        <form onSubmit={procurar} className="flex gap-2">
+          <input value={textoBusca} onChange={e => setTextoBusca(e.target.value)}
+            placeholder="Procurar processo nas agendas checklist e proposta: nº do checklist ou da proposta, edital, processo, CNPJ, cliente, produto, concorrente..."
+            className="flex-1 h-11 rounded-lg border border-gray-300 bg-white text-sm px-3 focus:border-brand-600" />
+          <button type="submit" className="h-11 px-4 rounded-lg bg-brand-700 text-white text-sm font-semibold hover:bg-brand-900">Procurar</button>
+        </form>
+      )}
+
       {ult && aba !== 'importacao' && (verFiltros
         ? <div className="flex flex-col gap-1">
             <BarraFiltros opcoes={opcoes} filtros={filtros} mudar={setFiltros} setorFixo={setorFixo} />
@@ -206,6 +219,7 @@ export default function KpiProcessosPage() {
 
       <nav className="flex flex-wrap border-b border-gray-200 -mb-2" role="tablist">
         {[
+          ...(termo ? [['busca', `Busca: ${termo.length > 18 ? termo.slice(0, 18) + '…' : termo}`, null]] : []),
           ['painel', 'Painel', null],
           ['checklist', 'Checklist', null],
           ['proposta', 'Proposta', null],
@@ -228,6 +242,7 @@ export default function KpiProcessosPage() {
           Nenhuma carga ainda — veja a aba Importação.
         </div>
       )}
+      {aba === 'busca' && ult && <ProcurarProcessos filtros={filtros} termo={termo} />}
       {aba === 'painel' && ult && <Painel filtros={filtros} capa={capa} mudarCapa={setCapa} irPara={setAba} painelAntigo={painel} />}
       {aba === 'checklist' && ult && <ChecklistLista filtros={filtros} capa={capa} mudarCapa={setCapa} />}
       {aba === 'proposta' && ult && <PropostaResumo filtros={filtros} capa={capaPr} mudarCapa={setCapaPr} />}
