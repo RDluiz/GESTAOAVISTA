@@ -72,3 +72,37 @@ def test_filtro_por_valores_usa_barra_e_nao_some_com_o_de_virgula():
     from app.routers import kpi as R
     assert R._valores("A, B|C") == ["A, B", "C"]
     assert R._lista("pb, ce") != ["pb, ce"]
+
+
+def test_busca_por_edital_processo_cnpj_e_palavras(db):
+    """23/11/2026: o Luiz não achou o checklist 35236 — a busca só olhava
+    cliente/produto/código/molécula e exigia o trecho exato."""
+    assert D.itens(db, busca="1/2026")["total"] == 3                     # Cod. Edital
+    assert D.itens(db, busca="24001.024268/2024-71")["total"] == 3       # Cod. Processo
+    assert D.itens(db, busca="07.954.571/0001-04")["total"] == 3         # CNPJ com pontuação
+    assert D.itens(db, busca="roche sesa")["total"] == 1                 # palavras em qualquer ordem
+    assert D.itens(db, busca="sésa")["total"] == 3                       # sem acento
+    assert D.itens(db, busca="SESAMO")["total"] == 3                     # abreviação: SESA ⊂ SESAMO
+    assert D.itens(db, busca="2")["itens"][0]["codigo"] == "2"           # código exato primeiro
+
+
+def test_data_do_arquivo_sem_ano():
+    """'KPI PROCESSOS 23.11.xlsx' (23/11/2026) chegou sem o ano."""
+    assert K.data_do_arquivo("KPI PROCESSOS 23.11.xlsx", "2026-11-23T11:37") == "2026-11-23"
+    assert K.data_do_arquivo("KPI PROCESSOS 30.12.xlsx", "2027-01-02T08:00") == "2026-12-30"
+    assert K.data_do_arquivo("KPI PROCESSOS 23.11.2026.xlsx") == "2026-11-23"
+    assert K.data_do_arquivo("KPI PROCESSOS.xlsx") is None
+
+
+def test_carga_sem_data_e_consertada(tmp_path):
+    import sqlite3
+    d = DB(tmp_path / "x.db")
+    K.garantir_tabelas(d)
+    c = d.get_connection()
+    c.execute("INSERT INTO kpi_cargas (carimbo, arquivo, data_planilha, status, email_recebido_em) "
+              "VALUES ('2026-11-23T11:39', 'KPI PROCESSOS 23.11.xlsx', NULL, 'ok', '2026-11-23T11:37')")
+    c.commit(); c.close()
+    K.garantir_tabelas(d)
+    c = d.get_connection()
+    assert c.execute("SELECT data_planilha FROM kpi_cargas").fetchone()[0] == "2026-11-23"
+    c.close()

@@ -502,6 +502,29 @@ ganho→venda 46,5% → 43,3%; checklist→venda 24,3% → 21,7%; ganhos ligados
 até jun/26 92,3% → 91,6%. Os números antigos estavam inflados pelos ciclos
 anteriores.
 
+## Busca do Checklist e planilha sem ano (23/11/2026)
+
+**Ocorrência.** O Luiz não achou os checklists 35236 e 36321 (HOSP GERAL DE
+FORTALEZA, adesão de ata, INVEGA TRINZA). Os dois estavam no banco, ativos,
+e passavam em todos os filtros (consultor LUIZ, regional, UF CE). A busca da
+aba Checklist era um trecho exato e só olhava cliente, produto, código e
+molécula: edital, processo, CNPJ, ID ERP e indústria não entravam, e
+"HOSPITAL GERAL" não acha "HOSP GERAL".
+
+**Busca nova** (`kpi_dashboard._casa_busca`, também na aba Proposta):
+palavras em qualquer ordem, sem acento; campos cliente, produto, código,
+molécula, edital, processo, indústria, ID ERP; palavra com 5+ dígitos casa
+também com CNPJ/processo/ID ERP só em dígitos; palavra de 5+ letras casa com
+palavra que começa pelas mesmas 4 letras (abreviações: HOSPITAL → HOSP,
+SECRETARIA → SECRDE); código ou edital digitado exatamente vem primeiro.
+
+**Planilha sem ano.** O anexo de 23/11 veio "KPI PROCESSOS 23.11.xlsx" e a
+carga 127 ficou sem data (some da cadeia, da data do fato e da trava de
+planilha mais antiga; a rotina automática recusaria o arquivo por não ser
+"de hoje"). `data_do_arquivo(nome, referencia)` agora aceita dd.mm sem ano
+(ano do e-mail; se cair > 7 dias no futuro, ano anterior) e
+`garantir_tabelas` conserta cargas antigas sem data.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

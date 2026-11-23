@@ -259,7 +259,7 @@ export function ChecklistLista({ filtros, capa, mudarCapa }) {
     <div className="flex flex-col gap-4">
       <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-col gap-2">
         <SegmentacoesCapa opcoes={opcoes} capa={capa} mudar={mudarCapa} />
-        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar por cliente, produto, molécula ou nº do checklist"
+        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar: checklist, edital, processo, CNPJ, ID ERP, cliente, produto ou molécula (várias palavras valem)"
           className="h-10 rounded-lg border border-gray-300 text-sm px-3 max-w-xl" />
       </div>
       <Secao titulo="Agenda checklist" sub={d ? `${fmtInt(d.total)} itens · ${fmtMi(d.valor_total)} · mais recentes primeiro (abertura) · clique no item para ver a linha do tempo` : ''} acao={<BotaoCsv onClick={exportar} />}>
@@ -317,7 +317,7 @@ export function PropostaResumo({ filtros, capa, mudarCapa }) {
       <div className="bg-white border border-gray-200 rounded-xl p-3 flex flex-col gap-2">
         <SegmentacoesCapa opcoes={d?.opcoes} capa={capa} mudar={mudarCapa} campos={['equipe', 'analista', 'industria', 'modalidade', 'status', 'resultado']} />
         <p className="text-xs text-gray-500">Aqui "Status" é o status da proposta e "Indústria" é o fabricante do item. Ano = ano da sessão.</p>
-        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar por cliente, produto, edital, proposta ou concorrente"
+        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Procurar: proposta, checklist, edital, CNPJ, cliente, produto, fabricante ou concorrente"
           className="h-10 rounded-lg border border-gray-300 text-sm px-3 max-w-xl" />
       </div>
       {!d ? <Carregando erro={erro} /> : (<>

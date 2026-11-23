@@ -24,7 +24,7 @@ from services import kpi_processos as K
 COLS = ["chave", "codigo", "cnpj_dig", "uf", "cliente", "regional", "modalidade", "equipe",
         "status_checklist", "autoriz", "industria", "responsavel_captacao", "valor_total",
         "data_abertura", "data_solicitacao", "ano", "produto", "ld_time_lanc", "ld_time_lab",
-        "ld_time_abertura_x_ret_lab"]
+        "ld_time_abertura_x_ret_lab", "cod_edital", "cod_processo", "id_erp"]
 DISPUTADOS = {"Ganho", "Perdido", "Fracassado", "Desclassificado"}
 ROTULO_AUTORIZ = {"s": "Sim", "n": "Não", "ag": "Aguardando"}
 #: Filtros próprios da capa (além dos gerais da barra): coluna da tabela.
@@ -68,6 +68,44 @@ def aplicar(df: pd.DataFrame, filtrar=None, de=None, ate=None, anos=None, **sel)
         if vals:
             df = df[df[col].isin(vals)]
     return df
+
+
+def _sem_acento(s: pd.Series) -> pd.Series:
+    import unicodedata
+    return s.fillna("").astype(str).map(
+        lambda t: unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().upper())
+
+
+def _casa_busca(df: pd.DataFrame, busca: str, cols_texto: list[str], cols_digitos: list[str]) -> pd.Series:
+    """Busca por palavras, em qualquer ordem e sem acento (23/11/2026: o Luiz
+    procurou o checklist 35236 e não achou — a busca era um trecho exato e só
+    olhava cliente, produto, código e molécula; edital, processo, CNPJ e ID ERP
+    não entravam). Cada palavra tem de aparecer em algum campo; palavra com 5+
+    dígitos também casa com CNPJ / processo / ID ERP só em dígitos
+    ("10.246.060/0002-23" acha 10246060000223)."""
+    import re
+    texto = pd.Series("", index=df.index)
+    for c in cols_texto:
+        if c in df.columns:
+            texto = texto + " " + _sem_acento(df[c])
+    digitos = pd.Series("", index=df.index)
+    for c in cols_digitos:
+        if c in df.columns:
+            digitos = digitos + " " + df[c].fillna("").astype(str).str.replace(r"\D", "", regex=True)
+    ok = pd.Series(True, index=df.index)
+    termos = _sem_acento(pd.Series([busca])).iloc[0].split()
+    palavras = " " + texto.str.replace(r"[^A-Z0-9]+", " ", regex=True)
+    for t in termos:
+        m = texto.str.contains(t, regex=False)
+        # abreviação da planilha: "HOSPITAL" acha "HOSP", "SECRETARIA" acha "SECRDE"
+        # (palavra que começa com as 4 primeiras letras)
+        if len(t) > 4 and t.isalpha():
+            m |= palavras.str.contains(f" {t[:4]}", regex=False)
+        d = re.sub(r"\D", "", t)
+        if len(d) >= 5:
+            m |= digitos.str.contains(d.lstrip("0") or d, regex=False)
+        ok &= m
+    return ok
 
 
 def _media(s) -> float | None:
@@ -147,11 +185,13 @@ def itens(db, filtrar=None, de=None, ate=None, anos=None, limite=500, offset=0, 
     """Lista da aba Checklist — as mesmas linhas da planilha, com os mesmos filtros da capa."""
     df = aplicar(carregar(db), filtrar, de, ate, anos, **sel)
     if busca:
-        b = busca.strip().upper()
-        alvo = (df.cliente.fillna("") + " " + df.produto.fillna("") + " " + df.codigo.astype(str) + " "
-                + df.moleculas.fillna("")).str.upper()
-        df = df[alvo.str.contains(b, regex=False)]
+        df = df[_casa_busca(df, busca, ["cliente", "produto", "codigo", "moleculas", "cod_edital",
+                                        "cod_processo", "industria", "id_erp"], ["cnpj", "cod_processo", "id_erp"])]
     df = df.sort_values("data_abertura", ascending=False, na_position="last")
+    if busca:   # o checklist/edital digitado exatamente vem primeiro
+        alvo = busca.strip()
+        exato = (df.codigo.astype(str) == alvo) | (df.cod_edital.fillna("").astype(str) == alvo)
+        df = pd.concat([df[exato], df[~exato]])
     cols = ["chave", "codigo", "cliente", "uf", "regional", "modalidade", "equipe", "status_checklist",
             "autoriz", "industria", "produto", "responsavel_captacao", "valor_total", "data_abertura",
             "data_solicitacao", "resultado", "vendeu"]
@@ -206,10 +246,9 @@ def proposta(db, filtrar=None, de=None, ate=None, anos=None, limite=500, busca=N
         if sel.get(nome):
             df = df[df[col].isin(sel[nome])]
     if busca:
-        b = busca.strip().upper()
-        alvo = (df.cliente.fillna("") + " " + df.nome_item.fillna("") + " " + df.edital.fillna("").astype(str)
-                + " " + df.cod_proposta.astype(str) + " " + df.concorrente.fillna("")).str.upper()
-        df = df[alvo.str.contains(b, regex=False)]
+        df = df[_casa_busca(df.assign(cod_proposta=df.cod_proposta.astype(str), checklist_origem=df.codigo),
+                            busca, ["cliente", "nome_item", "edital", "cod_proposta", "checklist_origem",
+                                    "concorrente", "fabricante"], ["cnpj"])]
     disputados = df[df.status_item.isin(DISPUTADOS)]
     ganhos = df[df.status_item == "Ganho"]
     perdidos = df[df.status_item == "Perdido"]

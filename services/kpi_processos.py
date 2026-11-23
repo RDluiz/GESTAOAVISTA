@@ -205,12 +205,33 @@ def numero(v, coluna_br: bool = False):
         return None
 
 
-def data_do_arquivo(nome: str):
+RE_DATA_SEM_ANO = re.compile(r"(?<!\d)(\d{2})[.\-_](\d{2})(?![.\-_]?\d)")
+
+
+def data_do_arquivo(nome: str, referencia=None):
+    """'KPI PROCESSOS 23.11.2026.xlsx' → '2026-11-23'.
+
+    23/11/2026: chegou 'KPI PROCESSOS 23.11.xlsx' (sem o ano) e a carga ficou
+    sem data — o que desliga a cadeia, a data do fato e a regra de planilha
+    mais antiga. Sem o ano, vale o ano de `referencia` (data do e-mail; sem
+    ela, hoje); se isso cair mais de 7 dias no futuro, é do ano anterior
+    (planilha de dezembro aberta em janeiro)."""
     m = RE_DATA_ARQUIVO.search(nome or "")
-    if not m:
-        return None
     try:
-        return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+        if m:
+            return date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+        m = RE_DATA_SEM_ANO.search(nome or "")
+        if not m:
+            return None
+        ref = referencia or date.today()
+        if isinstance(ref, str):
+            ref = date.fromisoformat(ref[:10])
+        elif isinstance(ref, datetime):
+            ref = ref.date()
+        d = date(ref.year, int(m.group(2)), int(m.group(1)))
+        if d > ref + timedelta(days=7):
+            d = date(ref.year - 1, d.month, d.day)
+        return d.isoformat()
     except ValueError:
         return None
 
@@ -282,6 +303,13 @@ def garantir_tabelas(db) -> None:
         for c in ("data_fato", "fonte_fato"):   # 09/11/2026: data real do acontecimento
             if c not in mcols:
                 cur.execute(f"ALTER TABLE kpi_mudancas ADD COLUMN {c} TEXT")
+        # 23/11/2026: cargas de arquivo sem o ano no nome ficaram sem data — conserta
+        for cid, arq, rec, carimbo in cur.execute(
+                "SELECT id, arquivo, email_recebido_em, carimbo FROM kpi_cargas "
+                "WHERE data_planilha IS NULL AND arquivo IS NOT NULL").fetchall():
+            dp = data_do_arquivo(arq, rec or carimbo)
+            if dp:
+                cur.execute("UPDATE kpi_cargas SET data_planilha=? WHERE id=?", (dp, cid))
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_carga ON kpi_mudancas(carga_id, aba, campo)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_kpi_mud_chave ON kpi_mudancas(aba, chave)")
         conn.commit()
@@ -735,7 +763,7 @@ def importar_arquivo(db, caminho: str, origem: str = "upload", nome_arquivo: str
     carimbo = datetime.now().isoformat(timespec="microseconds")
     sha = _sha256(caminho)
     base = {"carimbo": carimbo, "arquivo": nome, "sha256": sha, "origem": origem,
-            "data_planilha": data_do_arquivo(nome), "email_recebido_em": email_recebido_em}
+            "data_planilha": data_do_arquivo(nome, email_recebido_em), "email_recebido_em": email_recebido_em}
 
     conn = db.get_connection()
     try:
@@ -1085,13 +1113,13 @@ def importar_do_outlook(db, destino_dir: str, desde: datetime | None = None, cal
     passa `data_exigida` — quem clica decide o que importa.
     """
     caminho, recebido, nome = buscar_anexo_outlook(destino_dir, desde, callback)
-    if data_exigida and data_do_arquivo(nome) != data_exigida:
+    if data_exigida and data_do_arquivo(nome, recebido) != data_exigida:
         try:
             os.remove(caminho)
         except OSError:
             pass
         raise ErroCarga(f"Planilha de hoje ainda não chegou (último anexo: {nome}).")
-    lacunas = recuperar_lacunas(db, destino_dir, data_do_arquivo(nome), callback)
+    lacunas = recuperar_lacunas(db, destino_dir, data_do_arquivo(nome, recebido), callback)
     if callback:
         callback("Lendo a planilha (pode levar 1 a 2 minutos)...")
     r = importar_arquivo(db, caminho, origem="outlook", nome_arquivo=nome,
@@ -1235,7 +1263,7 @@ def baixar_anexos_periodo(destino_dir: str, desde: date, ate: date | None = None
                         for i in range(1, int(it.Attachments.Count) + 1):
                             att = it.Attachments.Item(i)
                             nome = str(att.FileName).strip()
-                            dp = data_do_arquivo(nome) if RE_ANEXO.match(nome) else None
+                            dp = data_do_arquivo(nome, rt) if RE_ANEXO.match(nome) else None
                             if dp and desde.isoformat() <= dp <= ate.isoformat():
                                 if dp not in por_dia or rt > por_dia[dp][0]:
                                     por_dia[dp] = (rt, att, nome)
