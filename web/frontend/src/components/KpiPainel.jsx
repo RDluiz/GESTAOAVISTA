@@ -380,6 +380,52 @@ export function PropostaResumo({ filtros, capa, mudarCapa }) {
 
 const TOM_ST_CL = { Proposta: 'info', Negado: 'ruim', Liberado: 'ok', Solicitado: 'alerta' }
 
+// Itens do processo: primeiro os que casaram com a busca (destacados); o resto
+// recolhido — num pregão de 40 itens o INVEGA procurado sumia no meio (23/11/2026).
+function ItensDoGrupo({ g }) {
+  const [tudo, setTudo] = useState(false)
+  const cl = g.checklist, pr = g.propostas.flatMap(p => p.itens)
+  const nCasou = cl.filter(i => i.casou).length + pr.filter(i => i.casou).length
+  const total = cl.length + pr.length
+  const filtra = !tudo && nCasou > 0 && nCasou < total
+  const ve = (i) => !filtra || i.casou
+  const marca = (i) => (nCasou < total && i.casou ? 'bg-yellow-50 -mx-1 px-1 rounded' : '')
+  const escondidos = total - nCasou
+  return (<>
+    <div className="grid gap-0 md:grid-cols-2 border-t border-gray-100">
+      <div className="px-4 py-2">
+        <p className="text-[11px] font-semibold text-gray-500 uppercase mb-1">Checklist{cl.length > 1 ? ` · ${cl.length} itens` : ''}</p>
+        {cl.length ? cl.filter(ve).map(i => (
+          <div key={i.chave} className={`text-sm flex flex-wrap gap-2 py-0.5 ${marca(i)}`}>
+            <span className="text-gray-500 tabular-nums w-8">{i.seq}</span><span className="flex-1 min-w-[140px]">{i.produto}</span>
+            <Pill tom={TOM_ST_CL[i.status_checklist]}>{i.status_checklist}</Pill>{!i.ativo && <Pill tom="alerta">saiu</Pill>}
+          </div>)) : <p className="text-xs text-gray-500">Não está na agenda checklist da planilha.</p>}
+        {filtra && cl.length > 0 && !cl.some(ve) && <p className="text-xs text-gray-500">{cl.length} itens — nenhum com o termo procurado.</p>}
+      </div>
+      <div className="px-4 py-2 md:border-l border-gray-100">
+        <p className="text-[11px] font-semibold text-gray-500 uppercase mb-1">Proposta</p>
+        {g.propostas.length ? g.propostas.map(p => {
+          const vis = p.itens.filter(ve)
+          return (
+            <div key={p.cod_proposta} className="mb-1.5">
+              <div className="text-xs text-gray-600"><b>Proposta {p.cod_proposta}</b> · {p.status}{p.data_sessao ? ` · sessão ${fmtDia(p.data_sessao)}` : ''}
+                {filtra && vis.length < p.itens.length ? ` · ${p.itens.length} itens` : ''}</div>
+              {vis.map(i => (
+                <div key={i.chave} className={`text-sm flex flex-wrap gap-2 py-0.5 ${marca(i)}`}>
+                  <span className="text-gray-500 tabular-nums w-8">{i.sequenc_edital}</span><span className="flex-1 min-w-[140px]">{i.nome_item}</span>
+                  <Pill tom={TOM_RES[i.status_item]}>{i.status_item}</Pill>{!i.ativo && <Pill tom="alerta">saiu</Pill>}
+                  {i.status_item === 'Perdido' && i.concorrente && <span className="text-xs text-gray-500 w-full pl-10">para {i.concorrente}</span>}
+                </div>))}
+            </div>)
+        }) : <p className="text-xs text-gray-500">Ainda não virou proposta.</p>}
+      </div>
+    </div>
+    {nCasou > 0 && nCasou < total && (
+      <button type="button" onClick={() => setTudo(t => !t)} className="w-full text-left px-4 py-2 border-t border-gray-100 text-xs text-brand-700 hover:bg-gray-50">
+        {tudo ? 'mostrar só os itens procurados' : `ver os outros ${escondidos} itens do processo`}</button>)}
+  </>)
+}
+
 export function ProcurarProcessos({ filtros, termo }) {
   const [d, setD] = useState(null)
   const [erro, setErro] = useState('')
@@ -416,29 +462,7 @@ export function ProcurarProcessos({ filtros, termo }) {
             <span className="text-xs text-gray-500">{g.modalidade}{g.cod_edital ? ` · edital ${g.cod_edital}` : ''}{g.cod_processo ? ` · processo ${g.cod_processo}` : ''}{g.data_abertura ? ` · abertura ${fmtDia(g.data_abertura)}` : ''}{g.valor_total ? ` · ${fmtMi(g.valor_total)}` : ''}</span>
             <span className="ml-auto text-xs text-brand-700 underline">linha do tempo</span>
           </button>
-          <div className="grid gap-0 md:grid-cols-2 border-t border-gray-100">
-            <div className="px-4 py-2">
-              <p className="text-[11px] font-semibold text-gray-500 uppercase mb-1">Checklist</p>
-              {g.checklist.length ? g.checklist.map(i => (
-                <div key={i.chave} className="text-sm flex flex-wrap gap-2 py-0.5">
-                  <span className="text-gray-500 tabular-nums w-8">{i.seq}</span><span className="flex-1 min-w-[140px]">{i.produto}</span>
-                  <Pill tom={TOM_ST_CL[i.status_checklist]}>{i.status_checklist}</Pill>{!i.ativo && <Pill tom="alerta">saiu</Pill>}
-                </div>)) : <p className="text-xs text-gray-500">Não está na agenda checklist da planilha.</p>}
-            </div>
-            <div className="px-4 py-2 md:border-l border-gray-100">
-              <p className="text-[11px] font-semibold text-gray-500 uppercase mb-1">Proposta</p>
-              {g.propostas.length ? g.propostas.map(p => (
-                <div key={p.cod_proposta} className="mb-1.5">
-                  <div className="text-xs text-gray-600"><b>Proposta {p.cod_proposta}</b> · {p.status}{p.data_sessao ? ` · sessão ${fmtDia(p.data_sessao)}` : ''}</div>
-                  {p.itens.map(i => (
-                    <div key={i.chave} className="text-sm flex flex-wrap gap-2 py-0.5">
-                      <span className="text-gray-500 tabular-nums w-8">{i.sequenc_edital}</span><span className="flex-1 min-w-[140px]">{i.nome_item}</span>
-                      <Pill tom={TOM_RES[i.status_item]}>{i.status_item}</Pill>{!i.ativo && <Pill tom="alerta">saiu</Pill>}
-                      {i.status_item === 'Perdido' && i.concorrente && <span className="text-xs text-gray-500 w-full pl-10">para {i.concorrente}</span>}
-                    </div>))}
-                </div>)) : <p className="text-xs text-gray-500">Ainda não virou proposta.</p>}
-            </div>
-          </div>
+          <ItensDoGrupo g={g} />
         </section>))}
       {grupos.length === 0 && <p className="text-sm text-gray-600">Nada encontrado{fase ? ' nesta fase' : ''}. Os filtros gerais (consultor, regional, UF, cliente) também valem aqui.</p>}
     </div>

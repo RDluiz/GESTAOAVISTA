@@ -119,6 +119,10 @@ def test_procurar_nas_duas_agendas(db):
     assert [x["codigo"] for x in r["grupos"]] == ["1"]
     r = D.procurar(db, "roche")          # só no checklist
     assert [(x["codigo"], x["fase"]) for x in r["grupos"]] == [("2", "checklist")]
+    r = D.procurar(db, "7995")           # casou pela proposta: itens dela marcados, os do checklist não
+    g = r["grupos"][0]
+    assert all(i["casou"] for p in g["propostas"] for i in p["itens"])
+    assert not any(i["casou"] for i in g["checklist"])
     assert D.procurar(db, "  ")["total"] == 0
 
 

@@ -543,6 +543,13 @@ de setor (consultor, regional, UF, cliente), não o período; opção "incluir
 os que saíram da planilha"; nº exato primeiro, depois abertura mais recente.
 Clicar no grupo abre a linha do tempo do checklist.
 
+Ajuste (mesmo dia): cada item traz `casou` (bateu com a busca). Num processo
+grande (pregão do HGF 33331, 26 itens no checklist e 20 nas propostas, só os
+INVEGA batem com "invega") a tela mostra só os itens que bateram, destacados,
+e recolhe o resto em "ver os outros N itens do processo". Quando a busca casa
+pelo processo inteiro (nº, edital, cliente), todos os itens casam e nada é
+recolhido.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

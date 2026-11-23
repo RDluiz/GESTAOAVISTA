@@ -343,6 +343,9 @@ def procurar(db, busca: str, filtrar=None, incluir_fora=False, limite=100) -> di
                        ["cliente", "nome_item", "codigo", "cod_proposta", "edital", "processo", "concorrente",
                         "fabricante", "modalidade"], ["cnpj", "processo"])
     codigos = set(cl[m_cl].codigo) | set(pr[m_pr].codigo)
+    # 23/11/2026: marca o item que casou — num pregão de 40 itens a tela mostra
+    # primeiro os que bateram ("invega" no meio do pregão do HGF) e recolhe o resto
+    cl, pr = cl.assign(casou=m_cl.values), pr.assign(casou=m_pr.values)
     cl, pr = cl[cl.codigo.isin(codigos)], pr[pr.codigo.isin(codigos)]
     alvo = busca.strip()
     grupos = []
@@ -355,7 +358,7 @@ def procurar(db, busca: str, filtrar=None, incluir_fora=False, limite=100) -> di
             props.append({"cod_proposta": str(cp), "status": g.status.iloc[0], "data_sessao": g.data_sessao.iloc[0],
                           "edital": g.edital.iloc[0],
                           "itens": _limpo(g[["chave", "sequenc_edital", "id_item", "nome_item", "status_item",
-                                             "subtotal", "concorrente", "ativo"]])})
+                                             "subtotal", "concorrente", "ativo", "casou"]])})
         exato = cod == alvo or any(pp["cod_proposta"] == alvo for pp in props) or \
             (len(c) and str(c.cod_edital.iloc[0]) == alvo)
         grupos.append({
@@ -369,7 +372,7 @@ def procurar(db, busca: str, filtrar=None, incluir_fora=False, limite=100) -> di
             "valor_total": float(pd.to_numeric(c.valor_total, errors="coerce").fillna(0).sum()),
             "sem_checklist": not len(c),
             "checklist": _limpo(c[["chave", "seq", "id_item", "produto", "status_checklist", "autoriz",
-                                   "industria", "valor_total", "ativo"]]),
+                                   "industria", "valor_total", "ativo", "casou"]]),
             "propostas": props,
         })
     grupos.sort(key=lambda g: (not g["exato"], -(int(str(g["data_abertura"] or "0000-00-00")[:10].replace("-", "")))))
