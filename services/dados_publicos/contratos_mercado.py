@@ -38,6 +38,8 @@ LIMIAR_NOME = 0.5
 ROTULO_FONTE = {
     "pb_compras": "Compras PB", "se_comprasnet": "ComprasNet SE", "tce_rs_licitacon": "LicitaCon TCE-RS",
     "compras_gov": "Compras.gov.br", "comprasgov_preco": "Compras.gov.br (pesquisa de preço)",
+    "transparencia_contrato": "Portal da Transparência (contrato federal)",
+    "rn_atas": "Atas da SESAP-RN", "rs_ses_contratos": "SES-RS (atas e contratos)",
 }
 _SUFIXO_UASG = re.compile(r"\s*·\s*UASG\s*\d+\s*$")
 
@@ -185,7 +187,7 @@ class Identificador:
 
 def _linhas(conn, ufs) -> dict:
     """{(uf, molecula_chave): [compras com vencedor, 2025+, mais nova primeiro]}."""
-    where = ["fornecedor_raiz<>''", "COALESCE(molecula_chave,'')<>''", "data>='2025-01-01'"]
+    where = ["fornecedor_raiz<>''", "COALESCE(molecula_chave,'')<>''"]
     args: list = []
     if ufs:
         where.append(f"uf IN ({','.join('?' * len(ufs))})")
@@ -193,12 +195,19 @@ def _linhas(conn, ufs) -> dict:
     cols = ("uf", "chave", "fonte", "orgao", "orgao_cnpj", "processo", "numero_licitacao", "modalidade",
             "numero_controle_pncp", "data", "descricao", "unidade_medida", "quantidade",
             "valor_unit_homologado", "valor_total_homologado", "fornecedor_cnpj", "fornecedor_raiz",
-            "fornecedor_nome", "molecula_chave", "marca", "esfera", "coletado_em")
+            "fornecedor_nome", "molecula_chave", "marca", "esfera", "vigencia_fim", "quantidade_consumida",
+            "coletado_em")
     try:
         # Banco anterior às colunas marca/esfera (criadas na 1ª abertura de Vencedores
         # e preços): lê assim mesmo, com valor vazio — a aba Contratos pode abrir antes.
         existentes = {r[1] for r in conn.execute("PRAGMA table_info(dp_licitacao_itens)")}
         sel = [c if c in existentes else f"NULL AS {c}" for c in cols]
+        # Compra desde 2025 — OU contrato federal com vigência desde 2025, mesmo com
+        # compra anterior (decisão do Luiz, 18/11/2026).
+        if "vigencia_fim" in existentes:
+            where.append("(data>='2025-01-01' OR COALESCE(vigencia_fim,'')>='2025-01-01')")
+        else:
+            where.append("data>='2025-01-01'")
         rows = conn.execute(f"SELECT {', '.join(sel)} FROM dp_licitacao_itens WHERE {' AND '.join(where)} "
                             f"ORDER BY data DESC", args).fetchall()
     except Exception as e:  # noqa: BLE001 — tabela ainda não criada
@@ -213,8 +222,9 @@ def _linhas(conn, ufs) -> dict:
 
 
 def _uasg(d: dict) -> str:
-    """UASG da compra — só a busca por molécula tem (processo = idCompraItem[:17])."""
-    return str(d.get("processo") or "")[:6] if d.get("fonte") == "comprasgov_preco" else ""
+    """UASG da compra — busca por molécula e contrato federal (processo = idCompraItem[:17])."""
+    return (str(d.get("processo") or "")[:6]
+            if d.get("fonte") in ("comprasgov_preco", "transparencia_contrato") else "")
 
 
 def _por_raiz(lista: list) -> dict:
@@ -255,7 +265,7 @@ def achado(d: dict, base: dict) -> dict:
         "qtd_homologada": float(d.get("quantidade") or 0),
         "preco_homologado": float(d.get("valor_unit_homologado") or 0),
         "valor_homologado": float(d.get("valor_total_homologado") or 0),
-        "data_publicacao": data, "fim_vigencia": "", "link": "", "numero_item": "",
+        "data_publicacao": data, "fim_vigencia": d.get("vigencia_fim") or "", "link": "", "numero_item": "",
         "abertura_proposta": "", "encerramento_proposta": "",
         "data_varredura": d.get("coletado_em") or "",
         # campos novos — o PNCP não tem
@@ -350,6 +360,8 @@ def mercado_do_estado(db, uf: str, principio_ativo: str, cnpj: str = "", orgao: 
                  "unidade": d["unidade_medida"], "descricao": (d["descricao"] or "")[:200],
                  "numero_licitacao": d["numero_licitacao"], "modalidade": d["modalidade"],
                  "fonte": ROTULO_FONTE.get(d["fonte"], d["fonte"]),
+                 "vigencia_fim": d.get("vigencia_fim") or "",
+                 "quantidade_consumida": d.get("quantidade_consumida"),
                  "nosso": d["fornecedor_raiz"] == CNPJ_ONCOPROD_RAIZ}
         if ident and ident.mesmo_cliente(cnpj, orgao, d.get("orgao_cnpj"), d.get("orgao"), _uasg(d)):
             if len(cliente) < limite:

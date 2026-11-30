@@ -1,0 +1,1279 @@
+{
+ "ckan": {
+  "SP": [
+   {
+    "base": "https://dados.sp.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 4100,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.sp.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   },
+   {
+    "base": "https://www.dadosabertos.sp.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 45,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='www.dadosabertos.sp.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionEr",
+    "conjuntos": {}
+   }
+  ],
+  "RS": [
+   {
+    "base": "https://dados.rs.gov.br",
+    "responde": true,
+    "ckan": true,
+    "ms": 1508,
+    "erro": "",
+    "conjuntos": {
+     "despesa": {
+      "total": 17,
+      "itens": [
+       {
+        "titulo": "2026 - Despesa do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-11-13",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/2513c85a-b03e-460f-b1d7-aeb5d7aca5df/download/despesas-do-estado-202601.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/38fb25e1-6ed1-4ad1-8fe3-cadf28daba42/download/despesas-do-estado-202602.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/f138149c-0a16-4d1f-8c3a-2ff56f548fd7/download/despesas-do-estado-202603.zip",
+          "modificado": "2026-04-27"
+         },
+         {
+          "nome": "Abril",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/6160247c-1ab5-4c21-8b3e-af58fce22a14/download/despesas-do-estado-202604.zip",
+          "modificado": "2026-05-26"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/3e68adb7-0be7-4bc0-89a1-f8dfbfff4f06/download/despesas-do-estado-202605.zip",
+          "modificado": "2026-06-30"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/33218873-f5dc-4e2a-92b9-48b80381c56b/download/despesas-do-estado-202606.zip",
+          "modificado": "2026-08-03"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/8dbaab0f-b630-4878-8366-87080298b17c/download/despesas-do-estado-202607.zip",
+          "modificado": "2026-09-01"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6d9e3f69-a795-4122-bca2-0924fbf7ede9/resource/748f3622-203c-4541-bf49-8144d893c1dd/download/despesas-do-estado-202608.zip",
+          "modificado": "2026-09-30"
+         }
+        ]
+       },
+       {
+        "titulo": "2023 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "ZIP,CSV",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/000e725a-b844-4959-b4f1-88598baa67f1/download/gasto-rs-202301.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip csv",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/6f6e02f3-e1f9-423b-b178-3c1bd258d245/download/gasto-rs-202303.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Marco",
+          "formato": "zip csv",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/f76f8d5d-76ad-4d04-bfb3-474815e6e022/download/gasto-rs-202303.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip csv",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/8b32f793-f715-4603-83d2-3b6c454aebd1/download/gasto-rs-202304.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip csv",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/5d6425ea-de2b-4306-bcae-db4231ebab78/download/gasto-rs-202305.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip csv",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/3cf859ff-21c3-49b1-a49e-b1e32766b714/download/gasto-rs-202307.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip csv",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/585d7543-208b-4724-82ec-28e3c7eabf6a/download/gasto-rs-202307.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "csv, zip",
+          "url": "https://dados.rs.gov.br/dataset/df92d4e7-c84e-4d5c-b0be-45f7e0d1df9c/resource/6194f791-b07e-44b8-97c6-acc32addaa7a/download/gasto-rs-202309.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2022 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/5d9a0be4-178d-42f0-abae-7ef4cc5a995c/download/gasto-rs-202201.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/62c357cb-8e45-4bf1-8400-24454c1ac334/download/gasto-rs-202202.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/8bb85705-51b6-41ab-983f-68d102061ac8/download/gasto-rs-202203.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/c06e172e-0718-4956-a270-1a8d5e7846f8/download/gasto-rs-202205.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/b8ce6d2e-ddc5-4ab4-91f7-26cd0ab56830/download/gasto-rs-202205.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/f7028ea5-d0a4-471d-92fd-71670401d971/download/gasto-rs-202206.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/308d7d4e-28f6-4630-a9f6-b744ea4e4526/download/gasto-rs-202207.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a293f7b0-172c-494d-87e6-c08ecbfe1e37/resource/b2e4da9e-3c55-4f81-8eed-e8785af71cb4/download/gasto-rs-202208.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2025 - Despesa do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/68383f94-3808-45ab-aff0-e932b61f8edb/download/gasto-rs-202501.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/ba728723-a608-4446-823e-c65057444641/download/gasto-rs-202502.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/a68737a5-c4ba-4f7f-a0a4-628a29944ece/download/gasto-rs-202503.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/e2cd22ab-a18c-478d-bf2f-a3eb7822274d/download/gasto-rs-202504.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/f416f9b7-9135-4512-af7a-d84c70be3dbb/download/despesas-do-estado-202505.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/da638bd3-b987-4939-920d-d924c636afae/download/despesas-do-estado-202506.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/a8170f20-01fa-4736-bf39-55b04fd0d295/download/despesas-do-estado-202507.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/feb30324-7dc0-4050-b561-36ce95d6850f/resource/bd3626e4-f6a0-455c-bff1-79f754647fe9/download/despesas-do-estado-202508.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2024 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/0b356c70-5a12-4061-adce-3cce70513611/download/gasto-rs-202401.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/5724c977-841f-4bf1-886b-8f9e10212335/download/gasto-rs-202402.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/1f9df363-d6bb-4200-b99b-af7d65ca61e0/download/gasto-rs-202403.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/80d48d6a-dae2-487b-8628-3aea2f167473/download/gasto-rs-202404.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/65b7c47c-e5b7-47ad-b18a-299c4587ba70/download/gasto-rs-202405.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "csv, zip",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/ed1aed09-edf0-4450-8b25-da4f55686c4c/download/gasto-rs-202406.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/c8e4f051-3e92-43f3-b763-8d8104dea068/download/gasto-rs-202407.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/444c420a-290c-4a1b-ae9c-8e5339495193/resource/a16d08a4-8be9-4044-a884-55e7d8bf1e4e/download/gasto-rs-202408.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2021 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/d8d0e29b-2371-49b7-9fe1-b23f8bd98d81/download/gasto-rs-2021.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/537cf213-88d7-4958-8d12-915811534b2f/download/gasto-rs-202102.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/8fe5e671-1af2-462a-8404-a8b9e0285b4f/download/gasto-rs-202103.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/508b6d37-2c3f-46a4-a894-7855136f5454/download/gasto-rs-202104.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/44ad3b7c-4d9a-4e2d-a6a4-46c090911b4b/download/gasto-rs-202105.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/eb1c9067-fd1c-4c28-ae5d-7887a9928a37/download/gasto-rs-202106.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/a2c28ee7-51d9-4fe1-b706-7dc68ff226b5/download/gasto-rs-202107.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/3c1b3417-3820-46e1-b048-9da15d406dd7/resource/7239a32b-9e48-47da-8c6b-9f7082f0012d/download/gasto-rs-202108.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2020 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/0df9910e-25b5-41f5-b8fd-8dad8880a056/download/gasto-rs-202001.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/d7975687-4093-4afb-af76-764712867d5b/download/gasto-rs-202002.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/97b96c7a-1848-4443-b5bc-de45d79ac144/download/gasto-rs-202003.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/fa231694-d030-41c3-9b06-148888614d45/download/gasto-rs-202004.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/005d365c-4dc5-4c10-b3d9-0913154c9403/download/gasto-rs-202005.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/f2a3088d-7a99-4a71-bad7-5eec435962df/download/gasto-rs-202007.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/2f6dace6-2669-4155-b879-9e791179ba61/download/gasto-rs-202007.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/1a491f54-7f5d-46e0-9638-a5d0e3b30608/resource/035307ae-ca33-41fa-902c-4727485b8dac/download/gasto-rs-202009.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2018 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/35a1febe-5369-4492-980d-1a8dbac510eb/download/gasto-rs-201801.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/54f4c7f3-0d78-4281-9310-61af68e6a6cb/download/gasto-rs-201802.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/d4b72b51-f73a-481b-a413-1e49eeacbd6b/download/gasto-rs-201803.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/b330ba11-56d6-4d29-8ef8-d73d1e1413f3/download/gasto-rs-201804.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/a77be1a8-42af-4450-b888-259756a1c8eb/download/gasto-rs-201805.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/aaced8d1-48ca-4abe-a298-e8698cd794e1/download/gasto-rs-201806.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/475b25a5-9899-4439-8415-8e4966b14a49/download/gasto-rs-201807.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/1ed5e2c8-0499-4cdc-8d21-7d00c7e4919c/resource/c5c2d0e7-7f27-4220-8836-b96502e33ceb/download/gasto-rs-201808.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2017 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/73361b85-546f-4e68-acab-d789f22d08a4/download/gasto-rs-201701.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/c4de6a79-a191-4fa8-8c17-caae7275f411/download/gasto-rs-201702.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/2e7d39f9-1e36-4a46-abf5-ff68aa2fe7e7/download/gasto-rs-201703.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/22638dc9-50c3-496e-87cb-331fceab46fa/download/gasto-rs-201704.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/76405650-5b17-4dd2-8909-095cee551870/download/gasto-rs-201705.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/ea51f45d-c1f1-4aec-9af4-483730b747e8/download/gasto-rs-201706.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/07815e30-e13f-4c9e-943e-6dd77f33aeed/download/gasto-rs-201707.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/6421f13c-4a44-4829-85a8-3ad5aa77779f/resource/978b0dd5-9e5a-411c-a8c6-d691875a4a64/download/gasto-rs-201708.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2016 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/1fb199b8-5dec-4ea7-8595-616bf197f450/download/gasto-rs-201601.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/c39f38eb-3b8f-4a16-81ce-94f757b4b58f/download/gasto-rs-201602.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/8364f49f-ab62-43f5-9ad3-c6181c53c6a5/download/gasto-rs-201603.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/a6bdd7bb-441d-44bf-a6f9-5cb231ee40bb/download/gasto-rs-201604.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/2dac251c-cef7-4afd-b08a-bc4e0164df7a/download/gasto-rs-201605.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/89531040-9b23-4a5c-a8ea-485113f521f2/download/gasto-rs-201606.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/2f3e80cd-0ea9-426e-80cc-d73ea8188dda/download/gasto-rs-201607.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/10c492a6-1d5c-487b-8e93-9fb692c9ca42/resource/3b948021-652b-4677-862c-d5cde28b82c3/download/gasto-rs-201608.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2015 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/830317b3-a6cf-4055-9b27-23ede7192d83/download/gasto-rs-201501.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/00f03c03-5402-47b2-a28c-395619c3e00c/download/gasto-rs-201502.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/99272f9c-5a5f-42e9-9828-3146220ea9d0/download/gasto-rs-201503.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/38d47f14-7c1d-4922-b48b-fe25ca1e7259/download/gasto-rs-201504.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/957150d2-377c-493f-b599-5d946fa759db/download/gasto-rs-201505.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/c9575eb6-5020-40bc-8c11-b437096cad8f/download/gasto-rs-201506.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/46866dec-818b-47e2-a1b8-e39378f9d097/download/gasto-rs-201507.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/fb147f66-7f3b-46a5-bef5-ea56db03f40a/resource/46bce056-51a5-4965-a0f3-42ebab23e28f/download/gasto-rs-201508.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2014 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/8356a102-a1b3-42fb-b8a8-4fdbf18f1e38/download/gasto-rs-201401.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/172bf7b2-a4e5-4415-92ee-76f0873ebb18/download/gasto-rs-201402.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/3747d685-f2a7-4021-bf77-02f21f1a6e77/download/gasto-rs-201403.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/a6f3854b-26e5-49bb-a82c-e8e1bf7530ac/download/gasto-rs-201404.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/32b487eb-c622-4ef7-92e8-a6de5d42df1f/download/gasto-rs-201405.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/f34cee9c-98cf-4a45-a496-502a0cb46b7d/download/gasto-rs-201406.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/89430ca0-0e1f-425b-ab61-a9f22ce602c7/download/gasto-rs-201407.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a2972585-33eb-4cb5-a9f1-adbaf080948e/resource/6585408f-dcc6-4454-bb7a-5dae02d10c05/download/gasto-rs-201408.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2013 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/37c2b6bb-5ba0-402f-9c1b-e91001173cd3/download/gasto-rs-201301.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/d477406c-89e3-4ad3-8193-cae1bfcbdd1e/download/gasto-rs-201302.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/957805eb-6385-43f5-9821-280e801dd0cc/download/gasto-rs-201303.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/5f76da45-a35b-4663-bc19-c25559c7d3ad/download/gasto-rs-201304.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/fdabbed9-fb11-42be-9fbd-cf59f91872d7/download/gasto-rs-201305.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/2c0768a8-3183-40f8-aa3d-205a29caa962/download/gasto-rs-201306.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/5c7cfc42-e07a-4f76-9ba4-8fd73ea6af30/download/gasto-rs-201307.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/53a7e051-8e80-465d-bae6-d24d212e86a1/resource/9f11f2a2-d559-4f95-88b9-41f48d7febc4/download/gasto-rs-201308.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2012 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/36b7bdfc-a2e2-4f51-9ee8-85e89c79a5ed/download/gasto-rs-201201.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/dde21c9d-cd92-49af-b94c-bb823f6f4551/download/gasto-rs-201202.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/dbe279c1-6f25-48b0-816b-b00002eb4635/download/gasto-rs-201203.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/aa18a3d4-1da9-4cc8-aac1-44e9d66300e7/download/gasto-rs-201204.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/0ea3e09f-db96-4491-921f-6429f5a04642/download/gasto-rs-201205.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/df70ae72-c5f6-4579-a353-1a42d89362a4/download/gasto-rs-201206.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/5a78f0ec-de89-477e-a8b1-3174e9137ad4/download/gasto-rs-201207.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Agosto",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/1e99e00c-abb1-4682-92ab-27395affef5e/resource/cc75c126-8215-4311-b9d1-425c23045223/download/gasto-rs-201208.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "2019 - Despesas do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Janeiro",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/a80a8627-c66a-4660-8001-7c64a1fcddce/download/gasto-rs-201901.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Fevereiro",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/b8d0c78b-747f-497e-88db-03a4a0ec4041/download/gasto-rs-201902.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Março",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/54b15716-85fe-4abe-bdda-67f71845679b/download/gasto-rs-201903.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Layout do arquivo de gastos",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/0471c2ef-81cb-4870-a98a-e09a239b80b6/download/layout-gastos.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Abril",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/f6505dfc-3e99-49a6-9e81-a58a8ab22922/download/gasto-rs-201904.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Maio",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/5776f27d-2f25-46ce-b186-2d0bad2d5394/download/gasto-rs-201905.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Junho",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/553fcdd0-c52c-403c-905f-ac3c6378d5f6/download/gasto-rs-201906.zip",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Julho",
+          "formato": "ZIP",
+          "url": "https://dados.rs.gov.br/dataset/01f5910c-85b9-4bd0-8c37-3e7e51dab4f7/resource/7a6526a0-a870-49b4-9f63-d3de57ced524/download/gasto-rs-201907.zip",
+          "modificado": "2026-03-31"
+         }
+        ]
+       }
+      ]
+     },
+     "empenho": {
+      "total": 0,
+      "itens": []
+     },
+     "pagamento": {
+      "total": 0,
+      "itens": []
+     },
+     "credor": {
+      "total": 0,
+      "itens": []
+     },
+     "contrato": {
+      "total": 3,
+      "itens": [
+       {
+        "titulo": "Contratos do Estado",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-11-13",
+        "recursos": [
+         {
+          "nome": "Contratos de Fornecimento de Bens",
+          "formato": "csv/zip",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/72738b1a-e093-45b6-89df-b3f6f739a317/download/contratos-de-fornecimento-de-bens.zip",
+          "modificado": "2026-11-13"
+         },
+         {
+          "nome": "Contratos de Locações",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/dd75048f-cac4-4b03-aed5-0d0580aa21ed/download/contratos-de-locacoes.zip",
+          "modificado": "2026-11-13"
+         },
+         {
+          "nome": "Contrato de Obras e Serviços de Engenharia",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/83a21d12-7f09-4f4e-90d2-ec7ca62599fc/download/contratos-de-obras.zip",
+          "modificado": "2026-11-13"
+         },
+         {
+          "nome": "Contrato de Serviços de Terceiros",
+          "formato": "zip/csv",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/f535dd7c-1d2d-407e-bf88-a768b44c78b6/download/contratos-de-servicos.zip",
+          "modificado": "2026-11-13"
+         },
+         {
+          "nome": "Layout Contrato de Fornecimento de Bens",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/5ea8595e-88a6-48c7-9372-684e45f340a5/download/layout-contrato-de-fornecimento-de-bens.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Layout Contrato de Locação de Bens Imóveis",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/3d8fc082-4e73-4424-b6aa-a895436ab26d/download/layout-contrato-de-locacao-de-bens-imoveis.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Layout Contrato de Obras e Serviços de Engenharia",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/d8e67144-b72e-40ba-8f3d-29e71542084b/download/layout-contrato-de-obras-e-servicos-de-engenharia.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Layout Contrato de Serviço de Terceiros",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/a314aad3-3c89-483d-bafe-74fa5679b001/resource/acda6ed2-4058-4522-ac39-38030e23cdb1/download/layout-contrato-de-servico-de-terceiros.pdf",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "Layouts dos arquivos",
+        "organizacao": "Contadoria e Auditoria-Geral do Estado",
+        "modificado": "2026-04-23",
+        "recursos": [
+         {
+          "nome": "Receita",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/7c7057a6-9621-4dd4-a672-119b3df14d70/download/layout-receita.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Despesas do Estado",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/8eaee46c-1012-4871-aa75-c269ed9c622f/download/layout-gastos.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Diarias",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/6f50b55f-8ce8-4a9c-a823-50b10baf51cf/download/layout-diarias.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Convenios",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/e8433e53-3e8c-49c4-8c2c-43599a350d13/download/layout-convenios.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Contrato de Fornecimento de Bens",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/d041cdac-63b0-4712-8613-0f1ca345c430/download/layout-contrato-de-fornecimento-de-bens.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Contrato de Locação de Bens Imóveis",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/f84c4a6d-bfb5-486b-8348-7abb0414bdfd/download/layout-contrato-de-locacao-de-bens-imoveis.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Contrato de Obras e Serviços de Engenharia",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/7e82987a-7469-4836-9c53-3d8343880cb8/download/layout-contrato-de-obras-e-servicos-de-engenharia.pdf",
+          "modificado": "2026-03-31"
+         },
+         {
+          "nome": "Contrato de Serviços de Terceiros",
+          "formato": "PDF",
+          "url": "https://dados.rs.gov.br/dataset/6a36a9ac-6beb-4201-8a56-5fbcb7d49565/resource/3ee56af4-d2e0-4dae-98cd-7fb0d737bd63/download/layout-contrato-de-servico-de-terceiros.pdf",
+          "modificado": "2026-03-31"
+         }
+        ]
+       },
+       {
+        "titulo": "Secretaria Estadual da Saúde - Dados Abertos",
+        "organizacao": "Secretaria da Saúde",
+        "modificado": "2026-11-18",
+        "recursos": [
+         {
+          "nome": "Remessas",
+          "formato": "",
+          "url": "https://dados.rs.gov.br/dataset/22b9ae71-6d57-484f-806e-d0d3a973f50e/resource/5f658ac9-ff66-4623-93f2-2ffadde2b507/download/guias.csv",
+          "modificado": "2026-11-18"
+         },
+         {
+          "nome": "Contratos",
+          "formato": "",
+          "url": "https://dados.rs.gov.br/dataset/22b9ae71-6d57-484f-806e-d0d3a973f50e/resource/837d7547-4cac-43fc-8dcc-b7a3c14c8727/download/contrato.csv",
+          "modificado": "2026-11-18"
+         },
+         {
+          "nome": "Estoque - Federal",
+          "formato": "",
+          "url": "https://dados.rs.gov.br/dataset/22b9ae71-6d57-484f-806e-d0d3a973f50e/resource/ff07093b-ce3e-4eb2-b72d-b980ff191923/download/estoque_responsabilidade_aquisicao_federal.zip",
+          "modificado": "2026-11-18"
+         },
+         {
+          "nome": "Estoque - Estadual",
+          "formato": "",
+          "url": "https://dados.rs.gov.br/dataset/22b9ae71-6d57-484f-806e-d0d3a973f50e/resource/30086998-3f33-4eee-9ef2-6f5c0761a822/download/estoque_responsabilidade_aquisicao_estadual.zip",
+          "modificado": "2026-11-18"
+         }
+        ]
+       }
+      ]
+     },
+     "ata registro preco": {
+      "total": 0,
+      "itens": []
+     },
+     "licitacao": {
+      "total": 0,
+      "itens": []
+     }
+    },
+    "http": 200
+   }
+  ],
+  "DF": [
+   {
+    "base": "https://dados.df.gov.br",
+    "responde": true,
+    "ckan": false,
+    "ms": 252,
+    "erro": "",
+    "conjuntos": {},
+    "http": 404
+   }
+  ],
+  "PR": [
+   {
+    "base": "https://dados.pr.gov.br",
+    "responde": true,
+    "ckan": false,
+    "ms": 799,
+    "erro": "",
+    "conjuntos": {},
+    "http": 404
+   },
+   {
+    "base": "https://www.dadosabertos.pr.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 53,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='www.dadosabertos.pr.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionEr",
+    "conjuntos": {}
+   }
+  ],
+  "MS": [
+   {
+    "base": "https://dados.ms.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 63,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.ms.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   }
+  ],
+  "AM": [
+   {
+    "base": "https://dados.am.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 112,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.am.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   }
+  ],
+  "PA": [
+   {
+    "base": "https://dados.pa.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 21390,
+    "erro": "ConnectTimeout: HTTPSConnectionPool(host='dados.pa.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by ConnectTimeoutError(<urllib",
+    "conjuntos": {}
+   }
+  ],
+  "MT": [
+   {
+    "base": "https://dados.mt.gov.br",
+    "responde": true,
+    "ckan": false,
+    "ms": 306,
+    "erro": "",
+    "conjuntos": {},
+    "http": 404
+   }
+  ],
+  "AC": [
+   {
+    "base": "https://dados.ac.gov.br",
+    "responde": true,
+    "ckan": true,
+    "ms": 553,
+    "erro": "",
+    "conjuntos": {
+     "despesa": {
+      "total": 1,
+      "itens": [
+       {
+        "titulo": "Despesa Total com Saúde Per Capita",
+        "organizacao": "Secretaria de Estado de Planejamento e Gestão - SEPLAG",
+        "modificado": "2022-11-29",
+        "recursos": [
+         {
+          "nome": "Despesa Total com Saude Per Capita.csv",
+          "formato": "CSV",
+          "url": "https://dados.ac.gov.br/dataset/78379aed-e143-4279-a949-0463842cee62/resource/11304ed3-477d-44c4-8f7f-eeb3c9c48ca5/download/despesa-total-com-saude-per-capita.csv",
+          "modificado": "2022-11-29"
+         }
+        ]
+       }
+      ]
+     },
+     "empenho": {
+      "total": 0,
+      "itens": []
+     },
+     "pagamento": {
+      "total": 0,
+      "itens": []
+     },
+     "credor": {
+      "total": 0,
+      "itens": []
+     },
+     "contrato": {
+      "total": 0,
+      "itens": []
+     },
+     "ata registro preco": {
+      "total": 0,
+      "itens": []
+     },
+     "licitacao": {
+      "total": 0,
+      "itens": []
+     }
+    },
+    "http": 200
+   }
+  ],
+  "RO": [
+   {
+    "base": "https://dados.ro.gov.br",
+    "responde": true,
+    "ckan": false,
+    "ms": 528,
+    "erro": "",
+    "conjuntos": {},
+    "http": 500
+   }
+  ],
+  "SE": [
+   {
+    "base": "https://dados.se.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 80,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.se.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   }
+  ],
+  "AL": [
+   {
+    "base": "https://dados.al.gov.br",
+    "responde": true,
+    "ckan": false,
+    "ms": 280,
+    "erro": "",
+    "conjuntos": {},
+    "http": 404
+   }
+  ],
+  "TO": [
+   {
+    "base": "https://dados.to.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 181,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.to.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   }
+  ],
+  "AP": [
+   {
+    "base": "https://dados.ap.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 2045,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.ap.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   }
+  ],
+  "RR": [
+   {
+    "base": "https://dados.rr.gov.br",
+    "responde": false,
+    "ckan": false,
+    "ms": 117,
+    "erro": "ConnectionError: HTTPSConnectionPool(host='dados.rr.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError(\"<urlli",
+    "conjuntos": {}
+   }
+  ],
+  "RN": [
+   {
+    "base": "https://dados.rn.gov.br",
+    "responde": true,
+    "ckan": true,
+    "ms": 218,
+    "erro": "",
+    "conjuntos": {
+     "despesa": {
+      "total": 0,
+      "itens": []
+     },
+     "empenho": {
+      "total": 0,
+      "itens": []
+     },
+     "pagamento": {
+      "total": 0,
+      "itens": []
+     },
+     "credor": {
+      "total": 0,
+      "itens": []
+     },
+     "contrato": {
+      "total": 0,
+      "itens": []
+     },
+     "ata registro preco": {
+      "total": 0,
+      "itens": []
+     },
+     "licitacao": {
+      "total": 0,
+      "itens": []
+     }
+    },
+    "http": 200
+   }
+  ]
+ },
+ "pontuais": {
+  "RN atas (planilha Google, medicamentos)": {
+   "http": 200,
+   "tipo": "text/csv; charset=utf-8",
+   "amostra": "ITEM,CATMAT,DESCRIÇÃO,UND,MARCA,CNPJ,FORNECEDOR,VALOR UNITÁRIO,QTD,REGISTRO DE PREÇOS,PREGÃO ELETRÔNICO,UNIDADE DETENTORA,PROCESSO ,VIGÊNCIA\r\n1,,AMOXICILINA 500mg,CAP,EMS,,F WILTON,\"0,2100\",,90010/2024 - UNICAT/SH,,,00610256.000297/2024-18,30/07/2025\r\n2,,AMOXICILINA (suspensão oral) 150ml (50 mg/mL),FR,CIMED (SP),,DROGAFONTE LTDA,\"5,8000\",,90010/2024 - UNICAT/SH,,,00610256.000297/2024-18,30/07/2025\r\n3,,\"AMOXICILINA + CLAVULANATO de potássio (pó solução oral) (50 + 12,5) mg/mL\",ML,SANDOZ (SP),,DROGAFONTE LTDA,\"0,2270\",,90010/2024 - UNICAT/SH,,,00610256.000297/2024-18,30/07/2025\r\n4,,AMPICILINA +"
+  },
+  "SE ComprasNet atas": {
+   "http": 200,
+   "tipo": "text/html; charset=utf-8",
+   "amostra": "\r\n<!DOCTYPE html>\r\n\r\n<html lang=\"pt-br\">\r\n<head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" /><title>\r\n\tPortal ComprasNet.SE / Governo do Estado de Sergipe\r\n</title><link href=\"favicon.png\" rel=\"icon\" type=\"image/png\" /><link href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css\" rel=\"stylesheet\" integrity=\"sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB\" crossorigin=\"anonymous\" /><link href=\"https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootst"
+  },
+  "SP BEC (portal)": {
+   "http": 200,
+   "tipo": "text/html; charset=utf-8",
+   "amostra": "\r\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\r\n<html>\r\n<head id=\"Head1\"><script src=\"/xplory-Heere-and-may-hadowne-to-any-Macb-Me-to-t\" async></script><meta http-equiv=\"X-UA-Compatible\" content=\"IE=11; IE=9; IE=8; IE=7; IE=Edge\" /><meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\" /><title>\r\n\tBolsa Eletrônica de Compras - BECSP\r\n</title>\r\n<script type=\"text/javascript\" src=\"../_JS/jquery-2.1.0.min.js\"></script>\r\n <!--<script type=\"text/javascript\" src=\"../_JS/startstop-slider.js\"></script>-->\r\n<s"
+  },
+  "AL transparência API (utilizações de ARP)": {
+   "http": 200,
+   "tipo": "application/json",
+   "amostra": "{\"total\": 7684, \"titulo\": \"Utiliza\\u00e7\\u00f5es de Atas de Registro de Pre\\u00e7o\", \"rows\": [{\"numero_autorizacao\": \"025-08-2023\", \"numero_pregao\": \"12.100/2020 \", \"objeto\": \"MATERIAL DE EXPEDIENTE\", \"tipo\": \"PREG\\u00c3O ELETR\\u00d4NICO\", \"orgao__sigla\": \"ADEAL\", \"ano\": \"2023\", \"orgao__descricao_orgao\": \"AGENCIA DE DEFESA E INSPECAO AGROPECUARIA DE ALAGOAS\", \"numero\": \" 52555.00000002299/2023 \"}, {\"numero_autorizacao\": \"026-08-2023\", \"numero_pregao\": \" 11.645/2022 \", \"objeto\": \"MATERIAL DE EXPEDIENTE\", \"tipo\": \"PREG\\u00c3O ELETR\\u00d4NICO\", \"orgao__sigla\": \"ADEAL\", \"ano\": \"2023\", \"orgao__desc"
+  }
+ }
+}

@@ -1,0 +1,423 @@
+
+<!DOCTYPE html>
+
+<html lang="pt-br">
+<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>
+	Portal ComprasNet.SE / Governo do Estado de Sergipe
+</title><link href="favicon.png" rel="icon" type="image/png" /><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous" /><link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet" crossorigin="anonymous" /><link href="prometo.css?v=1.6" rel="stylesheet" type="text/css" /><link href="tailwind-like.css?v=1.6" rel="stylesheet" type="text/css" /><link href="sweetalert.css?v=1.6" rel="stylesheet" type="text/css" /><link href="style.css?v=1.6" rel="stylesheet" />
+    </head>
+<body>
+    <form method="post" action="./atasrp.aspx" id="form1">
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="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" />
+
+
+<script src="/v2/ScriptResource.axd?d=m4cOUcVdsRJmpxOG36za5HNOalx3ali16v-_nATU5-IGUuBil3bIX16TMh0GZb3S_h4FUvI95iT0SQC2X_b_u51XLPzcNAfvlSgIfFGH390aDs34WvyLI_FBJrLAGHGhwUYoBY6VMPv58J7pPsP-BA2&amp;t=254cc609" type="text/javascript"></script>
+<script type="text/javascript">
+//<![CDATA[
+if (typeof(Sys) === 'undefined') throw new Error('A estrutura do cliente do ASP.NET Ajax falhou ao ser carregada.');
+//]]>
+</script>
+
+<input type="hidden" name="__VIEWSTATEGENERATOR" id="__VIEWSTATEGENERATOR" value="903D8439" />
+<input type="hidden" name="__VIEWSTATEENCRYPTED" id="__VIEWSTATEENCRYPTED" value="" />
+<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="r4UH2/2cYQob0kZFY4mdBqurqB2JW0Axa+DbCj+CfG7dJmFrD0FukzkoEH/6gK6Tect8/rLOl9LfTLwfxBNmw9XaeKm3OBFh3KweJOqWx0zPUl609IzcjWRaJfzjUwG/bG8s+HT41a00kWg4RcpG5BNpXPEzq1F158hrrbR8pRga94u9qpj7kmpwQVY7UzbechbqMouj9ima/QK7pzwBm9sMqFcYhoFlD/Ab6RWpQmudW1hNX3egnrn6NPfB0jjRxopspyxfrppdvcn5dv38VIYZv2ckCaD8NSDHBk5JXJuCHcrk9QdleLNaTvqg9U0V/GkCwJF4zU49SzNvKaFZJDKRpxFGzL/cqQj/O6YbiEHoxvGsm97FW+XcYH0U3NFzbntkpnptvXvGcAsSNQRdYwYhJACiMeiD4aYje/5lZ3lbeAGuVZ+C19lrhqxc+43JTtr3XUm2Tga4qPd/vXXX57JEhbYFh3vYjd1cJnBbtOs6eNL6aW6GbOOAnDuSViLTD6Rjg2KxQO2uiZb5MBpdbSieaeYug13Py5D0wpiVFufjQ8GZGvRVsfomrkJm03aQ4PCniCnDN+e7DoyYoGs31fWopm0fuNRod8oeZxtP2afZug02jlPw6+Fv2dKzWsLeWcQ/MYx3Fday7w1WRL5/vLPj0xj2Acjupkq69wKNu2k0jY/e7W20NxrT26xeNWpWLJ/+1XQWVUq9KgWniUfxRIa/7Nx6ZzLasU1kNWjGScskYcmRJV8gjvS7Yzf5LuBlB+/lZ/q6h/eOIF0Tg0eXrbnjOf2PMPfC60/sggl0pHmLFKkHxoyY3KK45NmC5DK6XRC+AstypsjYV0rlUfejic02Ww5pIThNg1Fa+ZdCycU2cKdnNGJHKda+pxy5ipm8CvO86e53Fla0R2FAaB/LPo5aS4ZMZQbLeBmlh595Ql7T/blwEcLzU+EXyLiwuJWTg+rfekcsHVvq6huLadQ7UeDe04YIZ/D787tSo9eiTF21HXHr01w3zhpsXkEV7UNKacP/9XXjGDxIJ6O0sW5tuMVysvTUh1f2j45DcZaLVCxvtYUNEMt0U3wXsmOH+EWX+zoBBTGS9eCu8iTiv21fz9yfRd000eAB4VZWjGoUFWRQhOZm/c5FqGO+LG8NzM1GlG5Cx1hUiKo6kvkR2nWqwdry/zSG95/YuE2TTE5rk2Z/Zcar2mLTJ+p86qiSnkYq6M7p+5bxlGGFr2o2CJSq67sh1Hiza1vz+HMY4ShGTmojMMBwfI2x6jKFuQS4pO5KDsgZvGLAUrQZQ9ZJbu9qK+9KWVII++cqjtePT9GiIkB8evsziGaR7q3DGtad96FJkXO9TFsHcXQIBTkDABR3dLkLQaOAx/kYpzAj5h5yLf39Hyke3mLypnc82g3b5Sqt" />
+        <input style="display:none" type="text" name="fakeusernameremembered"/>
+        <input style="display:none" type="password" name="fakepasswordremembered"/>
+        <input autocomplete="off" name="hidden" type="text" style="display:none;">
+        
+        <!-- header superior -->
+        <div class="container d-flex flex-row align-items-center justify-content-between text-sm p-2 fw-light">
+            <div class="d-flex flex-row align-items-center">
+                <div class="accessibility-buttons">
+                  <!-- Oculta o texto em telas pequenas -->
+                  <span class="me-2 d-none d-md-block">Acessibilidade:</span>
+                  <button type="button" id="decreaseFont">A-</button>
+                  <button type="button" id="resetFont">A</button>
+                  <button type="button" id="increaseFont">A+</button>
+                </div>
+                <!-- Oculta o divisor em telas pequenas -->
+                <div class="divisor d-none d-md-block"></div>
+                <div class="d-flex align-items-center ms-2 ms-sm-0">
+                    <!-- Oculta a label em telas pequenas -->
+                    <label class="form-check-label d-none d-md-block me-2 mb-0" for="toggleContrast">Alto Contraste</label>
+                    <div class="form-check form-switch d-flex align-items-center">                    
+                        <input class="form-check-input" type="checkbox" id="toggleContrast">
+                    </div>
+                </div>                
+            </div>
+            <div class="ms-0 ms-md-2">
+                <span id="lblData">19  de Novembro de 2026 | 15:54</span>
+            </div>
+        </div>
+
+        <!-- header busca -->
+        <div id="updPanelPesq">
+	
+                <div class="container d-flex flex-column flex-lg-row align-items-start align-items-sm-center justify-content-between p-2">
+                    <a href="https://comprasnet.se.gov.br/v2/" target="_self" 
+                       class="d-flex flex-column flex-sm-row align-items-center mb-2 mb-sm-0">
+                        <img src="img/logo.png" class="logo" alt="logo" />
+                        <div class="divisor"></div>
+                        <img src="img/logo_seclog_eleicoes.png" class="logo-seclog logo-light" alt="Seclog" />                        
+                        <img src="img/logo_seclog_eleicoes-white.png" class="logo-seclog logo-dark" alt="Seclog" />
+                    </a>
+           
+                    <div id="pnsearch" class="search-bar d-flex">
+		
+                        <input name="ctl00$txtSearch" type="text" maxlength="40" id="txtSearch" class="form-control" placeholder="O que você procura?" />
+                        <a id="ctl00_cmdSearch" class="btn btn-success ms-2" href="javascript:__doPostBack(&#39;ctl00$cmdSearch&#39;,&#39;&#39;)">
+                            <i class="bi bi-search"></i>
+                        </a>                        
+                    
+	</div>                
+                </div>
+            
+</div>
+
+        <!-- header navbar -->
+        <nav class="navbar navbar-expand-sm navbar-light mb-2">
+          <div class="container">
+            <!-- Botão hamburguer -->
+            <button class="navbar-toggler ms-auto d-flex d-sm-none flex-column gap-1" type="button" 
+                    data-bs-toggle="collapse" data-bs-target="#mainNavbar"
+                    aria-controls="mainNavbar" aria-expanded="false" aria-label="Toggle navigation">
+              <span class="toggler-bar"></span>
+              <span class="toggler-bar"></span>
+              <span class="toggler-bar"></span>
+            </button>
+
+            <!-- Links -->
+            <div class="collapse navbar-collapse" id="mainNavbar">
+              <ul class="navbar-nav me-auto mb-2 mb-sm-0 fw-bold">
+                <li class="nav-item px-0 px-md-4"><a class="nav-link active" href='https://comprasnet.se.gov.br/v2/' target="_self">HOME</a></li>
+                <li class="nav-item px-0 px-md-4 dropdown">
+                  <a class="nav-link dropdown-toggle" href="#" id="institucionalDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                    INSTITUCIONAL
+                  </a>
+                  <ul class="dropdown-menu" aria-labelledby="institucionalDropdown">
+                    <li><a class="dropdown-item" href="https://www.se.gov.br/seclog/institucional/missao_visao_e_valores" target="_self">Missão, Visão e Valores</a></li>
+                    <li><a class="dropdown-item" href="https://www.se.gov.br/seclog/institucional/competencias_da_seclog" target="_self">Competências da SECLOG</a></li>
+                    <li><a class="dropdown-item" href="https://www.se.gov.br/seclog/institucional/organograma" target="_self">Estrutura Administrativa da SECLOG</a></li>
+                    <li><a class="dropdown-item" href="https://www.se.gov.br/seclog/institucional/secretario" target="_self">Secretário</a></li>
+                  </ul>
+                </li>
+                <li class="nav-item px-0 px-md-4"><a class="nav-link" href="https://www.se.gov.br/seclog/legislacao" target="_self">LEGISLAÇÃO</a></li>
+                <!--<li class="nav-item px-0 px-md-4"><a class="nav-link" href="regulamentacao.aspx" target="_self">REGULAMENTAÇÃO</a></li>-->
+              </ul>
+            </div>
+          </div>
+        </nav>
+
+        <!-- conteúdo principal -->
+        <div class="container main">
+            
+    <div id="phContent_ucConsulta_updPanel">
+	
+        
+
+        <div class="nav-header">
+            <a href="default.aspx" target="_self"><i class="bi bi-house-door-fill"></i> Home</a>
+            &gt; Atas de Registro de Preço
+        </div>
+        <div class="container mb-3">
+            <h3 class="mb-3">Atas de Registro de Preços</h3>
+
+            <div id="phContent_ucConsulta_pnfiltro" class="pn-filto mt-2">
+		
+                <div class="row mb-3">
+                    <div class="col-sm-12 col-md-4 mb-3">
+                        <label>Ano</label>
+                        <select name="ctl00$phContent$ucConsulta$cmbAno" id="phContent_ucConsulta_cmbAno" class="form-control">
+			<option value="">Todos</option>
+			<option selected="selected" value="2026">2026</option>
+			<option value="2025">2025</option>
+			<option value="2024">2024</option>
+			<option value="2023">2023</option>
+			<option value="2022">2022</option>
+
+		</select>
+                    </div>
+                    <div class="col-sm-12 col-md-4 mb-3">
+                        <label>Órgão</label>
+                        <select name="ctl00$phContent$ucConsulta$cmbOrgao" id="phContent_ucConsulta_cmbOrgao" class="form-control">
+			<option value="">-- SELECIONE --</option>
+			<option value="99">CBM - CORPO DE BOMBEIROS MILITAR DO ESTADO DE SERGIPE</option>
+			<option value="268">CODERSE - COMPANHIA DE DESENVOLVIMENTO REGIONAL DE SERGIPE</option>
+			<option value="104">DER - DEPARTAMENTO ESTADUAL DE INFRAESTRUTURA RODOVI&#193;RIA DE SERGIPE</option>
+			<option value="98">DETRAN - DEPARTAMENTO ESTADUAL DE TR&#194;NSITO DE SERGIPE</option>
+			<option value="118">FAPITEC - FUNDA&#199;&#195;O DE APOIO A PESQUISA E A INOVA&#199;&#195;O TECNOLOGICA DO ESTADO DE SERGIPE</option>
+			<option value="218">FEAS - FUNDO ESTADUAL DE ASSIST&#202;NCIA SOCIAL</option>
+			<option value="187">FES - FUNDO ESTADUAL DE SA&#218;DE</option>
+			<option value="93">FSPH - FUNDA&#199;&#195;O DE SA&#218;DE PARREIRAS HORTA</option>
+			<option value="237">FUNCEP - FUNDO ESTADUAL DE COMBATE E ERRADICA&#199;&#195;O DA POBREZA</option>
+			<option selected="selected" value="127">FUNESA - FUNDA&#199;&#195;O ESTADUAL DE SA&#218;DE</option>
+			<option value="225">FUNESP - FUNDO ESPECIAL PARA SEGURANCA PUBLICA</option>
+			<option value="124">IPESA&#218;DE - INSTITUTO DE PROMO&#199;&#195;O E DE ASSIST&#202;NCIA &#192; SA&#218;DE DE SERVIDORES DO ESTADO DE SERGIPE</option>
+			<option value="220">MPE - MINIST&#201;RIO P&#218;BLICO DO ESTADO DE SERGIPE</option>
+			<option value="102">PMSE - POL&#205;CIA MILITAR DO ESTADO DE SERGIPE</option>
+			<option value="101">RENASCER - FUNDA&#199;&#195;O RENASCER DO ESTADO DE SERGIPE</option>
+			<option value="249">SEAD - SECRETARIA DE ESTADO DA ADMINISTRA&#199;&#195;O</option>
+			<option value="262">SEASIC - SECRETARIA DE ESTADO DA ASSIST&#202;NCIA SOCIAL, INCLUS&#195;O E CIDADANIA</option>
+			<option value="61">SECC - SECRETARIA DE ESTADO DA CASA CIVIL</option>
+			<option value="267">SECLOG - SECRETARIA ESPECIAL DE GEST&#195;O DAS CONTRATA&#199;&#213;ES, LICITA&#199;&#213;ES E LOG&#205;STICA</option>
+			<option value="66">SECOM - SECRETARIA DE ESTADO DA COMUNICA&#199;&#195;O SOCIAL</option>
+			<option value="250">SEDUC - SECRETARIA DE ESTADO DA EDUCA&#199;&#195;O E DA CULTURA</option>
+			<option value="266">SEDURBI - SECRETARIA DE ESTADO DO DESENVOLVIMENTO URBANO E INFRAESTRUTURA</option>
+			<option value="278">SEED - SECRETARIA DE ESTADO DA EDUCA&#199;&#195;O</option>
+			<option value="270">SEEL - SECRETARIA DE ESTADO DO ESPORTE E LAZER</option>
+			<option value="34">SEFAZ - SECRETARIA DE ESTADO DA FAZENDA</option>
+			<option value="248">SEIAS - SECRETARIA DE ESTADO DA INCLUS&#195;O E ASSIST&#202;NCIA SOCIAL</option>
+			<option value="97">SEJUC - SECRETARIA DE ESTADO DA JUSTI&#199;A E DE DEFESA DO CONSUMIDOR</option>
+			<option value="265">SEMAC - SECRETARIA DE ESTADO DO MEIO AMBIENTE, SUSTENTABILIDADE E A&#199;&#213;ES CLIM&#193;TICAS</option>
+			<option value="50">SEPLAG - SECRETARIA DE ESTADO DO PLANEJAMENTO OR&#199;AMENTO E GEST&#195;O</option>
+			<option value="52">SES - SECRETARIA DE ESTADO DA SA&#218;DE</option>
+			<option value="247">SETC - SECRETARIA DE ESTADO DA TRANSPAR&#202;NCIA E CONTROLE</option>
+			<option value="264">SETEEM - SECRETARIA DE ESTADO DO TRABALHO, EMPREGO E EMPREENDEDORISMO</option>
+			<option value="263">SPM - SECRETARIA DE ESTADO DE POL&#205;TICAS PARA AS MULHERES</option>
+			<option value="35">SSP - SECRETARIA DE ESTADO DA SEGURAN&#199;A P&#218;BLICA</option>
+
+		</select>
+                    </div>
+                    <div class="col-sm-12 col-md-4 mb-3">
+                        <label>Situação</label>
+                        <select name="ctl00$phContent$ucConsulta$cmbSituacao" id="phContent_ucConsulta_cmbSituacao" class="form-control">
+			<option selected="selected" value="">Todas</option>
+			<option value="F">Vigentes</option>
+			<option value="E">Encerradas</option>
+
+		</select>
+                    </div>
+                    <div class="col-sm-12 col-md-4 mb-3">
+                        <label>Localizar</label>
+                        <input name="ctl00$phContent$ucConsulta$txtFiltro" type="text" value="MEDICAMENTO" maxlength="100" id="phContent_ucConsulta_txtFiltro" class="form-control" placeholder="N° da ata, n° do edital ou objeto" />
+                    </div>
+                    <div class="col-sm-12 col-md-8 mb-3">
+                        <label>Período</label>
+                        <div class="flex flex-row items-center gap-2">
+                            <div style="width: 150px; display: inline-block;">
+			<input name="ctl00$phContent$ucConsulta$txtDataDe" type="text" maxlength="10" id="phContent_ucConsulta_txtDataDe" class="form-control" placeholder="__/__/____" onkeydown="return formatarMask(event, phContent_ucConsulta_txtDataDe,&#39;##/##/####&#39;);" onblur="checkValueDate(this);" style="text-align:left;width:120px;display:inline-block;" /><img id="phContent_ucConsulta_txtDataDe_Calendar" onclick="return showCalendar(&#39;phContent_ucConsulta_txtDataDe_Calendar&#39;, &#39;phContent_ucConsulta_txtDataDe&#39;, &#39;%d/%m/%Y&#39;);" src="img/calendar20px.png" style="display:inline-block;margin-left:4px;" />
+		</div>
+                            <span>até</span>
+                            <div style="width: 150px; display: inline-block;">
+			<input name="ctl00$phContent$ucConsulta$txtDataAte" type="text" maxlength="10" id="phContent_ucConsulta_txtDataAte" class="form-control" placeholder="__/__/____" onkeydown="return formatarMask(event, phContent_ucConsulta_txtDataAte,&#39;##/##/####&#39;);" onblur="checkValueDate(this);" style="text-align:left;width:120px;display:inline-block;" /><img id="phContent_ucConsulta_txtDataAte_Calendar" onclick="return showCalendar(&#39;phContent_ucConsulta_txtDataAte_Calendar&#39;, &#39;phContent_ucConsulta_txtDataAte&#39;, &#39;%d/%m/%Y&#39;);" src="img/calendar20px.png" style="display:inline-block;margin-left:4px;" />
+		</div>
+                        </div>
+                    </div>
+                    <div class="col-sm-12 col-md-4 mb-3">
+                        <label>Ordenar por</label>
+                        <div>
+                            <select name="ctl00$phContent$ucConsulta$rblOrdenar" id="phContent_ucConsulta_rblOrdenar" class="form-control inline-flex">
+			<option selected="selected" value="0">N&#250;mero</option>
+			<option value="1">Vig&#234;ncia</option>
+
+		</select>
+                            <select name="ctl00$phContent$ucConsulta$rblOrdenarASC" id="phContent_ucConsulta_rblOrdenarASC" class="form-control inline-flex">
+			<option selected="selected" value="DESC">Decrescente</option>
+			<option value="ASC">Crescente</option>
+
+		</select>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex flex-row justify-center gap-2">
+                    <input type="submit" name="ctl00$phContent$ucConsulta$btnPesq" value="-" id="phContent_ucConsulta_btnPesq" class="btn btn-pesquisar d-none" />
+                    <a id="ctl00_phContent_ucConsulta_cmdPesquisar" class="btn btn-primary" href="javascript:__doPostBack(&#39;ctl00$phContent$ucConsulta$cmdPesquisar&#39;,&#39;&#39;)"><i class="bi bi-search"></i> Pesquisar</a>
+                    <a id="ctl00_phContent_ucConsulta_cmdExcel" class="btn btn-border" href="javascript:__doPostBack(&#39;ctl00$phContent$ucConsulta$cmdExcel&#39;,&#39;&#39;)"><i class="bi bi-file-earmark-excel"></i> Excel</a>
+                    <a id="ctl00_phContent_ucConsulta_cmdPDF" class="btn btn-border" href="javascript:__doPostBack(&#39;ctl00$phContent$ucConsulta$cmdPDF&#39;,&#39;&#39;)"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
+                    <a id="ctl00_phContent_ucConsulta_cmdCSV" class="btn btn-border" href="javascript:__doPostBack(&#39;ctl00$phContent$ucConsulta$cmdCSV&#39;,&#39;&#39;)"><i class="bi bi-filetype-csv"></i> CSV</a>
+                    <a id="ctl00_phContent_ucConsulta_cmdJSON" class="btn btn-border" href="javascript:__doPostBack(&#39;ctl00$phContent$ucConsulta$cmdJSON&#39;,&#39;&#39;)"><i class="bi bi-file-code"></i> JSON</a>
+                </div>
+            
+	</div>  
+            
+            <div class="pn-grid">
+                <div>
+
+	</div>
+            </div>
+
+                        
+        </div>
+    
+</div>
+
+<div id="phContent_ucConsulta_ucAtasRPDetalhes_modalDetalhes" class="modal fade" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <div id="phContent_ucConsulta_ucAtasRPDetalhes_updPanelDetalhes">
+	
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="exampleModalLabel">Detalhes</h5>
+                        <button type="button" class="btn-close" onclick="closeModal('#phContent_ucConsulta_ucAtasRPDetalhes_modalDetalhes')"></button>
+                    </div>
+                    <div id="div_info" class="modal-body">
+                        
+                        
+
+                        <hr />
+                        <h4>Fornecedores</h4>
+                        
+                        <div id="phContent_ucConsulta_ucAtasRPDetalhes_div_cadastroforn">              
+                            
+                        </div>
+
+                        <hr />                    
+                    </div>                    
+                </div>
+            
+</div>
+    </div>
+</div>
+<div id="phContent_ucConsulta_ucDocs_modalPesquisa" class="modal fade" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <div id="phContent_ucConsulta_ucDocs_updPanel">
+	
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="exampleModalLabel"><span id="phContent_ucConsulta_ucDocs_lblTitulo"></span></h5>
+                        <button type="button" class="btn-close" onclick="closeModal('#phContent_ucConsulta_ucDocs_modalPesquisa')"></button>
+                    </div>
+                    <div class="modal-body pt-0">
+                        <a href="#phContent_ucConsulta_ucDocs_Tree_SkipLink"><img alt="Pular Links de Navegação." src="/v2/WebResource.axd?d=8G0f0riBXzEhBzsOvtK5eu4YFUBxqqusX6eeJwrPsRaBnQBM-NMvOWQ6riiz_1IcqXi7LL23wrGFfvXrSPH1OCc3UxQZDHKkwtMZYuXVu1U1&amp;t=637109960440000000" width="0" height="0" border="0" /></a><div id="phContent_ucConsulta_ucDocs_Tree" class="treeview">
+
+	</div><a id="phContent_ucConsulta_ucDocs_Tree_SkipLink"></a>
+                    </div>                    
+                </div>
+            
+</div>
+    </div>
+</div>
+
+<div id="phContent_ucConsulta_ucDocs_updProgress" style="display:none;">
+	
+        <div class="carregando">
+            <div class="spinner-border spinner-border-sm"></div>
+        </div>        
+    
+</div>
+
+<div id="phContent_ucConsulta_updProgress" style="display:none;">
+	
+        <div class="carregando">
+            <div class="spinner-border spinner-border-sm"></div>
+        </div>        
+    
+</div>
+<div id="phContent_ucConsulta_updProgressDetalhes" style="display:none;">
+	
+        <div class="carregando">
+            <div class="spinner-border spinner-border-sm"></div>
+        </div>        
+    
+</div>
+
+        </div>
+
+        <!-- footer -->
+        <footer class="container">
+            <div class="row">
+                <div class="col-12 col-md-3 my-4 border-md-end">
+                    <h6>ATENDIMENTO</h6>
+                    <div class="fw-light text-sm">
+                        Fale Conosco
+                        <br />Envie sua mensagem através do formulário                        
+                    </div>
+                    <div class="pt-2">
+                        <a href="atendimento.aspx" target="_self" class="btn btn-secondary btn-sm">Abrir formulário</a>
+                    </div>
+                </div>
+                <div class="col-12 col-md-3 my-4 border-md-end ps-md-4">
+                    <h6>CONTATOS</h6>
+                    <div class="fw-light text-sm">
+                        <div><i class="bi bi-telephone-fill me-1"></i> (79) 3226-2293</div>
+                        <div><i class="bi bi-envelope-fill me-1"></i> comprasnet@seclog.se.gov.br</div>
+                        <div><i class="bi bi-clock me-1"></i> Seg a Sex <b>07h às 13h</b></div>
+                    </div>
+                </div>
+                <div class="col-12 col-md-6 my-4 ps-md-4">
+                    <h6>ACESSO RÁPIDO</h6>
+                    <div class="flex flex-row align-items-center row">
+                        <ul class="list-unstyled fw-light text-sm col-12 col-md-5 mb-0">
+                          <li><a href="manuais.aspx" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> Manuais</a></li>
+                          <li><a href="certidoes.aspx" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> Certidões (Trabalhista, FGTS)</a></li>
+                          <li><a href="atasrp.aspx" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> Atas de Registro de Preços</a></li>                      
+                          <li><a href='https://comprasnet.se.gov.br/publico/ValidacaoCRC.aspx' target="_blank" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> Validação CERTIFIC.SE</a></li>                      
+                        </ul>
+                        <ul class="list-unstyled fw-light text-sm col-12 col-md-7 mb-0">
+                            <li><a href="chamamentopublico.aspx" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> Chamamento Público</a></li>
+                            <li><a href="https://www.gov.br/pncp/pt-br" target="_blank" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> PNCP - Portal Nacional de Contratações Públicas</a></li>
+                            <li><a href="perguntasfreq.aspx" class="text-white text-decoration-none"><i class="bi bi-chevron-right me-1"></i> Perguntas Frequentes</a></li>
+                        </ul>
+                    </div>                    
+                </div>                
+            </div>
+        </footer>
+
+        <div class="container py-2">
+            <div class="row text-sm align-items-center justify-content-center">                
+                <div class="col-12 col-md-5 text-center text-md-start pt-2 pt-md-0">
+                    <a href="https://www.se.gov.br/seclog" target="_blank">
+                        <img src="img/logo_seclog_eleicoes.png" alt="Governo de Sergipe" title="" class="img-fluid logo-light" style="max-height: 80px;" />
+                        <img src="img/logo_seclog_eleicoes-white.png" alt="Governo de Sergipe" title="" class="img-fluid logo-dark" style="max-height: 80px;" />
+                    </a>
+                </div>
+                <div class="col-12 col-md-4 text-center pt-4 pt-md-0">
+                    <div class="d-none">
+                     2026 Governo do Estado de Sergipe - Secretaria Especial de Gestão das Contratações, Licitações e Logística - SECLOG
+                    </div>
+                    <div>
+                        Rua Duque de Caxias, 346, 1º andar, Bairro São José CEP: 49.015-320 - Aracaju/SE
+                    </div>
+                </div>
+                <div class="col-12 col-md-3 text-center pt-4 pt-md-0 pb-4 pb-md-0">
+                    <a href="politicaprivacidade.aspx" class="text-decoration-none">Política de Privacidade</a> | 
+                    <a href="termosuso.aspx" class="text-decoration-none">Termos de Uso</a>
+                </div>
+            </div>
+        </div>
+
+        <div id="ucPesquisaModal_modalPesquisa" class="modal fade" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div id="ucPesquisaModal_updPanel">
+	
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="exampleModalLabel">Título da Modal</h5>
+                        <button type="button" class="btn-close" onclick="closeModal('#ucPesquisaModal_modalPesquisa')"></button>
+                    </div>
+                    <div class="modal-body">
+                        Aqui vai o conteúdo da sua modal.               
+                    </div>
+                    <div class="modal-footer">
+                        <a id="ctl00_ucPesquisaModal_cmdFechar" class="btn btn-secondary" href="javascript:__doPostBack(&#39;ctl00$ucPesquisaModal$cmdFechar&#39;,&#39;&#39;)">Fechar</a>
+                        <button type="button" class="btn btn-primary">Salvar mudanças</button>
+                    </div>
+                </div>
+            
+</div>
+    </div>
+</div>
+
+
+        <div id="updProgress" style="display:none;">
+	
+                <div class="carregando">
+                    <div class="spinner-border spinner-border-sm"></div>
+                </div>        
+            
+</div>
+
+        <!-- scripts -->
+        <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+        <script src="js/sweetalert.min.js?v=1.6" type="text/javascript"></script>
+        <script src="js/message.js?v=1.6" type="text/javascript"></script>  
+        <script src="js/fn.js?v=1.6" type="text/javascript"></script>    
+        <script src="js/i2bg/calendar.js?v=1.6" type="text/javascript"></script>
+        <script src="js/i2bg/calendar-call.js?v=1.6" type="text/javascript"></script>
+        <script src="js/i2bg/calendar-br.js?v=1.6" type="text/javascript"></script>
+        <script src="js/i2bg/moment.js?v=1.6" type="text/javascript"></script>
+        <script src="js/util.js?v=1.6" type="text/javascript"></script>          
+    </form>
+</body>
+</html>

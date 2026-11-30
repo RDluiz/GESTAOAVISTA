@@ -39,7 +39,8 @@ logger = logging.getLogger("oncoprod.kpi")
 #: recalcula na hora, sem esperar o dia virar (em 26/10/2026 o de-para de
 #: produtos entrou às 11:48 e os não captados do dia, feitos às 11:22, só
 #: seriam refeitos no dia seguinte).
-VERSAO_REGRA = "2026-11-16"   # contrato só do mesmo ciclo (processo judicial recorrente)
+VERSAO_REGRA = "2026-11-25"   # molécula do item: acento e valor lixo (kpi_nao_captados._moleculas)
+# 2026-11-16: contrato só do mesmo ciclo (processo judicial recorrente)
 # 2026-10-26b: coluna moleculas (filtro produto/molécula)
 _META_VERSAO = "kpi_versao_ligacao"
 

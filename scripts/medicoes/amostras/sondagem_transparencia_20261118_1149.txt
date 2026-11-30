@@ -1,0 +1,213 @@
+Sondagem do Portal da Transparência federal — 18/11/2026 11:48
+Período: contratos com vigência desde 01/01/2025. Somente leitura.
+Carteira de moléculas lida do dados.db (só leitura): 985 nomes.
+
+==============================================================================
+1. CÓDIGOS DE ÓRGÃO (confirmados na própria API /orgaos-siafi)
+==============================================================================
+  36000  OK   Ministério da Saúde - Unidades com vínculo direto   (esperado: Ministério da Saúde)
+  36901  ???  não confirmado (HTTP 200, 0 registro(s)) — esperado: Fundo Nacional de Saúde
+  26443  OK   Empresa Brasileira de Serviços Hospitalares   (esperado: EBSERH)
+  52121  OK   Comando do Exército   (esperado: Comando do Exército)
+  52131  OK   Comando da Marinha   (esperado: Comando da Marinha)
+  52111  OK   Comando da Aeronáutica   (esperado: Comando da Aeronáutica)
+
+  Outros códigos achados por termo (para decidir se entram):
+  [EBSERH] 0 achado(s), 0 novo(s)
+  [HOSPITAL] 0 achado(s), 0 novo(s)
+  [SAUDE] 1 achado(s), 1 novo(s)
+      74202  RECURSOS SOB SUPERVISAO DA AGENCIA NACIONAL DE SAUDE SUPLEMENTAR/ANS - MINISTERIO DA SAUDE
+  [EXERCITO] 0 achado(s), 0 novo(s)
+  [MARINHA] 2 achado(s), 2 novo(s)
+      74204  RECURSOS SOB SUPERVISAO DA CAIXA DE CONSTRUCOES DE CASAS PARA O PESSOAL DA MARINHA - CCCPM
+      74904  RECURSOS SOB SUPERVISAO DO FUNDO DA MARINHA MERCANTE/FMM - MINISTERIO DOS TRANSPORTES
+  [AERONAUTICA] 1 achado(s), 1 novo(s)
+      74205  RECURSOS SOB SUPERVISAO DA CAIXA DE FINANCIAMENTO IMOBILIARIO DA AERONAUTICA
+  [INSTITUTO NACIONAL DE CANCER] 0 achado(s), 0 novo(s)
+
+==============================================================================
+2. CONTRATOS COM VIGÊNCIA DESDE 01/01/2025 (até 30 páginas por órgão)
+==============================================================================
+  36000 Ministério da Saúde - Unidades com vínculo direto
+      contratos lidos: 450 em 30 página(s) de até 15  ⚠ PARADO NO TETO DE PÁGINAS — há mais
+      parecem medicamento: 112   |   unidades gestoras distintas: 48
+      custo: 30 requisições, 9s
+      • 000532025 | DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG | OCTAPHARMA BRASIL LTDA. 02.552.927/0001-60 | R$ 747.775,00
+        objeto: Objeto: AQUISIÇÃO DE COMPLEXO PROTROMBÍNICO, HUMANO, 500 UI, PÓ LIÓFILO P/ INJETÁVEL + DILUIENTE
+      • 000262025 | DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG | TAKEDA FARMACEUTICA BRASIL LTDA 11.635.171/0001-03 | R$ 4.361.588,00
+        objeto: Objeto: AQUISIÇÃO DE ICATIBANTO ACETATO FORMA FARMACÊUTICA: SOLUÇÃO INJETÁVEL, CONCENTRAÇÃO: 10 MG/ML
+      • 000322025 | DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG | STAR PHARMA IMPORTADORA E EXPORTADORA LTDA 41.622.520/0001-13 | R$ 67.123.032,48
+        objeto: Objeto: CONTRATAÇÃO DE INSULINA HUMANA REGULAR E NPH 100 U/ML - INJETÁVEL
+  26443 Empresa Brasileira de Serviços Hospitalares
+      contratos lidos: 450 em 30 página(s) de até 15  ⚠ PARADO NO TETO DE PÁGINAS — há mais
+      parecem medicamento: 60   |   unidades gestoras distintas: 39
+      custo: 30 requisições, 8s
+      • 000052025 | HOSPITAL DE CLINICAS DA UFTM | ELIAH FARMACIA DE MANIPULACAO LTDA 68.577.063/0001-49 | R$ 41.160,00
+        objeto: Objeto: AQUISIÇÃO DE MEDICAMENTOS MANIPULADOS PARA ATENDER AS UNIDADES ASSISTENCIAIS DO HOSPITAL DE CLÍNICAS DA UNIVERSIDADE FEDERAL DO TRIÂNGULO MINEIRO - FILI
+      • 000042025 | HOSPITAL DE CLINICAS DA UFTM | AQ PHARMA LABORATORIO DE MANIPULACAO LTDA 04.767.168/0001-88 | R$ 39.600,00
+        objeto: Objeto: AQUISIÇÃO DE MEDICAMENTOS MANIPULADOS PARA ATENDER AS UNIDADES ASSISTENCIAIS DO HOSPITAL DE CLÍNICAS DA UNIVERSIDADE FEDERAL DO TRIÂNGULO MINEIRO - FILI
+      • 000182025 | HOSPITAL UNIVERSITARIO DA UFS | UNI HOSPITALAR LTDA 07.484.373/0001-24 | R$ 269.850,00
+        objeto: Objeto: O OBJETO DO PRESENTE INSTRUMENTO É O FORNECIMENTO DE CONTRASTES RADIOLÓGICOS, MEDICAMENTOS OFTALMOLÓGICOS E DIVERSOS, NAS CONDIÇÕES ESTABELECIDAS NO TER
+  52121 Comando do Exército
+      contratos lidos: 450 em 30 página(s) de até 15  ⚠ PARADO NO TETO DE PÁGINAS — há mais
+      parecem medicamento: 11   |   unidades gestoras distintas: 135
+      custo: 30 requisições, 10s
+      • 001112024 | HOSPITAL MILITAR DE AREA DE MANAUS | UNI HOSPITALAR LTDA 07.484.373/0001-24 | R$ 340.237,00
+        objeto: Objeto: AQUISIÇÃO DE MATERIAIS FARMACOLÓGICOS PARA ATENDER AS NECESSIDADES DOS SETORES DO HOSPITALMILITAR DE ÁREA DE MANAUS, NAS CONDIÇÕES ESTABELECIDAS NO TERM
+      • 001102024 | HOSPITAL MILITAR DE AREA DE MANAUS | PROSPER COMERCIO E DISTRIBUICAO LTDA 20.489.064/0001-05 | R$ 26.832,00
+        objeto: Objeto: AQUISIÇÃO DE MATERIAIS FARMACOLÓGICOS
+      • 001572024 | HOSPITAL MILITAR DE AREA DE MANAUS | EREFARMA PRODUTOS PARA SAUDE LTDA 15.439.366/0001-39 | R$ 1.075,50
+        objeto: Objeto: AQUISIÇÃO DE MATERIAIS FARMACOLÓGICOS
+  52131 Comando da Marinha
+      contratos lidos: 450 em 30 página(s) de até 15  ⚠ PARADO NO TETO DE PÁGINAS — há mais
+      parecem medicamento: 7   |   unidades gestoras distintas: 107
+      custo: 30 requisições, 11s
+      • 000022025 | LABORATORIO FARMACEUTICO DA MARINHA | L PELLE COMERCIO DE INFORMATICA LTDA 01.363.700/0001-03 | R$ 30.468,00
+        objeto: Objeto: TERMO DE CONTRATO Nº 765741/2025-002/00 CUJO OBJETO É A CONTRATAÇÃO DE SOLUÇÃO DE TECNOLOGIA DA INFORMAÇÃO E COMUNICAÇÃO DE EMPRESA PARA PRESTAÇÃO DE SE
+      • 008002025 | 3º BAT. DE PROT.E DEFESA NUCL.BIO.QUIN.RADIO. | PRIME CONSULTORIA E ASSESSORIA EMPRESARIAL LTDA 05.340.639/0001-30 | R$ 1.208.352,18
+        objeto: Objeto: O OBJETO DO PRESENTE INSTRUMENTO É A CONTRATAÇÃO DE EMPRESA ESPECIALIZADA PARA PRESTAÇÃO DE SERVIÇOS DE ADMINISTRAÇÃO E GERENCIAMENTO COMPARTILHADO DE F
+      • 000172025 | LABORATORIO FARMACEUTICO DA MARINHA | BRASTEC INDUSTRIA COMERCIO E SERVICOS LTDA 40.357.735/0001-91 | R$ 4.985,00
+        objeto: Objeto: CONTRATAÇÃO DE SERVIÇOS COMUNS DE USINAGEM, SOLDAGEM E CONFECÇÃO DE PEÇAS UTILIZADAS NAS MÁQUINAS DE PRODUÇÃO DE MEDICAMENTOS DO PARQUE FABRIL DO LABORA
+  52111 Comando da Aeronáutica
+      contratos lidos: 450 em 30 página(s) de até 15  ⚠ PARADO NO TETO DE PÁGINAS — há mais
+      parecem medicamento: 24   |   unidades gestoras distintas: 30
+      custo: 30 requisições, 10s
+      • 000172025 | GRUPAMENTO DE APOIO DO DISTRITO FED | WS YIGDAL SERVICE CONSTRUCAO E REFORMAS LTDA 31.959.605/0001-38 | R$ 2.898.509,67
+        objeto: Objeto: CONTRATAÇÃO DE EMPRESA DE ENGENHARIA ESPECIALIZADA PARA A EXECUÇÃO DA REFORMA DA UTI E READEQUAÇÃO DA FARMÁCIA DO HOSPITAL DE FORÇA AÉREA DE BRASÍLIA (O
+      • 000632025 | CENTRO DE AQUISICOES ESPECIFICAS | TRES PHARMA DISTRIBUIDORA E SERVICOS LTDA 26.401.571/0001-21 | R$ 429.768,00
+        objeto: Objeto: AQUISIÇÃO DE MATERIAIS DE MEDICAMENTOS ESPECÍFICOS PARA AS ORGANIZAÇÕES DE SAÚDE DA AERONÁUTICA
+      • 000552025 | CENTRO DE AQUISICOES ESPECIFICAS | CRISTALIA PRODUTOS QUIMICOS FARMACEUTICOS LTDA 44.734.671/0022-86 | R$ 28.659,80
+        objeto: Objeto: AQUISIÇÃO DE MATERIAIS DE MEDICAMENTOS ESPECÍFICOS PARA AS ORGANIZAÇÕES DE SAÚDE DA AERONÁUTICA
+
+==============================================================================
+3. ITENS DOS CONTRATOS DE MEDICAMENTO (/contratos/itens-contratados)
+==============================================================================
+  36000 Ministério da Saúde - Unidades com vínculo direto: 112 contrato(s) de medicamento; olhando até 3
+    ▸ contrato 000532025 (id 803127) — 2 item(ns)
+      UG 250005 DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG | órgão Ministério da Saúde - Unidades com vínculo direto CNPJ 00394544000185
+      fornecedor: OCTAPHARMA BRASIL LTDA. 02.552.927/0001-60 | assinatura 2025-02-14 | vigência até 2026-08-14
+        item 2500050590009202400001: qtd 875000 | valor R$ 0,85 | molécula: —
+          COMPLEXO PROTROMBÍNICO | COMPLEXO PROTROMBÍNICO, TIPO HUMANO, ATIVIDADE 500 UI, FORMA FARMACÊUTICA PÓ LIÓFILO P/ INJETÁVEL + DILUENTE
+        item 2500050590009202400001: qtd 875000 | valor R$ 0,85 | molécula: —
+          COMPLEXO PROTROMBÍNICO | COMPLEXO PROTROMBÍNICO, TIPO HUMANO, ATIVIDADE 500 UI, FORMA FARMACÊUTICA PÓ LIÓFILO P/ INJETÁVEL + DILUENTE
+    ▸ contrato 000262025 (id 812435) — 2 item(ns)
+      UG 250005 DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG | órgão Ministério da Saúde - Unidades com vínculo direto CNPJ 00394544000185
+      fornecedor: TAKEDA FARMACEUTICA BRASIL LTDA 11.635.171/0001-03 | assinatura 2025-01-23 | vigência até 2026-01-23
+        item 2500050500173202300001: qtd 680 | valor R$ 6.414,10 | molécula: ICATIBANTO
+          ICATIBANTO ACETATO | ICATIBANTO ACETATO, CONCENTRAÇÃO 10 MG/ML, FORMA FARMACÊUTICA SOLUÇÃO INJETÁVEL
+        item 2500050500173202300001: qtd 680 | valor R$ 6.414,10 | molécula: ICATIBANTO
+          ICATIBANTO ACETATO | ICATIBANTO ACETATO, CONCENTRAÇÃO 10 MG/ML, FORMA FARMACÊUTICA SOLUÇÃO INJETÁVEL
+    ▸ contrato 000322025 (id 813331) — 2 item(ns)
+      UG 250005 DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG | órgão Ministério da Saúde - Unidades com vínculo direto CNPJ 00394544000185
+      fornecedor: STAR PHARMA IMPORTADORA E EXPORTADORA LTDA 41.622.520/0001-13 | assinatura 2025-01-28 | vigência até 2026-01-28
+        item 2500050590035202400001: qtd 779076 | valor R$ 15,12 | molécula: —
+          Insulina | Insulina Origem: Humana , Tipo: Regular , Dosagem: 100u/Ml , Aplicação: InjetávelInsulina Origem: Humana , Tipo: Regular , Dosagem: 100u/Ml , Aplicação: Injetável
+        item 2500050590035202400002: qtd 3660278 | valor R$ 15,12 | molécula: —
+          Insulina | Insulina Origem: Humana , Tipo: Nph , Dosagem: 100u/Ml , Aplicação: InjetávelInsulina Origem: Humana , Tipo: Nph , Dosagem: 100u/Ml , Aplicação: Injetável
+  26443 Empresa Brasileira de Serviços Hospitalares: 60 contrato(s) de medicamento; olhando até 3
+    ▸ contrato 000052025 (id 818466) — 1 item(ns)
+      UG 155011 HOSPITAL DE CLINICAS DA UFTM | órgão Empresa Brasileira de Serviços Hospitalares CNPJ 15126437000143
+      fornecedor: ELIAH FARMACIA DE MANIPULACAO LTDA 68.577.063/0001-49 | assinatura 2025-02-12 | vigência até 2025-08-13
+        item 1550110690007202500003: qtd 4200 | valor R$ 9,80 | molécula: —
+          Curativo / Cobertura | Curativo / Cobertura Aplicação: P/ Ferida, Aspecto Físico: Frasco C/ Gel, Composição: À Base De Hidrogel, Componente 2: C/ Cmc, Esterilidade: Uso ÚnicoCurativo / Cobertura Aplicação: P/ Ferida, Asp
+    ▸ contrato 000042025 (id 818530) — 2 item(ns)
+      UG 155011 HOSPITAL DE CLINICAS DA UFTM | órgão Empresa Brasileira de Serviços Hospitalares CNPJ 15126437000143
+      fornecedor: AQ PHARMA LABORATORIO DE MANIPULACAO LTDA 04.767.168/0001-88 | assinatura 2025-02-13 | vigência até 2025-08-13
+        item 1550110690007202500005: qtd 2400 | valor R$ 11,00 | molécula: —
+          Papaína | Papaína Concentraçao: 10%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especialmente ManipuladaPapaína Concentraçao: 10%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Espe
+        item 1550110690007202500006: qtd 1200 | valor R$ 11,00 | molécula: —
+          Papaína | Papaína Concentraçao: 3%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especialmente ManipuladaPapaína Concentraçao: 3%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especi
+    ▸ contrato 000182025 (id 818594) — 2 item(ns)
+      UG 155017 HOSPITAL UNIVERSITARIO DA UFS | órgão Empresa Brasileira de Serviços Hospitalares CNPJ 15126437000143
+      fornecedor: UNI HOSPITALAR LTDA 07.484.373/0001-24 | assinatura 2025-02-14 | vigência até 2026-02-13
+        item 1550170500091202300023: qtd 150 | valor R$ 1.799,00 | molécula: AFLIBERCEPTE
+          AFLIBERCEPTE | AFLIBERCEPTE
+        item 1550170500091202300023: qtd 150 | valor R$ 1.799,00 | molécula: AFLIBERCEPTE
+          AFLIBERCEPTE | AFLIBERCEPTE
+  52121 Comando do Exército: 11 contrato(s) de medicamento; olhando até 3
+    ▸ contrato 001112024 (id 808509) — 5 item(ns)
+      UG 160020 HOSPITAL MILITAR DE AREA DE MANAUS | órgão Comando do Exército CNPJ 00394452000103
+      fornecedor: UNI HOSPITALAR LTDA 07.484.373/0001-24 | assinatura 2025-01-02 | vigência até 2026-01-02
+        item 1600200590021202400022: qtd 50 | valor R$ 2.729,00 | molécula: ALTEPLASE
+          Alteplase | Alteplase Concentração: 50 MG, Forma Farmacêutica: Pó Liófilo P/ Injetável + DiluenteAlteplase Concentração: 50 MG, Forma Farmacêutica: Pó Liófilo P/ Injetável + Diluente
+        item 1600200590021202400044: qtd 2400 | valor R$ 5,35 | molécula: —
+          Benzilpenicilina | Benzilpenicilina Apresentação: Benzatina , Dosagem: 1.200.000ui , Uso: InjetávelBenzilpenicilina Apresentação: Benzatina , Dosagem: 1.200.000ui , Uso: Injetável
+        item 1600200590021202400077: qtd 2600 | valor R$ 12,00 | molécula: CIPROFLOXACINO
+          Ciprofloxacino Cloridrato | Ciprofloxacino Cloridrato Dosagem: 2 MG/ML, Apresentação: Solução InjetávelCiprofloxacino Cloridrato Dosagem: 2 MG/ML, Apresentação: Solução Injetável
+        item 1600200590021202400238: qtd 5000 | valor R$ 9,70 | molécula: IMUNOGLOBULINA HUMANA
+          Imunoglobulina humana | Tipo: Hiper Imuni Para Hepatite B, Dosagem: 50 Ui/Ml, Apresentação: Solução Injetável,Tipo: Hiper Imuni Para Hepatite B, Dosagem: 50 Ui/Ml, Apresentação: Solução Injetável,
+        item 1600200590021202400296: qtd 50 | valor R$ 2.224,94 | molécula: —
+          Surfactante pulmonar | Surfactante Pulmonar Composição: Fração Fosfolipídica De Pulmão Porcino , Concentração: 80 MG/ML, Forma Farmaceutica: Suspensão Para Instilação EndotraqueobrônquicaSurfactante Pulmonar Composição: 
+    ▸ contrato 001102024 (id 808637) — 1 item(ns)
+      UG 160020 HOSPITAL MILITAR DE AREA DE MANAUS | órgão Comando do Exército CNPJ 00394452000103
+      fornecedor: PROSPER COMERCIO E DISTRIBUICAO LTDA 20.489.064/0001-05 | assinatura 2025-01-02 | vigência até 2026-01-03
+        item 1600200590021202400123: qtd 1200 | valor R$ 22,36 | molécula: ENOXAPARINA SODICA
+          Enoxaparina | Enoxaparina Concentração: 100 MG/ML, Forma Farmaceutica: Solução Injetável , Características Adicionais 1: Seringa PreenchidaEnoxaparina Concentração: 100 MG/ML, Forma Farmaceutica: Solução Injetável , Cara
+    ▸ contrato 001572024 (id 808893) — 1 item(ns)
+      UG 160020 HOSPITAL MILITAR DE AREA DE MANAUS | órgão Comando do Exército CNPJ 00394452000103
+      fornecedor: EREFARMA PRODUTOS PARA SAUDE LTDA 15.439.366/0001-39 | assinatura 2025-01-08 | vigência até 2026-01-08
+        item 1600200590021202400309: qtd 50 | valor R$ 21,51 | molécula: TROPICAMIDA
+          Tropicamida | Tropicamida Dosagem: 1% , Apresentação: Solução OftálmicaTropicamida Dosagem: 1% , Apresentação: Solução Oftálmica
+  52131 Comando da Marinha: 7 contrato(s) de medicamento; olhando até 3
+    ▸ contrato 000022025 (id 824846) — 8 item(ns)
+      UG 765741 LABORATORIO FARMACEUTICO DA MARINHA | órgão Comando da Marinha CNPJ 00394502000144
+      fornecedor: L PELLE COMERCIO DE INFORMATICA LTDA 01.363.700/0001-03 | assinatura 2025-01-21 | vigência até 2026-01-21
+        item 7657410590008202400010: qtd 100 | valor R$ 30,00 | molécula: —
+          Dióxido de titânio | Dióxido De Titânio Aspecto Físico: Pó Branco, Inodoro , Fórmula Química: Tio2 , Peso Molecular: 79,87 G/MOL, Grau De Pureza: Pureza Mínima De 99% , Característica Adicional: Reagente P.A. , Número De
+        item 7657410590008202400012: qtd 1 | valor R$ 1.100,00 | molécula: —
+          Estearato de magnésio | Estearato De Magnésio Aspecto Físico: Pó Amorfo, Branco, Fino, Odor Sebáceo , Fórmula Química: C36h70mgo4 , Peso Molecular: 591,24 G/MOL, Grau De Pureza: Pureza Mínima De 98% , Característica Adic
+        item 7657410590008202400013: qtd 4 | valor R$ 750,00 | molécula: —
+          Excipiente Farmacêutico | Excipiente Farmacêutico Composição: Estearil Fumarato De Sódio , Aspecto Físico: Pó Fino, BrancoExcipiente Farmacêutico Composição: Estearil Fumarato De Sódio , Aspecto Físico: Pó Fino, Branco
+        item 7657410590008202400020: qtd 228 | valor R$ 22,00 | molécula: —
+          Povidona (polivinilpirrolidona) | Povidona (Polivinilpirrolidona) Aspecto Físico: Pó Branco Ou Esbranquiçado, Inodoro , Fórmula Química: (C6h9no).N - Povidona , Característica Adicional: Reagente Usp , Número De Referênc
+        item 7657410590008202400027: qtd 3050 | valor R$ 4,00 | molécula: —
+          INSTALAÇÃO E MONTAGEM DE REDE LOCAL DE CONECTIVIDADE | INSTALAÇÃO E MONTAGEM DE REDE LOCAL DE CONECTIVIDADE
+        item 7657410590008202400037: qtd 300 | valor R$ 3,00 | molécula: —
+          INSTALAÇÃO / MANUTENÇÃO ELÉTRICA - PREDIAL, INDUSTRIAL | INSTALAÇÃO / MANUTENÇÃO ELÉTRICA - PREDIAL, INDUSTRIAL
+        … e mais 2 item(ns)
+    ▸ contrato 008002025 (id 858248) — 1 item(ns)
+      UG 787200 3º BAT. DE PROT.E DEFESA NUCL.BIO.QUIN.RADIO. | órgão Comando da Marinha CNPJ 00394502000144
+      fornecedor: PRIME CONSULTORIA E ASSESSORIA EMPRESARIAL LTDA 05.340.639/0001-30 | assinatura 2025-09-08 | vigência até 2026-09-07
+        item 7872000590012202500013: qtd 1 | valor R$ 1.208.352,18 | molécula: —
+          ADMINISTRAÇÃO / GERENCIAMENTO-MANUTENÇÃO VEÍCULO AUTOMOTIVO | ADMINISTRAÇÃO / GERENCIAMENTO-MANUTENÇÃO VEÍCULO AUTOMOTIVO
+    ▸ contrato 000172025 (id 872635) — 1 item(ns)
+      UG 765741 LABORATORIO FARMACEUTICO DA MARINHA | órgão Comando da Marinha CNPJ 00394502000144
+      fornecedor: BRASTEC INDUSTRIA COMERCIO E SERVICOS LTDA 40.357.735/0001-91 | assinatura 2025-06-19 | vigência até 2026-06-24
+        item 7657410590009202400017: qtd 5 | valor R$ 997,00 | molécula: —
+          Usinagem / Retífica / Eletroerosão | Fabricação de placa superior e inferior de formação de blister, dimensões até 150 mm x 250 mm, com fornecimento do
+ferramental, maquinário e consumíveis necessários à sua execução, p
+  52111 Comando da Aeronáutica: 24 contrato(s) de medicamento; olhando até 3
+    ▸ contrato 000172025 (id 828201) — 1 item(ns)
+      UG 120625 GRUPAMENTO DE APOIO DO DISTRITO FED | órgão Comando da Aeronáutica CNPJ 00394429000100
+      fornecedor: WS YIGDAL SERVICE CONSTRUCAO E REFORMAS LTDA 31.959.605/0001-38 | assinatura 2025-06-18 | vigência até 2025-09-02
+        item 1206250390001202500001: qtd 1 | valor R$ 2.898.509,67 | molécula: —
+          Manutenção / Reforma Predial | REFORMA E AMPLIAÇÃO DA UNIDADE DE TERAPIA INTENSIVA E READEQUAÇÃO DA FARMÁCIA DO HFAB.REFORMA E AMPLIAÇÃO DA UNIDADE DE TERAPIA INTENSIVA E READEQUAÇÃO DA FARMÁCIA DO HFAB.
+    ▸ contrato 000632025 (id 859504) — 1 item(ns)
+      UG 120195 CENTRO DE AQUISICOES ESPECIFICAS | órgão Comando da Aeronáutica CNPJ 00394429000100
+      fornecedor: TRES PHARMA DISTRIBUIDORA E SERVICOS LTDA 26.401.571/0001-21 | assinatura 2025-05-28 | vigência até 2026-05-28
+        item 1201950590126202400067: qtd 480 | valor R$ 895,35 | molécula: INFLIXIMABE
+          INFLIXIMABE | INFLIXIMABE, 100 MGINFLIXIMABE, 100 MG
+    ▸ contrato 000552025 (id 859568) — 1 item(ns)
+      UG 120195 CENTRO DE AQUISICOES ESPECIFICAS | órgão Comando da Aeronáutica CNPJ 00394429000100
+      fornecedor: CRISTALIA PRODUTOS QUIMICOS FARMACEUTICOS LTDA 44.734.671/0022-86 | assinatura 2025-05-28 | vigência até 2026-05-28
+        item 1201950590126202400009: qtd 1510 | valor R$ 18,98 | molécula: —
+          DIFENIDRAMINA CLORIDRATO | DIFENIDRAMINA, 50 MG, SOLUC?A?O INJETA?VELDIFENIDRAMINA, 50 MG, SOLUC?A?O INJETA?VEL
+
+==============================================================================
+4. BÔNUS — VENCEDOR POR ITEM (/licitacoes + /licitacoes/itens-licitados, EBSERH)
+==============================================================================
+  /licitacoes não respondeu como esperado (HTTP 400, 0 registro(s)).
+  (Os parâmetros de data desta rota podem ter outro nome — ver erros no fim.)
+
+==============================================================================
+5. RESUMO
+==============================================================================
+  itens lidos: 31
+  com molécula da carteira reconhecida: 10 (32%)
+  com valor preenchido: 31 (100%)
+  com quantidade: 31 (100%)
+  moléculas da carteira vistas: AFLIBERCEPTE, ALTEPLASE, CIPROFLOXACINO, ENOXAPARINA SODICA, ICATIBANTO, IMUNOGLOBULINA HUMANA, INFLIXIMABE, TROPICAMIDA
+  requisições: 198 em 59s
+
+  ERROS (1):
+    /licitacoes {'codigoOrgao': '26443', 'dataInicial': '01/01/2025', 'dataFinal': '18/11/2026', 'pagina': 1} -> HTTP 400: {"Erro na API":"O período deve ser de no máximo 1 mês."}

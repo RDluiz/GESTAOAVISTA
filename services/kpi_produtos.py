@@ -92,12 +92,16 @@ def _q(conn, sql):
 
 def _mapa_origem(conn) -> dict:
     """código do item → princípio ativo, da proposta e dos contratos."""
+    # 25/11/2026: valor que não vira molécula ("1", "MAT MED") é ignorado — não
+    # pode sobrescrever o bom (OZURDEX, item 3725: DEXAMETASONA no contrato e
+    # "1" na proposta, que vencia; 46 itens sem molécula).
+    from services.kpi_nao_captados import _moleculas
     m = {}
     ct = _q(conn, "SELECT item i, principio_ativo pa FROM contratos WHERE principio_ativo IS NOT NULL")
     pr = _q(conn, "SELECT id_item_norm i, principio_ativo pa FROM kpi_proposta WHERE principio_ativo IS NOT NULL")
     for df in (ct, pr):            # proposta por último: ela vence
         if not df.empty:
-            m.update({_z(i): p for i, p in zip(df.i, df.pa) if _z(i) and str(p).strip()})
+            m.update({_z(i): p for i, p in zip(df.i, df.pa) if _z(i) and str(p).strip() and _moleculas(p)})
     return m
 
 

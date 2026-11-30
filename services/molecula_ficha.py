@@ -14,7 +14,9 @@ Uma consulta só leitura que junta, para UM princípio ativo:
    Só a partir de 01/01/2025 (regra_historico_2025).
 5. Preço lado a lado, por apresentação (mg totais do frasco/unidade).
 6. Próximas compras: plano anual (dp_pca_itens) e editais abertos
-   (pncp_oportunidades).
+   (pncp_oportunidades). Cada edital aberto diz se o ITEM desta molécula está
+   no checklist do KPI — credenciamento pedido, autorização do laboratório
+   (25/11/2026, ver `checklist_dos_editais`).
 
 SEMPRE ATUAL SEM ROTINA: não há tabela intermediária. Tudo é lido na hora das
 tabelas que as importações e rotinas já mantêm — entrou contrato, empenho ou
@@ -331,7 +333,7 @@ class Filtro:
     """
 
     def __init__(self, ufs=None, ufs_chips=None, esferas=None, meses_nossos=36, meses_externos=None,
-                 clientes_proprios=(), clientes_outros=(), hoje: date | None = None):
+                 clientes_proprios=(), clientes_outros=(), hoje: date | None = None, com_kpi: bool = True):
         self.ufs = None if ufs is None else {str(u).upper() for u in ufs}
         self.ufs_chips = None if not ufs_chips else {str(u).upper() for u in ufs_chips}
         self.esferas = None if not esferas else {str(e).upper() for e in esferas}
@@ -341,6 +343,8 @@ class Filtro:
         self.outros = {_norm_org(c) for c in clientes_outros if c} - self.proprios
         self.hoje = hoje or date.today()
         self.esf: "_Esferas | None" = None
+        #: módulo KPI ligado (MODULO_KPI) — desligado, os editais não dizem nada do checklist
+        self.com_kpi = bool(com_kpi)
 
     @property
     def restrito(self) -> bool:
@@ -1039,7 +1043,7 @@ def panorama(todas: list[dict], prox: dict) -> dict:
 
 # ── 6. próximas compras ─────────────────────────────────────────────────────
 
-def proximas_compras(conn, casa: _Casador, ufs, hoje: date, fontes: dict) -> dict:
+def proximas_compras(conn, casa: _Casador, ufs, hoje: date, fontes: dict, marcas: frozenset = frozenset()) -> dict:
     f = _f(ufs)
     f.esf = f.esf or _Esferas(conn)
     plano, editais = [], []
@@ -1076,10 +1080,10 @@ def proximas_compras(conn, casa: _Casador, ufs, hoje: date, fontes: dict) -> dic
             w, a = _filtro_uf(ufs, "uf")
             rows = conn.execute(
                 "SELECT uf, orgao, municipio, modalidade, titulo, descricao_item, principio_ativo, data_publicacao, "
-                "encerramento_proposta, valor_estimado, link, cnpj_orgao FROM pncp_oportunidades "
+                "encerramento_proposta, valor_estimado, link, cnpj_orgao, numero_controle FROM pncp_oportunidades "
                 "WHERE NORM(principio_ativo) LIKE ? AND COALESCE(encerramento_proposta,'') >= ?" + w,
                 [casa.like(), hoje_s] + a).fetchall()
-            for (uf, orgao, mun, mod, tit, desc, pa, pub, enc, val, link, cnpj) in rows:
+            for (uf, orgao, mun, mod, tit, desc, pa, pub, enc, val, link, cnpj, nc) in rows:
                 if not casa(pa):
                     continue
                 esf = f.esf.de(cnpj, orgao)
@@ -1089,10 +1093,12 @@ def proximas_compras(conn, casa: _Casador, ufs, hoje: date, fontes: dict) -> dic
                                 "modalidade": mod or "",
                                 "titulo": (tit or "")[:160], "descricao": (desc or "")[:200],
                                 "publicado": _data_iso(pub), "encerramento": str(enc or "")[:16],
-                                "valor_estimado": _num(val), "link": link or ""})
+                                "valor_estimado": _num(val), "link": link or "", "numero_controle": nc or ""})
             # regra_ordem_publicado: publicado mais novo primeiro
             editais.sort(key=lambda r: r["publicado"], reverse=True)
             fontes["editais_abertos"] = {"ok": True, "linhas": len(editais)}
+            if f.com_kpi:
+                checklist_dos_editais(conn, casa, editais[:LIMITE_LINHAS], fontes, marcas)
         except Exception as e:  # noqa: BLE001
             logger.warning("ficha: pncp_oportunidades: %s", e)
             fontes["editais_abertos"] = {"ok": False, "erro": "editais abertos indisponíveis"}
@@ -1100,6 +1106,127 @@ def proximas_compras(conn, casa: _Casador, ufs, hoje: date, fontes: dict) -> dic
         fontes["editais_abertos"] = {"ok": False, "erro": "editais ainda não varridos"}
     return {"plano": plano[:LIMITE_LINHAS], "total_plano": len(plano), "editais": editais[:LIMITE_LINHAS],
             "_plano_todos": plano}
+
+
+# ── edital aberto × checklist do KPI ───────────────────────────────────────
+
+#: coluna "Autoriz." da planilha KPI (confirmado pelo Luiz em 25/11/2026)
+AUTORIZ = {"S": "autorizado", "N": "negado pelo lab", "AG": "aguardando lab"}
+
+
+def _primeira_palavra(texto) -> str:
+    """1ª palavra com letras ("EYDENZELT 40 MG/ML" → EYDENZELT); 'GENÉRICO' e curtas não contam."""
+    toks = re.findall(r"[A-Z][A-Z0-9-]{3,}", M.norm(texto or ""))
+    return toks[0] if toks and toks[0] not in ("GENERICO", "GENÉRICO") else ""
+
+
+def _em_lotes(conn, sql: str, valores: list, lote: int = 500):
+    for i in range(0, len(valores), lote):
+        parte = valores[i:i + lote]
+        yield from conn.execute(sql.format(ph=",".join("?" * len(parte))), parte).fetchall()
+
+
+def checklist_dos_editais(conn, casa: _Casador, editais: list[dict], fontes: dict,
+                          marcas: frozenset = frozenset()) -> None:
+    """Pedido do Luiz (25/11/2026): no edital aberto, "pedimos credenciamento
+    do item?". Grava em cada edital `checklist` = {situacao, codigo, itens…}.
+
+    O casamento edital (PNCP) → checklist já existe: `kpi_nao_captados`
+    (services/kpi_nao_captados.py), por órgão + data + molécula, recalculado
+    uma vez por dia. Mas ele é por CONTRATAÇÃO: basta UMA molécula em comum.
+    Medido em 25/11/2026: das 944 linhas (edital aberto × molécula) em
+    editais "captados", só 213 têm a molécula entre os itens do checklist —
+    num edital de 30 itens pedimos 4. Por isso aqui a resposta é POR ITEM: os
+    itens do checklist cuja molécula (kpi_vinculos.moleculas) é a consultada.
+
+    NOME COMERCIAL (25/11/2026, pedido do Luiz): o checklist pede o item pela
+    marca ("EYDENZELT 40 MG/ML…"). A molécula do item vem do código e do
+    de-para (kpi_produtos); o que nem assim resolve (165 itens em 25/11) casa
+    aqui pela 1ª palavra do nome contra as `marcas` que a ficha conhece DESTA
+    molécula (catálogo, nossos contratos/empenhos, marcas dos vencedores) ou
+    contra o próprio nome da molécula. Restrito à molécula consultada, por isso
+    o risco de casar errado é baixo; o item vem marcado `por_marca`.
+
+    situacao:
+      pedido          · item desta molécula no checklist (lista os itens:
+                        data do credenciamento, Autoriz. s/n/ag, status)
+      item_nao_pedido · edital no checklist, nenhum item desta molécula
+      item_incerto    · edital no checklist, nenhum item casou, mas há item
+                        SEM molécula identificada — não dá para dizer "não
+                        pedido" (silêncio da fonte)
+      nao_captado     · o cálculo olhou e nenhum checklist casou
+      sem_calculo     · o edital não está no cálculo (molécula nunca cotada,
+                        ou publicado depois do último recálculo) — o sistema
+                        NÃO SABE; não é "não pedimos"
+    Tabela ausente/erro → `fontes["checklist_kpi"].ok = False` e checklist None.
+    """
+    if not editais:
+        return
+    nomes = {t for t in _tokens_base(casa.chave) if len(t) >= 5} | \
+            {mk for mk in (_primeira_palavra(x) for x in marcas) if mk}
+
+    def _pela_marca(produto) -> bool:
+        return _primeira_palavra(produto) in nomes
+
+    if not (_tabela_existe(conn, "kpi_nao_captados") and _tabela_existe(conn, "kpi_checklist")):
+        fontes["checklist_kpi"] = {"ok": False, "erro": "cruzamento com o KPI ainda não calculado"}
+        for e in editais:
+            e["checklist"] = None
+        return
+    try:
+        ncs = sorted({e["numero_controle"] for e in editais if e.get("numero_controle")})
+        calc = {}
+        for nc, classe, cod, em in _em_lotes(
+                conn, "SELECT numero_controle, classe, codigo_checklist, calculado_em FROM kpi_nao_captados "
+                      "WHERE numero_controle IN ({ph})", ncs):
+            calc[nc] = (classe, str(cod).strip() if cod not in (None, "") else None, em)
+        decisao = {}
+        if _tabela_existe(conn, "kpi_nc_decisoes"):
+            decisao = dict(_em_lotes(conn, "SELECT numero_controle, decisao FROM kpi_nc_decisoes "
+                                           "WHERE numero_controle IN ({ph})", ncs))
+        codigos = sorted({c[1] for c in calc.values() if c[1]})
+        mol = "v.moleculas" if _tabela_existe(conn, "kpi_vinculos") else "NULL"
+        junta = "LEFT JOIN kpi_vinculos v ON v.chave = c.chave" if mol != "NULL" else ""
+        itens: dict[str, list] = {}
+        for (cod, seq, prod, aut, cred, ret, st, ab, m) in _em_lotes(
+                conn, "SELECT c.codigo, c.seq_norm, c.produto, c.autoriz, c.data_credenciamento, c.data_retorno_lab, "
+                      f"c.status_checklist, c.data_abertura, {mol} FROM kpi_checklist c {junta} "
+                      "WHERE c.ativo = 1 AND c.codigo IN ({ph})", codigos):
+            itens.setdefault(str(cod).strip(), []).append((seq, prod, aut, cred, ret, st, ab, m))
+        for e in editais:
+            c = calc.get(e.get("numero_controle"))
+            if c is None:
+                e["checklist"] = {"situacao": "sem_calculo"}
+                continue
+            classe, cod, em = c
+            if not cod:
+                e["checklist"] = {"situacao": "nao_captado", "decisao": decisao.get(e["numero_controle"]),
+                                  "calculado_em": em}
+                continue
+            do_cod = itens.get(cod, [])
+            meus = [r for r in do_cod if (r[7] and casa(r[7])) or (not r[7] and _pela_marca(r[1]))]
+            base = {"codigo": cod, "calculado_em": em,
+                    "status": next((r[5] for r in do_cod if r[5]), None),
+                    "abertura": _data_iso(do_cod[0][6]) if do_cod else ""}
+            if meus:
+                aut = lambda a: AUTORIZ.get(str(a or "").strip().upper(), str(a or "").strip() or None)  # noqa: E731
+                e["checklist"] = {**base, "situacao": "pedido", "itens": [
+                    {"seq": s, "produto": p or "", "autorizacao": aut(a), "credenciamento": _data_iso(cr),
+                     "retorno_lab": _data_iso(rt), "status": st, "por_marca": not m}
+                    for (s, p, a, cr, rt, st, _ab, m) in meus]}
+            elif any(not r[7] for r in do_cod):
+                sem = sorted({r[1] or "" for r in do_cod if not r[7]})
+                e["checklist"] = {**base, "situacao": "item_incerto",
+                                  "sem_molecula": sum(1 for r in do_cod if not r[7]), "produtos_sem_molecula": sem[:5]}
+            else:
+                e["checklist"] = {**base, "situacao": "item_nao_pedido"}
+        ems = [c[2] for c in calc.values() if c[2]]
+        fontes["checklist_kpi"] = {"ok": True, "calculado_em": max(ems) if ems else None}
+    except Exception as ex:  # noqa: BLE001
+        logger.warning("ficha: checklist KPI: %s", ex)
+        fontes["checklist_kpi"] = {"ok": False, "erro": "checklist do KPI indisponível"}
+        for e in editais:
+            e["checklist"] = None
 
 
 # ── entrada ─────────────────────────────────────────────────────────────────
@@ -1202,7 +1329,9 @@ def ficha_mercado(db, texto: str, ufs=None, hoje: date | None = None, filtro: Fi
                             {e["marca"] for e in eventos if e["marca"] and e["marca"] != "GENÉRICO"}
         labs_nomes = _labs_conhecidos(conn, casa.like()) | {M.norm(c["laboratorio"]).strip() for c in cat}
         conc = concorrencia(conn, casa, f, fontes, marcas_conhecidas, labs_nomes)
-        prox = proximas_compras(conn, casa, f, f.hoje, fontes)
+        # marcas desta molécula (catálogo, nossas, vencedores) — casam item do checklist pedido pela marca
+        marcas = frozenset(marcas_conhecidas | {v["marca"] for v in conc.get("vencedores", []) if v.get("marca")})
+        prox = proximas_compras(conn, casa, f, f.hoje, fontes, marcas=marcas)
     finally:
         conn.close()
     todas = conc.pop("_todas")

@@ -10,6 +10,32 @@ import {
 import { fmtBRL } from '../utils/format'
 import { useImportDate } from '../hooks/useImportDate'
 import NotificacaoModal from '../components/NotificacaoModal'
+import ThOrdenavel from '../components/ThOrdenavel'
+import { useOrdenacao } from '../hooks/useOrdenacao'
+
+/* ORDENAÇÃO PELO CABEÇALHO (23/11/2026) — pedido do Luiz: classificar por
+   valor, data e A–Z clicando no cabeçalho, e o que sai da tela (Copiar, Email
+   Outlook, Notificação) seguir a MESMA ordem da tela. Por isso tudo que lê a
+   tabela usa a lista `ordenadas` do useOrdenacao, nunca `rows` cru. */
+
+// Selecionados na ordem da tela; os que estão fora da tela (filtro local)
+// vão no fim, na ordem em que foram marcados — nada selecionado se perde.
+function naOrdemDaTela(selecionados, ordenadas, chaveDe) {
+  const sel = new Set(selecionados)
+  const vistos = new Set()
+  const out = []
+  for (const r of ordenadas) {
+    const k = chaveDe(r)
+    if (sel.has(k) && !vistos.has(k)) { vistos.add(k); out.push(k) }
+  }
+  for (const k of selecionados) if (!vistos.has(k)) out.push(k)
+  return out
+}
+
+const TIPOS_TITULOS = {
+  ndoc: 'texto', nome: 'texto', montante: 'num', venc_liq: 'data', texto: 'texto',
+  local: 'texto', empresa: 'texto', status: 'texto', data_pagamento: 'data',
+}
 
 function StatCard({ label, value, color, onClick, active }) {
   const Comp = onClick ? 'button' : 'div'
@@ -607,6 +633,7 @@ function VisaoTitulosAbertos({ mostrarMsg }) {
     if (exibicaoTitulos === 'sem_perda') return rows.filter(r => !parseFloat(r.perda))
     return rows
   }, [rows, exibicaoTitulos])
+  const { ordenadas: rowsOrdenadas, ordem, alternar } = useOrdenacao(rowsFiltradas, TIPOS_TITULOS, 'titulos_abertos_ordem')
   // Aborta SSE Outlook ao desmontar
   useEffect(() => {
     return () => { abortRef.current?.abort() }
@@ -723,7 +750,8 @@ function VisaoTitulosAbertos({ mostrarMsg }) {
     if (!selecionados.length) { mostrarMsg('Selecione títulos.'); return }
     if (!confirm(`Abrir rascunho de cobrança no Outlook para ${selecionados.length} título(s)?`)) return
     try {
-      const r = await api.post('/titulos/email-send', { ndocs: selecionados })
+      const ndocs = naOrdemDaTela(selecionados, rowsOrdenadas, r => r.ndoc)
+      const r = await api.post('/titulos/email-send', { ndocs })
       mostrarMsg(`✓ ${r.data.mensagem}`, 4000)
     } catch (e) { mostrarMsg(e.response?.data?.detail || 'Erro ao abrir Outlook.') }
   }
@@ -847,7 +875,7 @@ function VisaoTitulosAbertos({ mostrarMsg }) {
       {/* Seleção rápida */}
       {rowsFiltradas.length > 0 && (
         <div className="flex items-center gap-4 text-xs text-gray-500">
-          <button onClick={() => setSelecionados(rowsFiltradas.map(r => r.ndoc))} className="hover:text-brand-600 underline">Todos ({rowsFiltradas.length})</button>
+          <button onClick={() => setSelecionados(rowsOrdenadas.map(r => r.ndoc))} className="hover:text-brand-600 underline">Todos ({rowsFiltradas.length})</button>
           {selecionados.length > 0 && <button onClick={() => setSelecionados([])} className="hover:text-red-600 underline">Limpar</button>}
           {selecionados.length > 0 && <span className="font-medium text-brand-600">{selecionados.length} selecionado(s)</span>}
         </div>
@@ -863,12 +891,15 @@ function VisaoTitulosAbertos({ mostrarMsg }) {
           <div className="overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 320px)' }}>
             <table className="min-w-full text-sm">
               <thead className="bg-gray-50 border-b sticky top-0 z-10">
-                <tr>{colunas.map(c => <th key={c.key} className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap">{c.label}</th>)}
+                <tr>{colunas.map(c => c.key === 'sel'
+                  ? <th key={c.key} className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap">{c.label}</th>
+                  : <ThOrdenavel key={c.key} col={c.key} ordem={ordem} onOrdenar={alternar}
+                      className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap">{c.label}</ThOrdenavel>)}
                   <th className="px-4 py-3 text-center font-medium text-gray-600 whitespace-nowrap text-[11px] uppercase w-12">OBS</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {rowsFiltradas.map((row, i) => (
+                {rowsOrdenadas.map((row, i) => (
                   <tr key={row.ndoc || i} className={`hover:bg-brand-50 transition-colors ${row.status === 'PAGO' ? 'bg-green-50' : ''}`}>
                     {colunas.map(c => <td key={c.key} className="px-4 py-2.5 text-gray-700 whitespace-nowrap max-w-xs truncate">{c.render ? c.render(row[c.key], row) : row[c.key] ?? ''}</td>)}
                     <td className="px-4 py-2.5 text-center">
@@ -995,6 +1026,21 @@ function montarColunasInad(mesesPerda) {
   ]
 }
 
+// Tipo de cada coluna da Inadimplência para a ordenação (23/11/2026).
+// As colunas PERDA MÊS <mês> são dinâmicas: todas numéricas.
+const TIPOS_INAD_BASE = {
+  data_baixa: 'data', loja: 'texto', cod_sap: 'texto', titulo: 'texto', cod: 'texto',
+  cliente: 'texto', uf: 'texto', consultor: 'texto', regional: 'texto',
+  emissao: 'data', vencimento: 'data', valor: 'num', df_da: 'texto', empenho: 'texto',
+  mes: 'mes', dias_atraso: 'num', perda: 'num', recuperacao: 'num',
+  perda_recuperacao: 'num', data_pagamento: 'data',
+}
+function tiposColunasInad(mesesPerda) {
+  const t = { ...TIPOS_INAD_BASE }
+  for (const col of Object.keys(mesesPerda || {})) t[col] = 'num'
+  return t
+}
+
 // Mapeamento dos KPIs para os filtros correspondentes.
 // Os cards de mês (Perda (Setembro), Perda (Outubro)...) são gerados a
 // partir de `meses_perda` vindo do backend — só aparecem os meses que o
@@ -1083,7 +1129,6 @@ function VisaoInadimplencia({ mostrarMsg }) {
   // array — com "Selecionar todos" eram milhões de comparações por render) e
   // render em lotes (antes as ~4.250 linhas iam de uma vez para o DOM).
   const selSet = useMemo(() => new Set(selecionados), [selecionados])
-  const lote = useRenderEmLotes(rows)
   const fileRef = useRef(null)
 
   // Filtros específicos da Inadimplência
@@ -1108,6 +1153,9 @@ function VisaoInadimplencia({ mostrarMsg }) {
   const kpis = useMemo(() => montarKpis(mesesPerda), [mesesPerda])
   const chips = useMemo(() => montarChips(mesesPerda), [mesesPerda])
   const colunasInad = useMemo(() => montarColunasInad(mesesPerda), [mesesPerda])
+  const tiposInad = useMemo(() => tiposColunasInad(mesesPerda), [mesesPerda])
+  const { ordenadas: rowsOrd, ordem, alternar } = useOrdenacao(rows, tiposInad, 'titulos_inad_ordem')
+  const lote = useRenderEmLotes(rowsOrd)
 
   // Carrega valores distintos para os comboboxes
   useEffect(() => {
@@ -1203,7 +1251,7 @@ function VisaoInadimplencia({ mostrarMsg }) {
 
   async function gerarEmailInad() {
     if (!selecionados.length) { mostrarMsg('Selecione ao menos um item.'); return }
-    const itemsSel = rows.filter(r => selecionados.includes(r.cliente + r.titulo))
+    const itemsSel = rowsOrd.filter(r => selSet.has(r.cliente + r.titulo))
     try {
       const r = await api.post('/titulos/email-template-inad', { rows: itemsSel })
       const dados = r.data
@@ -1214,7 +1262,7 @@ function VisaoInadimplencia({ mostrarMsg }) {
 
   async function enviarEmailOutlookInad() {
     if (!selecionados.length) { mostrarMsg('Selecione ao menos um item.'); return }
-    const itemsSel = rows.filter(r => selecionados.includes(r.cliente + r.titulo))
+    const itemsSel = rowsOrd.filter(r => selSet.has(r.cliente + r.titulo))
     try {
       const ndocs = itemsSel.map(i => i.ndoc_vinculado).filter(Boolean)
       if (!ndocs.length) { mostrarMsg('Nenhum título vinculado encontrado.'); return }
@@ -1343,7 +1391,7 @@ function VisaoInadimplencia({ mostrarMsg }) {
         <>
           <div className="flex items-center gap-4 text-xs text-gray-500">
             <span className="font-medium">{rows.length} registro(s)</span>
-            <button onClick={() => setSelecionados(rows.map(r => r.cliente + r.titulo))} className="hover:text-brand-600 underline">Selecionar todos</button>
+            <button onClick={() => setSelecionados(rowsOrd.map(r => r.cliente + r.titulo))} className="hover:text-brand-600 underline">Selecionar todos</button>
             {selecionados.length > 0 && <button onClick={() => setSelecionados([])} className="hover:text-red-600 underline">Limpar</button>}
             {selecionados.length > 0 && <span className="font-medium text-brand-600">{selecionados.length} selecionado(s)</span>}
           </div>
@@ -1352,14 +1400,15 @@ function VisaoInadimplencia({ mostrarMsg }) {
               <thead className="bg-gray-50 border-b sticky top-0 z-10">
                 <tr>
                   <th className="px-4 py-3 w-10">
-                    <input type="checkbox" onChange={e => setSelecionados(e.target.checked ? rows.map(r => r.cliente + r.titulo) : [])}
+                    <input type="checkbox" onChange={e => setSelecionados(e.target.checked ? rowsOrd.map(r => r.cliente + r.titulo) : [])}
                       className="w-4 h-4 accent-brand-600 cursor-pointer" />
                   </th>
                   <th className="px-4 py-3 text-center font-medium text-gray-600 whitespace-nowrap text-[11px] uppercase tracking-wider w-12">OBS</th>
                   {colunasInad.map(c => (
-                    <th key={c.key} className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap text-[11px] uppercase tracking-wider">
+                    <ThOrdenavel key={c.key} col={c.key} ordem={ordem} onOrdenar={alternar}
+                      className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap text-[11px] uppercase tracking-wider">
                       {c.label}
-                    </th>
+                    </ThOrdenavel>
                   ))}
                 </tr>
               </thead>
@@ -1416,7 +1465,7 @@ function VisaoInadimplencia({ mostrarMsg }) {
       )}
       {notifOpen && (
         <NotificacaoModal
-          rows={rows.filter(r => selecionados.includes(r.cliente + r.titulo))}
+          rows={rowsOrd.filter(r => selSet.has(r.cliente + r.titulo))}
           onClose={() => setNotifOpen(false)}
           mostrarMsg={mostrarMsg}
         />
@@ -1456,6 +1505,19 @@ function BadgePrazo({ dias, zona }) {
   return <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${cls}`}>{n} dias</span>
 }
 
+// Cabeçalho da tabela de risco: [rótulo, campo da linha] — o campo é o que ordena.
+const COLUNAS_RISCO = [
+  ['Prazo', 'dias_para_perda'], ['Situação', 'zona_label'], ['Título', 'titulo'],
+  ['Cliente', 'cliente'], ['UF', 'uf'], ['Consultor', 'consultor'],
+  ['Vencimento', 'vencimento'], ['Atraso', 'dias_atraso_calc'], ['Valor', 'valor'],
+  ['DATA DA BAIXA', 'data_baixa'], ['Empenho', 'empenho'],
+]
+const TIPOS_RISCO = {
+  dias_para_perda: 'num', zona_label: 'texto', titulo: 'texto', cliente: 'texto',
+  uf: 'texto', consultor: 'texto', vencimento: 'data', dias_atraso_calc: 'num',
+  valor: 'num', data_baixa: 'data', empenho: 'texto',
+}
+
 function VisaoRisco({ mostrarMsg }) {
   const { consultor: consultorSalvo } = useConsultor()
   const [rows, setRows] = useState([])
@@ -1472,7 +1534,8 @@ function VisaoRisco({ mostrarMsg }) {
   // array — com "Selecionar todos" eram milhões de comparações por render) e
   // render em lotes (antes as ~4.250 linhas iam de uma vez para o DOM).
   const selSet = useMemo(() => new Set(selecionados), [selecionados])
-  const lote = useRenderEmLotes(rows)
+  const { ordenadas: rowsOrd, ordem, alternar } = useOrdenacao(rows, TIPOS_RISCO, 'titulos_risco_ordem')
+  const lote = useRenderEmLotes(rowsOrd)
   const [obsInadRow, setObsInadRow] = useState(null)
   const [obsCache, setObsCache] = useState({})
   const [notifOpen, setNotifOpen] = useState(false)
@@ -1527,7 +1590,7 @@ function VisaoRisco({ mostrarMsg }) {
   }
 
   async function gerarEmailRisco() {
-    const sel = rows.filter(r => selecionados.includes(r.cod_sap + r.titulo))
+    const sel = rowsOrd.filter(r => selSet.has(r.cod_sap + r.titulo))
     if (!sel.length) return mostrarMsg('Selecione ao menos um título.')
     try {
       const r = await api.post('/titulos/email-template-inad', { rows: sel })
@@ -1631,7 +1694,7 @@ function VisaoRisco({ mostrarMsg }) {
         <>
           <div className="flex items-center gap-4 text-xs text-gray-500">
             <span className="font-medium">{rows.length} título(s)</span>
-            <button onClick={() => setSelecionados(rows.map(r => r.cod_sap + r.titulo))} className="hover:text-brand-600 underline">Selecionar todos</button>
+            <button onClick={() => setSelecionados(rowsOrd.map(r => r.cod_sap + r.titulo))} className="hover:text-brand-600 underline">Selecionar todos</button>
             {selecionados.length > 0 && <button onClick={() => setSelecionados([])} className="hover:text-red-600 underline">Limpar</button>}
           </div>
           <div className="bg-white rounded-xl shadow-sm overflow-x-auto overflow-y-auto" style={{ maxHeight: 'calc(100vh - 420px)' }}>
@@ -1640,8 +1703,9 @@ function VisaoRisco({ mostrarMsg }) {
                 <tr>
                   <th className="px-4 py-3 w-10"></th>
                   <th className="px-4 py-3 text-center font-medium text-gray-600 text-[11px] uppercase tracking-wider w-12">OBS</th>
-                  {['Prazo', 'Situação', 'Título', 'Cliente', 'UF', 'Consultor', 'Vencimento', 'Atraso', 'Valor', 'DATA DA BAIXA', 'Empenho'].map(h => (
-                    <th key={h} className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap text-[11px] uppercase tracking-wider">{h}</th>
+                  {COLUNAS_RISCO.map(([h, col]) => (
+                    <ThOrdenavel key={h} col={col} ordem={ordem} onOrdenar={alternar}
+                      className="px-4 py-3 text-left font-medium text-gray-600 whitespace-nowrap text-[11px] uppercase tracking-wider">{h}</ThOrdenavel>
                   ))}
                 </tr>
               </thead>
@@ -1695,7 +1759,7 @@ function VisaoRisco({ mostrarMsg }) {
       )}
       {notifOpen && (
         <NotificacaoModal
-          rows={rows.filter(r => selecionados.includes(r.cod_sap + r.titulo))}
+          rows={rowsOrd.filter(r => selSet.has(r.cod_sap + r.titulo))}
           onClose={() => setNotifOpen(false)}
           mostrarMsg={mostrarMsg}
         />

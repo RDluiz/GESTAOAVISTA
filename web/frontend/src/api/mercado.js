@@ -17,3 +17,5 @@ export const getMercadoLicitacoes = (params = {}) => api.get('/mercado/licitacoe
 export const getLicitacoesDoContrato = (params = {}) => api.get('/mercado/licitacoes/contrato', { params, timeout: 60000 }).then(r => r.data)
 export const coletarLicitacoes = (pedido) => api.post('/mercado/coletar-licitacoes', pedido).then(r => r.data)
 export const apagarCorrecaoItemPlano = (params) => api.delete('/mercado/plano-item-correcao', { params }).then(r => r.data)
+// 18/11/2026: situação do estoque da SES-RS nos municípios (só para quem vê o RS)
+export const getEstoqueRS = (principio_ativo) => api.get('/mercado/estoque-rs', { params: { principio_ativo } }).then(r => r.data)

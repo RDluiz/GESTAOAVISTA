@@ -565,3 +565,44 @@ def test_filtro_produto_nao_se_aplica_onde_nao_ha_produto(monkeypatch):
     f = R._filtro({"role": "admin"}, V_PROD, produto="keytruda")
     tit = pd.DataFrame([{"uf": "CE", "cliente": "SESA"}])
     assert len(f(tit, "uf", "cliente", None)) == 1
+
+
+# ── molécula do item: acento e valor lixo (25/11/2026) ──────────────────────
+# Medido no dados.db: 469 itens ativos do checklist sem molécula; 303 eram
+# estes dois defeitos (Spiriva, Lokelma, Ozurdex, Trisenox…). Sem molécula, o
+# item some do cruzamento com o PNCP e da aba Moléculas.
+
+@pytest.mark.parametrize("texto,esperado", [
+    ("TIOTRÓPIO, BROM DE", {"TIOTROPIO"}),               # antes: vazio
+    ("ACETILCISTEÍNA", {"ACETILCISTEINA"}),              # antes: "ACETILCISTE"
+    ("Adalimumabe", {"ADALIMUMABE"}),                    # antes: vazio (minúscula)
+    ("PEMBROLIZUMABE", {"PEMBROLIZUMABE"}),
+    ("1", set()), ("MAT MED", set()),
+])
+def test_moleculas_normaliza_acento_e_caixa(texto, esperado):
+    assert set(NC._moleculas(texto)) == esperado
+
+
+def test_valor_lixo_da_proposta_nao_apaga_a_molecula_do_contrato(db):
+    # OZURDEX (item 3725): DEXAMETASONA no contrato, "1" na proposta — a proposta vencia
+    _exec(db,
+          "CREATE TABLE contratos (item TEXT, principio_ativo TEXT)",
+          ("INSERT INTO contratos VALUES (?,?)", [("3725", "DEXAMETASONA")]),
+          "CREATE TABLE kpi_proposta (id_item_norm TEXT, principio_ativo TEXT)",
+          ("INSERT INTO kpi_proposta VALUES (?,?)", [("3725", "1"), ("1287", "PEMBROLIZUMABE")]))
+    c = sqlite3.connect(db.p)
+    try:
+        m = KP._mapa_origem(c)
+    finally:
+        c.close()
+    assert m == {"3725": "DEXAMETASONA", "1287": "PEMBROLIZUMABE"}
+
+
+def test_cruzamento_usa_a_molecula_acentuada_e_ignora_lixo():
+    mapa = pd.DataFrame([{"i": "77", "pa": "TIOTRÓPIO, BROM DE"},
+                         {"i": "3725", "pa": "DEXAMETASONA"}, {"i": "3725", "pa": "1"}])
+    cl = [_k(id_item_norm="77"), _k(codigo="200", id_item_norm="3725", data_abertura="2026-06-01")]
+    out = NC.calcular(pd.DataFrame([_pncp(pa="TIOTROPIO"),
+                                    _pncp(nc="NC2", pa="DEXAMETASONA", enc="2026-06-03")]),
+                      pd.DataFrame(cl), mapa, VIN, hoje="2026-10-26")
+    assert dict(zip(out.numero_controle, out.classe)) == {"NC1": "captado", "NC2": "captado"}

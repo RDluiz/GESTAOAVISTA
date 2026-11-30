@@ -21,8 +21,15 @@ com os 450 PDMs, desde 2025: estadual 6.724 registros (17 s), municipal 12.610
 (36 s), federal ~10 mil. Mais de ~1.000 consultas seguidas em ~1 minuto dão
 HTTP 429: as consultas seguem um ritmo fixo (INTERVALO) e o 429 espera e tenta.
 
-Uma varredura serve o Brasil inteiro e roda no máximo uma vez por dia, no
-primeiro clique de "Atualizar vencedores e preços" de qualquer estado.
+Uma varredura serve o Brasil inteiro. ALTERADO em 23/11/2026 (decisão do Luiz):
+roda no máximo a cada DIAS_ENTRE_VARREDURAS dias (≈ 2 vezes por semana), como
+etapa própria da rotina de vencedores — antes rodava 1×/dia DENTRO da coleta de
+cada estado: se não terminava (falha ou sistema reiniciado no meio), recomeçava
+do zero no estado seguinte, até 26 vezes no dia. A API não filtra por data, por
+isso cada varredura relê tudo desde 2025.
+Progresso guardado (23/11/2026): cada consulta que responde vai para
+dp_pp_progresso (zlib) em lotes de LOTE_PROGRESSO; sistema reiniciado no meio
+continua de onde parou, não da consulta 1. Limpo quando a varredura termina.
 Silêncio da fonte: PDM que falha deixa TODOS os estados incompletos (com o nome
 do PDM no detalhe) e a varredura não é marcada como feita.
 A mesma compra lida também pelo caminho por órgão é fundida (fica a linha do
@@ -30,11 +37,13 @@ A mesma compra lida também pelo caminho por órgão é fundida (fica a linha do
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 
 from . import br_compras
 from .comum import ErroFonte, cnpj14
@@ -57,6 +66,11 @@ INTERVALO = 0.125
 ESPERA_429 = 20.0
 TENTATIVAS_429 = 6
 PAUSA_SEGUNDA_CHANCE = 60.0
+#: Decisão do Luiz (23/11/2026): 2 vezes por semana. Conta da última varredura COMPLETA.
+DIAS_ENTRE_VARREDURAS = 3
+#: Consultas guardadas valem por N dias (restart no dia seguinte ainda aproveita).
+VALIDADE_PROGRESSO_DIAS = 2
+LOTE_PROGRESSO = 25
 #: Códigos de modalidade do SIASG.
 MODALIDADES = {"1": "Convite", "2": "Tomada de preços", "3": "Concorrência", "5": "Pregão",
                "6": "Dispensa", "7": "Inexigibilidade"}
@@ -72,6 +86,69 @@ def pdms_da_carteira(conn) -> dict[str, str]:
         if nome and cruzamento._mols_no_texto(nome, indice):
             out[str(cod)] = nome
     return out
+
+
+def proxima_varredura(ultima: str) -> date | None:
+    """Data a partir da qual a varredura volta a rodar. None = nunca rodou completa."""
+    try:
+        return date.fromisoformat(str(ultima)[:10]) + timedelta(days=DIAS_ENTRE_VARREDURAS)
+    except ValueError:
+        return None
+
+
+def pendente(db, hoje: date) -> bool:
+    prox = proxima_varredura(db.get_meta(META_DIA, "") or "")
+    return prox is None or hoje >= prox
+
+
+def chave_tarefa(cod: str, esfera: str) -> str:
+    return f"{cod}|{esfera}"
+
+
+def _tabela_progresso(conn) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS dp_pp_progresso (tarefa TEXT PRIMARY KEY, dia TEXT, linhas BLOB)")
+
+
+def progresso_guardado(db, hoje: date) -> dict:
+    """{tarefa: registros} das consultas já respondidas nos últimos dias; o vencido sai."""
+    corte = (hoje - timedelta(days=VALIDADE_PROGRESSO_DIAS)).isoformat()
+    conn = db.get_connection()
+    try:
+        with conn:
+            _tabela_progresso(conn)
+            conn.execute("DELETE FROM dp_pp_progresso WHERE dia < ?", (corte,))
+        out = {}
+        for tarefa, blob in conn.execute("SELECT tarefa, linhas FROM dp_pp_progresso"):
+            try:
+                out[tarefa] = json.loads(zlib.decompress(blob).decode("utf-8"))
+            except (zlib.error, ValueError, TypeError):
+                continue          # linha estragada: a consulta é refeita
+        return out
+    finally:
+        conn.close()
+
+
+def guardar_progresso(db, lote: list, hoje: date) -> None:
+    conn = db.get_connection()
+    try:
+        with conn:
+            _tabela_progresso(conn)
+            conn.executemany(
+                "INSERT OR REPLACE INTO dp_pp_progresso (tarefa, dia, linhas) VALUES (?,?,?)",
+                [(t, hoje.isoformat(), zlib.compress(json.dumps(l, ensure_ascii=False).encode("utf-8")))
+                 for t, l in lote])
+    finally:
+        conn.close()
+
+
+def limpar_progresso(db) -> None:
+    conn = db.get_connection()
+    try:
+        with conn:
+            _tabela_progresso(conn)
+            conn.execute("DELETE FROM dp_pp_progresso")
+    finally:
+        conn.close()
 
 
 class _Ritmo:
@@ -170,42 +247,79 @@ def item_pp(x: dict) -> dict | None:
     }
 
 
-def coletar(sessao, pdms: dict, ufs, hoje: date | None = None, inicio: str = "2025-01-01", progresso=None):
-    """(itens, relatórios por UF e ano). Itens de 2025+ com vencedor."""
+def coletar(sessao, pdms: dict, ufs, hoje: date | None = None, inicio: str = "2025-01-01", progresso=None,
+            feitas: dict | None = None, guardar=None):
+    """(itens, relatórios por UF e ano). Itens de 2025+ com vencedor.
+    `feitas`: {tarefa: registros} já respondidas (não são consultadas de novo).
+    `guardar(lote)`: recebe [(tarefa, registros)] das que responderam, em lotes."""
     hoje = hoje or date.today()
     avisar = progresso or (lambda _t: None)
     br_compras._preparar(sessao)
     anos = list(range(int(inicio[:4]), hoje.year + 1))
     rels = {(uf, a): {"uf": uf, "fonte": FONTE, "ano": a, "completo": True, "lidos": 0, "declarados": 0,
                       "gravados": 0, "detalhe": []} for uf in ufs for a in anos}
-    feitos = {"n": 0}
     ritmo = _Ritmo(INTERVALO)
     tarefas = [(cod, nome, e) for e in ESFERAS for cod, nome in sorted(pdms.items())]
+    feitas = feitas or {}
+    saidas = {i: (f"{n} ({NOMES_ESFERA[e].lower()})", feitas[chave_tarefa(c, e)], None)
+              for i, (c, n, e) in enumerate(tarefas) if chave_tarefa(c, e) in feitas}
+    a_fazer = [i for i in range(len(tarefas)) if i not in saidas]
+    total, inicio_sessao, t0 = len(tarefas), len(saidas), time.monotonic()
+    feitos = {"n": len(saidas)}
+    trava_contagem = threading.Lock()
+    if saidas:
+        avisar(f"vencedores por molécula (Brasil) · continua de {len(saidas)} de {total}")
 
-    def rodar(t):
-        cod, nome, esfera = t
+    def rodar(i):
+        cod, nome, esfera = tarefas[i]
         try:
             linhas = _paginas(sessao, cod, esfera, ritmo)
             erro = None
         except ErroFonte as e:
             logger.warning("%s", e)
             linhas, erro = [], e
-        feitos["n"] += 1
-        if feitos["n"] % 25 == 0 or feitos["n"] == len(tarefas):
-            avisar(f"busca por molécula (Brasil, {NOMES_ESFERA[esfera].lower()}) · {feitos['n']} de {len(tarefas)}")
+        with trava_contagem:
+            feitos["n"] += 1
+            n = feitos["n"]
+        if n % 25 == 0 or n == total:
+            nesta = n - inicio_sessao
+            falta = (time.monotonic() - t0) / nesta * (total - n) / 60 if nesta else 0
+            avisar(f"vencedores por molécula (Brasil) · {n} de {total}"
+                   + (f" · falta ~{max(1, round(falta))} min" if n < total else ""))
         return f"{nome} ({NOMES_ESFERA[esfera].lower()})", linhas, erro
 
+    lote = []
+
+    def descarregar(tudo=False):
+        if guardar and lote and (tudo or len(lote) >= LOTE_PROGRESSO):
+            try:
+                guardar(list(lote))
+            except Exception:  # noqa: BLE001 — guardar progresso nunca derruba a varredura
+                logger.exception("Busca por molécula: progresso não guardado")
+            lote.clear()
+
     with ThreadPoolExecutor(max_workers=PARALELO) as ex:
-        saidas = list(ex.map(rodar, tarefas))
+        for i, saida in zip(a_fazer, ex.map(rodar, a_fazer)):
+            saidas[i] = saida
+            if saida[2] is None:
+                cod, _n, e = tarefas[i]
+                lote.append((chave_tarefa(cod, e), saida[1]))
+                descarregar()
+    descarregar(tudo=True)
     # 2ª chance para quem falhou (08/11/2026: 1 de 1.350 caiu no limite de
     # requisições e deixou os 27 estados incompletos). Uma pausa e tenta de novo,
     # uma por vez — o limite da API é por volume.
-    refazer = [i for i, (_n, _l, e) in enumerate(saidas) if e is not None]
+    refazer = sorted(i for i, (_n, _l, e) in saidas.items() if e is not None)
     if refazer:
-        avisar(f"busca por molécula · tentando de novo {len(refazer)} consulta(s) que falharam")
+        avisar(f"vencedores por molécula (Brasil) · tentando de novo {len(refazer)} consulta(s) que falharam")
         time.sleep(PAUSA_SEGUNDA_CHANCE)
         for i in refazer:
-            saidas[i] = rodar(tarefas[i])
+            saidas[i] = rodar(i)
+            if saidas[i][2] is None:
+                cod, _n, e = tarefas[i]
+                lote.append((chave_tarefa(cod, e), saidas[i][1]))
+        descarregar(tudo=True)
+    saidas = [saidas[i] for i in range(len(tarefas))]
     falhas, itens = [], []
     for nome, linhas, erro in saidas:
         if erro is not None:

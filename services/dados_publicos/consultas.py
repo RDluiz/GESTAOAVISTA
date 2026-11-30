@@ -463,13 +463,36 @@ def painel(db, filtros: dict | None = None, limite: int = 30, resumo_apenas: boo
             "moleculas": moleculas, "avisos": avisos, "rescindidos": rescindidos, "rateio": rateio}
 
 
-def compras(db, filtros: dict | None = None, pagina: int = 1, por_pagina: int = 50) -> dict:
+def _filtrar_busca(df: pd.DataFrame, busca: str) -> pd.DataFrame:
+    """Busca livre da lista de compras (23/11/2026, pedido do Luiz).
+
+    Procura em empresa (nome e raiz do CNPJ), moléculas, marca e DESCRIÇÃO,
+    sem acento e sem caixa. Cada palavra digitada precisa aparecer em algum
+    desses campos ("dipirona sodica" acha "DIPIRONA, FRASCO ... SODICA"). A
+    descrição entra de propósito: várias compras chegam com a coluna de
+    molécula vazia (ex.: DEFERIPRONA, fora da carteira) e só a descrição diz
+    o que foi comprado. Vale só para a lista; o painel não usa.
+    """
+    palavras = norm(busca).split()
+    if not palavras or df.empty:
+        return df
+    texto = (df["fornecedor_nome"].fillna("") + " " + df["fornecedor_raiz"].fillna("") + " "
+             + df["fornecedor_cnpj"].fillna("").astype(str) + " " + df["moleculas"].fillna("") + " "
+             + df["marca"].fillna("") + " " + df["descricao"].fillna("")).map(norm)
+    manter = pd.Series(True, index=df.index)
+    for p in palavras:
+        manter &= texto.str.contains(p, regex=False)
+    return df[manter]
+
+
+def compras(db, filtros: dict | None = None, pagina: int = 1, por_pagina: int = 50, busca: str = "") -> dict:
     f = normalizar_filtros(filtros)
     cat = _catalogo(db)
     base = _carregar(db, f)
     if base.empty:
         return {"total": 0, "pagina": 1, "linhas": []}
     df, _ = _filtrar_moleculas(base, f, cat)
+    df = _filtrar_busca(df, busca)
     df = df.sort_values(["data", "valor"], ascending=[False, False])
     total = len(df)
     pagina = max(1, int(pagina))
@@ -639,6 +662,39 @@ def _sigla(cnpj: str) -> str:
     return next((o["sigla"] for o in ORGAOS if o["cnpj"] == cnpj), "")
 
 
+def _orgaos_sem_plano(planos_todos: pd.DataFrame, ufs: list) -> list:
+    """Órgãos consultados que NÃO entram em "Planos coletados" (23/11/2026, pedido
+    do Luiz: "se o órgão não aparece, como vou saber que foi olhado?").
+
+    - sem_plano: a leitura terminou e o órgão não tem plano publicado no ano;
+    - nunca_lido: está na lista de órgãos (`coleta.orgaos_pca`) e ainda não
+      tem linha em dp_pca_planos para o ano.
+    Silêncio da fonte: um órgão que falhou na leitura (existe=0, completo=0)
+    NÃO vira "sem plano" — sai como leitura_incompleta.
+    """
+    from .coleta import orgaos_pca
+    lidos = {}
+    if not planos_todos.empty:
+        for _, p in planos_todos.iterrows():
+            lidos[p["cnpj"]] = p
+    out = []
+    for o in orgaos_pca():
+        if ufs and o["uf"] not in ufs:
+            continue
+        p = lidos.get(o["cnpj"])
+        if p is not None and int(p["existe"] or 0) == 1:
+            continue  # já aparece em "planos"
+        if p is None:
+            situacao, lido_em = "nunca_lido", ""
+        else:
+            situacao = "sem_plano" if int(p["completo"] or 0) == 1 else "leitura_incompleta"
+            lido_em = p["coletado_em"] or ""
+        out.append({"cnpj": o["cnpj"], "uf": o["uf"], "sigla": o["sigla"],
+                    "orgao": (p["orgao"] if p is not None else "") or "",
+                    "situacao": situacao, "coletado_em": lido_em})
+    return sorted(out, key=lambda x: (x["uf"], x["sigla"]))
+
+
 def plano(db, filtros: dict | None = None, limite_itens: int = 500) -> dict:
     """O que os órgãos planejam comprar no ano, das moléculas pedidas.
 
@@ -661,8 +717,9 @@ def plano(db, filtros: dict | None = None, limite_itens: int = 500) -> dict:
     finally:
         conn.close()
 
+    sem_plano = _orgaos_sem_plano(planos, f["uf"])
     vazio = {"filtros": f, "planos": [], "resumo": {}, "moleculas": [], "serie": [], "itens": [],
-             "total_itens": 0, "avisos": [], "ufs": []}
+             "total_itens": 0, "avisos": [], "ufs": [], "orgaos_sem_plano": sem_plano}
     if planos.empty:
         return vazio
     planos = planos[planos["existe"] == 1]
@@ -726,7 +783,9 @@ def plano(db, filtros: dict | None = None, limite_itens: int = 500) -> dict:
     gen_val = (generico.groupby("cnpj")["valor_total"].sum()
                if not generico.empty else pd.Series(dtype=float))
     lista_planos = []
-    for _, p in planos.sort_values("valor_medicamento", ascending=False).iterrows():
+    # 23/11/2026: ordem por UF (e, dentro dela, pelo valor de medicamento) —
+    # o Luiz procura o órgão pelo estado.
+    for _, p in planos.sort_values(["uf", "valor_medicamento"], ascending=[True, False]).iterrows():
         s = float(soma.get(p["cnpj"], 0))
         m = float(maior.get(p["cnpj"], 0))
         g = float(gen_val.get(p["cnpj"], 0))
@@ -903,4 +962,4 @@ def plano(db, filtros: dict | None = None, limite_itens: int = 500) -> dict:
                "data_desejada": r["data_desejada"]} for _, r in ordem.head(limite_itens).iterrows()]
     return {"filtros": f, "planos": lista_planos, "resumo": resumo, "moleculas": moleculas[:200],
             "serie": serie, "itens": linhas, "total_itens": int(len(itens_vis)),
-            "avisos": avisos, "ufs": ufs_disp}
+            "avisos": avisos, "ufs": ufs_disp, "orgaos_sem_plano": sem_plano}

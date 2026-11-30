@@ -2147,6 +2147,19 @@ class TitulosService:
         if df.empty:
             return {"erro": "Títulos não encontrados."}
 
+        # ORDEM DA TELA (23/11/2026): o IN (...) do SQLite devolve na ordem do
+        # banco, não na da lista — o rascunho do Outlook saía embaralhado
+        # mesmo com a tabela ordenada por valor/data. Agora segue `ndocs`,
+        # que a tela manda na ordem em que o Luiz classificou.
+        if "ndoc" in df.columns:
+            posicao = {str(n): i for i, n in enumerate(ndocs)}
+            df = (
+                df.assign(_ordem=df["ndoc"].astype(str).map(posicao))
+                .sort_values("_ordem", kind="stable", na_position="last")
+                .drop(columns="_ordem")
+                .reset_index(drop=True)
+            )
+
         # Agrupa por cliente/nome
         nome_cliente = df["nome"].iloc[0] if "nome" in df.columns else "Cliente"
         representante = df["representante"].iloc[0] if "representante" in df.columns else ""

@@ -50,7 +50,7 @@ logger = logging.getLogger("oncoprod.kpi")
 #: recalcula na hora, sem esperar o dia virar (em 26/10/2026 o de-para de
 #: produtos entrou às 11:48 e os não captados do dia, feitos às 11:22, só
 #: seriam refeitos no dia seguinte).
-VERSAO_REGRA = "2026-10-26c"
+VERSAO_REGRA = "2026-11-25"   # _moleculas normaliza acento; princípio ativo sem molécula não sobrescreve
 _META_VERSAO = "kpi_versao_nao_captados"
 
 
@@ -100,9 +100,17 @@ def _tokens(s) -> frozenset:
 
 
 def _moleculas(texto) -> frozenset:
+    """Bases da molécula ("A|B" → {A, B}).
+
+    CORRIGIDO em 25/11/2026: o texto ia CRU para `base_lista`, que espera
+    maiúsculas sem acento (`MN.norm`). Acento cortava a palavra — "TIOTRÓPIO,
+    BROM DE" virava vazio (92 itens de Spiriva sem molécula), "ACETILCISTEÍNA"
+    virava "ACETILCISTE" — e minúscula ("Adalimumabe") sumia. Medido: 303 dos
+    469 itens do checklist sem molécula eram isso.
+    """
     out = set()
     for parte in str(texto or "").split("|"):
-        b = " ".join(MN.base_lista(parte))
+        b = " ".join(MN.base_lista(MN.norm(parte)))
         if b:
             out.add(b)
     return frozenset(out)
@@ -210,6 +218,10 @@ def calcular(pncp, cl, mapa, vin, hoje: str | None = None) -> pd.DataFrame:
 
     # ── checklist no nível do edital ──
     mapa = mapa.dropna().copy()
+    # 25/11/2026: princípio ativo que não vira molécula ("1", "MAT MED", "kit")
+    # não pode sobrescrever o bom — o OZURDEX (item 3725) é DEXAMETASONA no
+    # contrato e "1" numa linha da proposta, que vencia (keep="last").
+    mapa = mapa[mapa.pa.map(lambda p: bool(_moleculas(p)))]
     mapa["i"] = mapa.i.astype(str).str.strip().map(lambda s: s if s.startswith("N:") else s.lstrip("0"))
     pa_do_item = mapa.drop_duplicates("i", keep="last").set_index("i").pa.to_dict()
     cl = cl.copy()

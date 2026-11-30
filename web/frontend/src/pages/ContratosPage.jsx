@@ -7,7 +7,7 @@ import { useConsultor } from '../hooks/useConsultor'
 import { usePersistedState } from '../hooks/usePersistedState'
 import { norm, matchStr, normalizarRows, encontrarColuna } from '../utils/search'
 import { RefreshCw, AlertTriangle, X, FileText, Package, DollarSign, TrendingUp, CheckSquare, Upload, Clock, Radar, ExternalLink, ShieldAlert, Bell, ClipboardList, CalendarClock, Zap, Compass } from 'lucide-react'
-import { parseBRL, fmtBRL, fmtBRLM, toDate, hojeMeiaNoite } from '../utils/format'
+import { parseBRL, fmtBRL, fmtBRLM, toDate, hojeMeiaNoite, hojeISO } from '../utils/format'
 import { useImportDate } from '../hooks/useImportDate'
 // As seis abas do PNCP entravam no MESMO chunk da página de Contratos: 548 KB
 // baixados por quem só queria ver a tabela de contratos, incluindo a SheetJS
@@ -24,6 +24,7 @@ import { getFlagsPncp, getFlagDetalhePncp, contarNovidades } from '../api/pncp'
 import { flagDaLinha, celulaPncp, corPncp, olhoPncp, fmtDataPncp, diasAte, PNCP_STATUS, PNCP_CHIPS } from '../utils/pncp'
 import { varrerItemPncp, varrerParesPncp, getStatusVarredura } from '../api/pncp'
 import { getLicitacoesDoContrato } from '../api/mercado'
+import EstoqueRS from '../components/EstoqueRS'
 import { useRegrasOrgao } from '../hooks/useRegrasOrgao'
 import { textoRegra } from '../utils/regras'
 
@@ -425,6 +426,10 @@ function ComprasNoEstado({ contrato }) {
               <td className="py-1 pr-3">
                 {it.orgao}
                 {it.esfera && it.esfera !== 'E' ? <span className="text-gray-400"> · {ESFERA_ROTULO[it.esfera] || it.esfera}</span> : null}
+                {it.vigencia_fim ? (
+                  <span className={`block ${it.vigencia_fim >= hojeISO() ? 'text-brand-700' : 'text-gray-400'}`}>
+                    {it.vigencia_fim >= hojeISO() ? 'contrato vigente até' : 'contrato encerrado em'} {fmtDataPncp(it.vigencia_fim)}
+                  </span>) : null}
               </td>
               <td className="py-1 pr-3 whitespace-nowrap font-medium">
                 {it.nosso ? '🟢 ' : '🔴 '}{it.fornecedor}
@@ -434,6 +439,10 @@ function ComprasNoEstado({ contrato }) {
               <td className="py-1 whitespace-nowrap text-right">
                 {it.preco ? fmtBRL(it.preco) : ''}
                 <span className="block text-gray-400">{it.quantidade ? `${Number(it.quantidade).toLocaleString('pt-BR')} ${it.unidade || ''}` : ''}</span>
+                {it.quantidade_consumida != null && it.quantidade ? (
+                  <span className="block text-gray-400" title="Quanto da ata já foi consumido (SES-RS)">
+                    consumido {Number(it.quantidade_consumida).toLocaleString('pt-BR')} ({Math.round(100 * it.quantidade_consumida / it.quantidade)}%)
+                  </span>) : null}
               </td>
             </tr>
           ))}
@@ -447,7 +456,7 @@ function ComprasNoEstado({ contrato }) {
       <button type="button" onClick={abrir}
         className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-600 hover:text-gray-900">
         <DollarSign size={13} /> Vencedores e preços de {pa} em {uf}
-        <span className="font-normal normal-case tracking-normal text-gray-400">— desde 2025, com marca</span>
+        <span className="font-normal normal-case tracking-normal text-gray-400">— desde 2025, com marca e contratos federais vigentes</span>
         <span aria-hidden>{aberto ? '▾' : '▸'}</span>
       </button>
       {aberto && (
@@ -469,6 +478,7 @@ function ComprasNoEstado({ contrato }) {
                 </p>
                 {dados.outros.length ? tabela(dados.outros) : <p className="text-xs text-gray-400">Nenhuma.</p>}
               </div>
+              {String(uf).toUpperCase() === 'RS' && <EstoqueRS principioAtivo={pa} />}
             </>
           )}
         </div>

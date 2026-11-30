@@ -34,12 +34,35 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.deps import get_backend, get_current_user, require_admin
+from app.deps import get_backend, get_current_user, get_user_ufs, require_admin
 from app.erro_seguro import mensagem_erro_segura
 
 logger = logging.getLogger("oncoprod.mercado")
 
 router = APIRouter(prefix="/api/mercado", tags=["mercado"])
+
+
+#: UF que não existe: consultor sem nenhuma UF da região pedida não vê nada.
+UF_NENHUMA = "ZZ"
+
+
+def restringir_ufs(uf: str, permitidas, extras: tuple = ()) -> str:
+    """UFs pedidas ∩ região de quem está logado (decisão do Luiz, 18/11/2026:
+    a COLETA é nacional; a TELA mostra a região do consultor).
+
+    permitidas=None (admin/supervisor) → devolve o pedido como veio. Pedido vazio
+    (= "todas") vira a região inteira do consultor. `extras` entram sempre
+    (ex.: "BR", o plano nacional do Ministério da Saúde)."""
+    if permitidas is None:
+        return uf
+    regiao = {u.strip().upper() for u in permitidas if u and u.strip()} | set(extras)
+    pedidas = [u.strip().upper() for u in str(uf or "").split(",") if u.strip()]
+    lista = [u for u in pedidas if u in regiao] if pedidas else sorted(regiao)
+    return ",".join(lista) or UF_NENHUMA
+
+
+def _uf(uf, current_user, extras: tuple = ()) -> str:
+    return restringir_ufs(uf, get_user_ufs(current_user), extras)
 
 
 def _filtros(uf, data_ini, data_fim, molecula, laboratorio, marca, fornecedor, so_carteira) -> dict:
@@ -67,7 +90,7 @@ async def painel(
     current_user: dict = Depends(get_current_user), backend=Depends(get_backend),
 ):
     from services.dados_publicos import consultas
-    f = _filtros(uf, data_ini, data_fim, molecula, laboratorio, marca, fornecedor, so_carteira)
+    f = _filtros(_uf(uf, current_user), data_ini, data_fim, molecula, laboratorio, marca, fornecedor, so_carteira)
     try:
         return await run_in_threadpool(consultas.painel, backend.db, f, limite, resumo_apenas)
     except Exception as e:
@@ -81,12 +104,13 @@ async def compras(
     molecula: str = Query(""), laboratorio: str = Query(""), marca: str = Query(""),
     fornecedor: str = Query(""), so_carteira: bool = Query(False),
     pagina: int = Query(1, ge=1), por_pagina: int = Query(50, ge=10, le=500),
+    busca: str = Query("", max_length=200),  # 23/11/2026: busca livre só da lista (molécula, empresa, marca, descrição)
     current_user: dict = Depends(get_current_user), backend=Depends(get_backend),
 ):
     from services.dados_publicos import consultas
-    f = _filtros(uf, data_ini, data_fim, molecula, laboratorio, marca, fornecedor, so_carteira)
+    f = _filtros(_uf(uf, current_user), data_ini, data_fim, molecula, laboratorio, marca, fornecedor, so_carteira)
     try:
-        return await run_in_threadpool(consultas.compras, backend.db, f, pagina, por_pagina)
+        return await run_in_threadpool(consultas.compras, backend.db, f, pagina, por_pagina, busca)
     except Exception as e:
         logger.exception("Erro em /mercado/compras")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
@@ -101,8 +125,8 @@ async def plano(
     current_user: dict = Depends(get_current_user), backend=Depends(get_backend),
 ):
     from services.dados_publicos import consultas
-    f = {"uf": uf, "ano": ano, "data_ini": data_ini, "data_fim": data_fim, "molecula": molecula,
-         "laboratorio": laboratorio, "busca": busca, "so_carteira": so_carteira,
+    f = {"uf": _uf(uf, current_user, ("BR",)), "ano": ano, "data_ini": data_ini, "data_fim": data_fim,
+         "molecula": molecula, "laboratorio": laboratorio, "busca": busca, "so_carteira": so_carteira,
          "mostrar_excluidos": mostrar_excluidos, "acao_judicial": acao_judicial,
          "grupo": grupo}
     try:
@@ -122,7 +146,7 @@ async def plano_cobertura(
     current_user: dict = Depends(get_current_user), backend=Depends(get_backend),
 ):
     from services.dados_publicos import cruzamento
-    f = {"uf": uf, "ano": ano, "molecula": molecula, "laboratorio": laboratorio,
+    f = {"uf": _uf(uf, current_user, ("BR",)), "ano": ano, "molecula": molecula, "laboratorio": laboratorio,
          "modalidade": modalidade, "status": status, "motivo": motivo,
          "so_com_contrato": so_com_contrato, "busca": busca,
          "data_ini": data_ini, "data_fim": data_fim, "pagina": pagina, "por_pagina": por_pagina}
@@ -146,7 +170,7 @@ async def plano_risco(
     current_user: dict = Depends(get_current_user), backend=Depends(get_backend),
 ):
     from services.dados_publicos import cruzamento
-    f = {"uf": uf, "ano": ano, "molecula": molecula, "laboratorio": laboratorio,
+    f = {"uf": _uf(uf, current_user, ("BR",)), "ano": ano, "molecula": molecula, "laboratorio": laboratorio,
          "modalidade": modalidade, "status_risco": status_risco,
          "pagina": pagina, "por_pagina": por_pagina}
     try:
@@ -277,7 +301,8 @@ def apagar_plano_item_correcao(cnpj: str = Query(...), ano: int = Query(...),
 def status(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     from services.dados_publicos import coleta, cruzamento, licitacoes, repositorio
     try:
-        return {"coleta": coleta.estado(), "meses": repositorio.coletas(backend.db),
+        return {"coleta": coleta.estado(), "busca_molecula": coleta.estado_busca(),
+                "meses": repositorio.coletas(backend.db),
                 "ufs": coleta.ufs_ativas(), "cobertura": cruzamento.meta(backend.db),
                 "plano_recalculo": _estado_recalculo(),
                 "licitacoes": licitacoes.situacao(backend.db),
@@ -335,10 +360,33 @@ async def licitacoes_do_contrato(
     marca e preço. Dado público; a mesma regra de "mesmo cliente" do olho."""
     from services.dados_publicos import contratos_mercado
     try:
-        return await run_in_threadpool(contratos_mercado.mercado_do_estado, backend.db, uf, principio_ativo,
+        uf_ok = _uf(uf, current_user)
+        if uf_ok == UF_NENHUMA or "," in uf_ok:
+            return {"cliente": [], "outros": [], "molecula_chave": "", "total_estado": 0}
+        return await run_in_threadpool(contratos_mercado.mercado_do_estado, backend.db, uf_ok, principio_ativo,
                                        cnpj, orgao)
     except Exception as e:
         logger.exception("Erro em /mercado/licitacoes/contrato")
+        raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
+
+
+@router.get("/estoque-rs")
+async def estoque_rs(
+    principio_ativo: str = Query(...),
+    current_user: dict = Depends(get_current_user), backend=Depends(get_backend),
+):
+    """Situação do estoque da SES-RS nos municípios para a molécula (18/11/2026).
+    Só para quem vê o RS (regra: coleta nacional, tela pela região)."""
+    from services.dados_publicos import contratos_mercado, rs_saude
+    if _uf("RS", current_user) == UF_NENHUMA:
+        return {"oculto": True, "situacoes": []}
+    chave = contratos_mercado.chave_do_principio(principio_ativo)
+    if not chave:
+        return {"molecula_chave": "", "situacoes": []}
+    try:
+        return await run_in_threadpool(rs_saude.resumo_estoque, backend.db, chave)
+    except Exception as e:
+        logger.exception("Erro em /mercado/estoque-rs")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
 
 
@@ -354,7 +402,7 @@ async def licitacoes_itens(
     e a relação com os nossos contratos (nosso / concorrente onde temos
     contrato / oportunidade sem contrato nosso / fora da carteira)."""
     from services.dados_publicos import licitacoes
-    f = {"uf": uf, "data_ini": data_ini, "data_fim": data_fim, "molecula": molecula,
+    f = {"uf": _uf(uf, current_user), "data_ini": data_ini, "data_fim": data_fim, "molecula": molecula,
          "fornecedor": fornecedor, "orgao": orgao, "busca": busca, "relacao": relacao,
          "so_carteira": so_carteira, "esfera": esfera}
     try:

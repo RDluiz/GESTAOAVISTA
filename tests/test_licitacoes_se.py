@@ -153,3 +153,28 @@ def test_atualizar_se_grava_e_marca_incompleto_quando_detalhe_falha(db_vazio):
     assert res["completo"] is False
     assert next(x for x in L.situacao(db_vazio) if x["uf"] == "SE")["incompleto"] is True
     assert L.listar(db_vazio, {"uf": "SE"})["total"] == len(linhas)   # nada apagado
+
+
+# ── 19/11/2026: páginas REAIS salvas por scripts/medicoes/sondar_se_paginacao.py ──
+from pathlib import Path  # noqa: E402
+
+REAL = Path(__file__).parent / "fixtures" / "se_real"
+
+
+def test_link_da_pagina_com_aspas_escapadas_da_tela_real():
+    # O site passou a escrever href="javascript:__doPostBack(&#39;…&#39;,&#39;&#39;)":
+    # o leitor parava em "sem link para a página 2 (20 de 247)".
+    html = (REAL / "SES_2026_1_lista.html").read_text(encoding="utf-8")
+    assert S.total_declarado(html) == 138 and len(S.atas_da_pagina(html)) == 20
+    assert S.alvo_da_pagina(html, 2) == f"{P}lstPaginacao1$ctl01$lblPag"
+
+
+def test_orgao_sem_ata_no_ano_e_zero_quando_a_tela_confirma_o_filtro():
+    # FUNESA 2026 / FSPH 2025: a tela volta com o filtro aplicado (órgão e ano
+    # ecoados) e SEM grade nem "um total de" — é zero ata, não falha.
+    html = (REAL / "FUNESA_2026_1_lista.html").read_text(encoding="utf-8")
+    assert S.total_declarado(html) is None
+    assert S.total_da_busca(html, "127", 2026) == 0
+    # se a tela não ecoou o filtro pedido, não dá para afirmar zero
+    assert S.total_da_busca(html, "52", 2026) is None
+    assert S.total_da_busca(html, "127", 2025) is None

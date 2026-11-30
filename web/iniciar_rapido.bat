@@ -10,6 +10,11 @@ REM  (mesma coisa, mas sem as rotinas diarias de PNCP/CAPAG/etc.).
 REM ============================================================
 cd /d "%~dp0"
 
+REM Atualizacao automatica do CODIGO pelo GitHub (30/11/2026).
+REM So age na branch main sem codigo alterado (maquina que so recebe).
+REM Sem internet ou com erro, avisa e abre a versao que ja esta aqui.
+python ..\scripts\atualizar_codigo.py
+
 python precisa_build.py --deps
 if errorlevel 1 (
     echo.

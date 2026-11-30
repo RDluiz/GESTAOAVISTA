@@ -6,6 +6,7 @@ import { useConsultor } from '../hooks/useConsultor'
 import { fmtBRL, fmtQty, linhaCSV } from '../utils/format'
 import { agruparPrecos, rotuloMg } from '../utils/moleculaPreco'
 import { getSugestoesMolecula, getFichaMolecula, getMercadoMolecula } from '../api/moleculas'
+import EstoqueRS from '../components/EstoqueRS'
 
 // Ficha da molécula (pedido do Luiz, 09/11/2026): digita o princípio ativo e vê
 // marcas, onde vendemos (marca ATUAL = evento mais recente, contrato ou
@@ -504,17 +505,93 @@ function Precos({ merc, carregando, calc }) {
   )
 }
 
+// Edital aberto × checklist do KPI (pedido do Luiz, 25/11/2026): "pedimos
+// credenciamento do item?". A resposta é POR ITEM da molécula, não por edital
+// (regra em services/molecula_ficha.py::checklist_dos_editais). "sem cálculo"
+// = o sistema não sabe — nunca mostrar como "não pedimos".
+// 25/11/2026: "item não pedido" e "não captado" são o MESMO alerta (edital
+// aberto da molécula sem pedido nosso) — os dois em vermelho e contados no
+// título da seção. Item casado pelo nome comercial vem marcado "pela marca".
+const TOM_AUTORIZ = { autorizado: 'ok', 'negado pelo lab': 'ruim', 'aguardando lab': 'alerta' }
+const SEM_PEDIDO = c => !!c && (c.situacao === 'item_nao_pedido' || (c.situacao === 'nao_captado' && c.decisao !== 'nao_e_nosso'))
+
+function textoChecklist(c) {
+  if (!c) return 'indisponível'
+  switch (c.situacao) {
+    case 'pedido':
+      return `checklist ${c.codigo}: ` + c.itens.map(i =>
+        `${i.produto}${i.por_marca ? ' (pela marca)' : ''} · credenciamento ${dataBR(i.credenciamento)} · ${i.autorizacao || 'sem autorização'} · ${i.status || ''}`).join(' | ')
+    case 'item_nao_pedido': return `checklist ${c.codigo}: edital captado, item não pedido`
+    case 'item_incerto': return `checklist ${c.codigo}: edital captado, ${c.sem_molecula} item(ns) sem molécula identificada: ${(c.produtos_sem_molecula || []).join(', ')}`
+    case 'nao_captado': return c.decisao === 'nao_e_nosso' ? 'não captado (marcado: não é nosso)'
+      : c.decisao === 'ja_captado' ? 'marcado como já captado' : 'não captado'
+    default: return 'sem cálculo'
+  }
+}
+
+function ChecklistKpi({ c, calculadoEm }) {
+  const quando = calculadoEm ? ` · cruzamento de ${dataBR(calculadoEm)} ${calculadoEm.slice(11, 16)}` : ''
+  if (!c) return <span className="text-gray-400" title="checklist do KPI indisponível">indisponível</span>
+  if (c.situacao === 'pedido') {
+    return (
+      <div className="space-y-0.5" title={`checklist ${c.codigo} · status ${c.status || '—'} · abertura ${dataBR(c.abertura)}${quando}`}>
+        {c.itens.map((i, k) => (
+          <div key={k} className="flex flex-wrap items-center gap-1 text-xs">
+            <span className="font-medium text-gray-700">#{c.codigo}</span>
+            <span className="text-gray-600">{i.produto}</span>
+            {i.por_marca && <span className="text-[10px] text-gray-500 border border-gray-200 rounded px-1"
+              title="O item do checklist não tem molécula cadastrada; casou pelo nome comercial (marca conhecida desta molécula).">pela marca</span>}
+            <span className="text-gray-500">cred. {dataBR(i.credenciamento)}</span>
+            <Etiqueta tom={TOM_AUTORIZ[i.autorizacao] || 'neutro'}
+              title={i.retorno_lab ? `retorno do lab em ${dataBR(i.retorno_lab)}` : 'sem retorno do lab'}>
+              {i.autorizacao || 'sem autorização'}
+            </Etiqueta>
+            {i.status && <span className="text-gray-500">{i.status}</span>}
+          </div>
+        ))}
+      </div>
+    )
+  }
+  if (c.situacao === 'item_nao_pedido') {
+    return (
+      <span className="text-xs" title={`O edital está no checklist ${c.codigo} (status ${c.status || '—'}), mas nenhum item desta molécula foi pedido${quando}`}>
+        <Etiqueta tom="ruim">item não pedido</Etiqueta>
+        <span className="text-gray-500"> · edital no checklist #{c.codigo}</span>
+      </span>
+    )
+  }
+  if (c.situacao === 'item_incerto') {
+    return (
+      <div className="text-xs" title={`checklist ${c.codigo} · status ${c.status || '—'}${quando}`}>
+        <Etiqueta tom="alerta">confira os itens</Etiqueta>
+        <span className="text-gray-500"> #{c.codigo} · {c.sem_molecula} sem molécula:</span>
+        {(c.produtos_sem_molecula || []).map((p, k) => <div key={k} className="text-gray-600">{p}</div>)}
+      </div>
+    )
+  }
+  if (c.situacao === 'nao_captado') {
+    return <span title={`nenhum checklist casou${quando}`}>
+      <Etiqueta tom={c.decisao === 'nao_e_nosso' ? 'neutro' : 'ruim'}>{textoChecklist(c)}</Etiqueta></span>
+  }
+  return <span className="text-gray-400 text-xs"
+    title="Edital fora do cruzamento com o KPI (molécula nunca cotada ou publicado depois do último cálculo). O sistema não sabe — não quer dizer que não pedimos.">sem cálculo</span>
+}
+
 function Proximas({ merc, carregando, f }) {
   const pr = merc?.proximas
+  const kpi = merc?.fontes?.checklist_kpi   // ausente = módulo KPI desligado: coluna some
   const editais = (pr?.editais || []).filter(e => contem(e.orgao, f.orgao))
   const plano = (pr?.plano || []).filter(p => contem(p.orgao, f.orgao) && (!f.mg || p.rotulo === rotuloMg(Number(f.mg))))
+  const semPedido = kpi?.ok ? editais.filter(e => SEM_PEDIDO(e.checklist)).length : 0
   return (
     <Secao titulo="Próximas compras" carregando={carregando}
-      sub={pr ? `${editais.length} editais abertos · ${plano.length} itens no plano anual` : 'carregando…'}
+      sub={pr ? <>{editais.length} editais abertos{semPedido > 0 && <> · <span className="text-red-700 font-semibold">{semPedido} sem pedido do item</span></>} · {plano.length} itens no plano anual</> : 'carregando…'}
       acao={pr && <BotaoCSV onClick={() => baixarCSV(`proximas_${merc.molecula}`, [
         ['Tipo', r => r.tipo], ['UF', r => r.uf], ['Órgão', r => r.orgao], ['Esfera', r => ESFERA_NOME[r.esfera] || ''],
-        ['Data', r => r.data], ['Qtd', r => r.quantidade ?? ''], ['Valor', r => r.valor ?? ''], ['Link/descrição', r => r.extra]],
-        [...editais.map(e => ({ tipo: 'Edital aberto', uf: e.uf, orgao: e.orgao, esfera: e.esfera, data: e.encerramento, valor: e.valor_estimado, extra: e.link })),
+        ['Data', r => r.data], ['Qtd', r => r.quantidade ?? ''], ['Valor', r => r.valor ?? ''], ['Link/descrição', r => r.extra],
+        ...(kpi ? [['Checklist KPI', r => r.checklist ?? '']] : [])],
+        [...editais.map(e => ({ tipo: 'Edital aberto', uf: e.uf, orgao: e.orgao, esfera: e.esfera, data: e.encerramento, valor: e.valor_estimado, extra: e.link,
+                               checklist: kpi ? textoChecklist(e.checklist) : '' })),
          ...plano.map(p => ({ tipo: 'Plano anual', uf: p.uf, orgao: p.orgao, esfera: p.esfera, data: p.data_desejada, quantidade: p.quantidade, valor: p.valor_unitario, extra: p.descricao }))])} />}>
       {!pr && <Vazio>Carregando…</Vazio>}
       {pr && <>
@@ -522,13 +599,14 @@ function Proximas({ merc, carregando, f }) {
         {!editais.length && <Vazio>Nenhum edital aberto encontrado na última varredura.</Vazio>}
         {!!editais.length && (
           <table className="w-full text-sm mb-5">
-            <thead><tr><th className={th}>Publicado</th><th className={th}>Encerra</th><th className={th}>UF</th><th className={th}>Órgão</th><th className={th}>Modalidade</th><th className={thr}>Estimado</th><th className={th} /></tr></thead>
+            <thead><tr><th className={th}>Publicado</th><th className={th}>Encerra</th><th className={th}>UF</th><th className={th}>Órgão</th><th className={th}>Modalidade</th><th className={thr}>Estimado</th>{kpi && <th className={th} title="item desta molécula no checklist do KPI: credenciamento pedido e autorização do laboratório">Checklist</th>}<th className={th} /></tr></thead>
             <tbody>
               {editais.map((e, i) => (
                 <tr key={i} className="border-t border-gray-50">
                   <td className={td}>{dataBR(e.publicado)}</td><td className={td}>{dataBR(e.encerramento)}</td>
                   <td className={td}>{e.uf}</td><td className={td}>{e.orgao}<Esf e={e.esfera} />{e.municipio && <span className="text-gray-500"> · {e.municipio}</span>}</td>
                   <td className={td + ' text-gray-600'}>{e.modalidade}</td><td className={tdr}>{e.valor_estimado ? fmtBRL(e.valor_estimado) : '—'}</td>
+                  {kpi && <td className={td}><ChecklistKpi c={kpi.ok ? e.checklist : null} calculadoEm={kpi.calculado_em} /></td>}
                   <td className={td}>{e.link && <a href={e.link} target="_blank" rel="noreferrer" className="text-brand-600"><ExternalLink size={14} /></a>}</td>
                 </tr>
               ))}
@@ -878,6 +956,7 @@ export default function MoleculasPage() {
         <OndeVendemos ficha={ficha} ufs={ufsVis} f={f} />
         <Concorrencia merc={mercOk} carregando={carregandoB} linhas={linhasConc} todas={todasConc} empenhos={empenhosEst} f={f} />
         <Precos merc={mercOk} carregando={carregandoB} calc={calcPreco} />
+        <EstoqueRS principioAtivo={ficha.molecula} />
         <Marcas ficha={ficha} f={f} />
         <Laboratorios ficha={ficha} f={f} ufsVis={ufsVis} />
         <Proximas merc={mercOk} carregando={carregandoB} f={f} />

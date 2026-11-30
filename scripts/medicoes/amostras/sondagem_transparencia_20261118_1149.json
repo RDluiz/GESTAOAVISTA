@@ -1,0 +1,549 @@
+[
+ {
+  "orgao": "36000",
+  "contrato": {
+   "id": 803127,
+   "numero": "000532025",
+   "objeto": "Objeto: AQUISIÇÃO DE COMPLEXO PROTROMBÍNICO, HUMANO, 500 UI, PÓ LIÓFILO P/ INJETÁVEL + DILUIENTE",
+   "dataAssinatura": "2025-02-14",
+   "dataFimVigencia": "2026-08-14",
+   "valorFinalCompra": 747775.0
+  },
+  "fornecedor": {
+   "nome": "OCTAPHARMA BRASIL LTDA.",
+   "cnpjFormatado": "02.552.927/0001-60"
+  },
+  "unidadeGestora": {
+   "codigo": "250005",
+   "nome": "DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG",
+   "orgao_cnpj": "00394544000185"
+  },
+  "itens": [
+   {
+    "numero": "2500050590009202400001",
+    "descricao": "COMPLEXO PROTROMBÍNICO",
+    "quantidade": 875000,
+    "valor": "R$ 0,85",
+    "descComplementarItemCompra": "COMPLEXO PROTROMBÍNICO, TIPO HUMANO, ATIVIDADE 500 UI, FORMA FARMACÊUTICA PÓ LIÓFILO P/ INJETÁVEL + DILUENTE"
+   },
+   {
+    "numero": "2500050590009202400001",
+    "descricao": "COMPLEXO PROTROMBÍNICO",
+    "quantidade": 875000,
+    "valor": "R$ 0,85",
+    "descComplementarItemCompra": "COMPLEXO PROTROMBÍNICO, TIPO HUMANO, ATIVIDADE 500 UI, FORMA FARMACÊUTICA PÓ LIÓFILO P/ INJETÁVEL + DILUENTE"
+   }
+  ]
+ },
+ {
+  "orgao": "36000",
+  "contrato": {
+   "id": 812435,
+   "numero": "000262025",
+   "objeto": "Objeto: AQUISIÇÃO DE ICATIBANTO ACETATO FORMA FARMACÊUTICA: SOLUÇÃO INJETÁVEL, CONCENTRAÇÃO: 10 MG/ML",
+   "dataAssinatura": "2025-01-23",
+   "dataFimVigencia": "2026-01-23",
+   "valorFinalCompra": 4361588.0
+  },
+  "fornecedor": {
+   "nome": "TAKEDA FARMACEUTICA BRASIL LTDA",
+   "cnpjFormatado": "11.635.171/0001-03"
+  },
+  "unidadeGestora": {
+   "codigo": "250005",
+   "nome": "DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG",
+   "orgao_cnpj": "00394544000185"
+  },
+  "itens": [
+   {
+    "numero": "2500050500173202300001",
+    "descricao": "ICATIBANTO ACETATO",
+    "quantidade": 680,
+    "valor": "R$ 6.414,10",
+    "descComplementarItemCompra": "ICATIBANTO ACETATO, CONCENTRAÇÃO 10 MG/ML, FORMA FARMACÊUTICA SOLUÇÃO INJETÁVEL"
+   },
+   {
+    "numero": "2500050500173202300001",
+    "descricao": "ICATIBANTO ACETATO",
+    "quantidade": 680,
+    "valor": "R$ 6.414,10",
+    "descComplementarItemCompra": "ICATIBANTO ACETATO, CONCENTRAÇÃO 10 MG/ML, FORMA FARMACÊUTICA SOLUÇÃO INJETÁVEL"
+   }
+  ]
+ },
+ {
+  "orgao": "36000",
+  "contrato": {
+   "id": 813331,
+   "numero": "000322025",
+   "objeto": "Objeto: CONTRATAÇÃO DE INSULINA HUMANA REGULAR E NPH 100 U/ML - INJETÁVEL",
+   "dataAssinatura": "2025-01-28",
+   "dataFimVigencia": "2026-01-28",
+   "valorFinalCompra": 67123032.48
+  },
+  "fornecedor": {
+   "nome": "STAR PHARMA IMPORTADORA E EXPORTADORA LTDA",
+   "cnpjFormatado": "41.622.520/0001-13"
+  },
+  "unidadeGestora": {
+   "codigo": "250005",
+   "nome": "DEPARTAMENTO DE LOGISTICA EM SAUDE - DLOG",
+   "orgao_cnpj": "00394544000185"
+  },
+  "itens": [
+   {
+    "numero": "2500050590035202400001",
+    "descricao": "Insulina",
+    "quantidade": 779076,
+    "valor": "R$ 15,12",
+    "descComplementarItemCompra": "Insulina Origem: Humana , Tipo: Regular , Dosagem: 100u/Ml , Aplicação: InjetávelInsulina Origem: Humana , Tipo: Regular , Dosagem: 100u/Ml , Aplicação: Injetável"
+   },
+   {
+    "numero": "2500050590035202400002",
+    "descricao": "Insulina",
+    "quantidade": 3660278,
+    "valor": "R$ 15,12",
+    "descComplementarItemCompra": "Insulina Origem: Humana , Tipo: Nph , Dosagem: 100u/Ml , Aplicação: InjetávelInsulina Origem: Humana , Tipo: Nph , Dosagem: 100u/Ml , Aplicação: Injetável"
+   }
+  ]
+ },
+ {
+  "orgao": "26443",
+  "contrato": {
+   "id": 818466,
+   "numero": "000052025",
+   "objeto": "Objeto: AQUISIÇÃO DE MEDICAMENTOS MANIPULADOS PARA ATENDER AS UNIDADES ASSISTENCIAIS DO HOSPITAL DE CLÍNICAS DA UNIVERSIDADE FEDERAL DO TRIÂNGULO MINEIRO - FILIAL EBSERH",
+   "dataAssinatura": "2025-02-12",
+   "dataFimVigencia": "2025-08-13",
+   "valorFinalCompra": 41160.0
+  },
+  "fornecedor": {
+   "nome": "ELIAH FARMACIA DE MANIPULACAO LTDA",
+   "cnpjFormatado": "68.577.063/0001-49"
+  },
+  "unidadeGestora": {
+   "codigo": "155011",
+   "nome": "HOSPITAL DE CLINICAS DA UFTM",
+   "orgao_cnpj": "15126437000143"
+  },
+  "itens": [
+   {
+    "numero": "1550110690007202500003",
+    "descricao": "Curativo / Cobertura",
+    "quantidade": 4200,
+    "valor": "R$ 9,80",
+    "descComplementarItemCompra": "Curativo / Cobertura Aplicação: P/ Ferida, Aspecto Físico: Frasco C/ Gel, Composição: À Base De Hidrogel, Componente 2: C/ Cmc, Esterilidade: Uso ÚnicoCurativo / Cobertura Aplicação: P/ Ferida, Aspecto Físico: Frasco C/ Gel, Composição: À Base De Hidrogel, Componente 2: C/ Cmc, Esterilidade: Uso Único"
+   }
+  ]
+ },
+ {
+  "orgao": "26443",
+  "contrato": {
+   "id": 818530,
+   "numero": "000042025",
+   "objeto": "Objeto: AQUISIÇÃO DE MEDICAMENTOS MANIPULADOS PARA ATENDER AS UNIDADES ASSISTENCIAIS DO HOSPITAL DE CLÍNICAS DA UNIVERSIDADE FEDERAL DO TRIÂNGULO MINEIRO - FILIAL EBSERH",
+   "dataAssinatura": "2025-02-13",
+   "dataFimVigencia": "2025-08-13",
+   "valorFinalCompra": 39600.0
+  },
+  "fornecedor": {
+   "nome": "AQ PHARMA LABORATORIO DE MANIPULACAO LTDA",
+   "cnpjFormatado": "04.767.168/0001-88"
+  },
+  "unidadeGestora": {
+   "codigo": "155011",
+   "nome": "HOSPITAL DE CLINICAS DA UFTM",
+   "orgao_cnpj": "15126437000143"
+  },
+  "itens": [
+   {
+    "numero": "1550110690007202500005",
+    "descricao": "Papaína",
+    "quantidade": 2400,
+    "valor": "R$ 11,00",
+    "descComplementarItemCompra": "Papaína Concentraçao: 10%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especialmente ManipuladaPapaína Concentraçao: 10%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especialmente Manipulada"
+   },
+   {
+    "numero": "1550110690007202500006",
+    "descricao": "Papaína",
+    "quantidade": 1200,
+    "valor": "R$ 11,00",
+    "descComplementarItemCompra": "Papaína Concentraçao: 3%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especialmente ManipuladaPapaína Concentraçao: 3%, Forma Farmaceutica: Creme, Caracteristica Adicional: Formulação Especialmente Manipulada"
+   }
+  ]
+ },
+ {
+  "orgao": "26443",
+  "contrato": {
+   "id": 818594,
+   "numero": "000182025",
+   "objeto": "Objeto: O OBJETO DO PRESENTE INSTRUMENTO É O FORNECIMENTO DE CONTRASTES RADIOLÓGICOS, MEDICAMENTOS OFTALMOLÓGICOS E DIVERSOS, NAS CONDIÇÕES ESTABELECIDAS NO TERMO DE REFERÊNCIA DO PREGÃO ELETRÔNICO SRP N.º 091/2023.",
+   "dataAssinatura": "2025-02-14",
+   "dataFimVigencia": "2026-02-13",
+   "valorFinalCompra": 269850.0
+  },
+  "fornecedor": {
+   "nome": "UNI HOSPITALAR LTDA",
+   "cnpjFormatado": "07.484.373/0001-24"
+  },
+  "unidadeGestora": {
+   "codigo": "155017",
+   "nome": "HOSPITAL UNIVERSITARIO DA UFS",
+   "orgao_cnpj": "15126437000143"
+  },
+  "itens": [
+   {
+    "numero": "1550170500091202300023",
+    "descricao": "AFLIBERCEPTE",
+    "quantidade": 150,
+    "valor": "R$ 1.799,00",
+    "descComplementarItemCompra": "AFLIBERCEPTE"
+   },
+   {
+    "numero": "1550170500091202300023",
+    "descricao": "AFLIBERCEPTE",
+    "quantidade": 150,
+    "valor": "R$ 1.799,00",
+    "descComplementarItemCompra": "AFLIBERCEPTE"
+   }
+  ]
+ },
+ {
+  "orgao": "52121",
+  "contrato": {
+   "id": 808509,
+   "numero": "001112024",
+   "objeto": "Objeto: AQUISIÇÃO DE MATERIAIS FARMACOLÓGICOS PARA ATENDER AS NECESSIDADES DOS SETORES DO HOSPITALMILITAR DE ÁREA DE MANAUS, NAS CONDIÇÕES ESTABELECIDAS NO TERMO DE REFERÊNCIA",
+   "dataAssinatura": "2025-01-02",
+   "dataFimVigencia": "2026-01-02",
+   "valorFinalCompra": 340237.0
+  },
+  "fornecedor": {
+   "nome": "UNI HOSPITALAR LTDA",
+   "cnpjFormatado": "07.484.373/0001-24"
+  },
+  "unidadeGestora": {
+   "codigo": "160020",
+   "nome": "HOSPITAL MILITAR DE AREA DE MANAUS",
+   "orgao_cnpj": "00394452000103"
+  },
+  "itens": [
+   {
+    "numero": "1600200590021202400022",
+    "descricao": "Alteplase",
+    "quantidade": 50,
+    "valor": "R$ 2.729,00",
+    "descComplementarItemCompra": "Alteplase Concentração: 50 MG, Forma Farmacêutica: Pó Liófilo P/ Injetável + DiluenteAlteplase Concentração: 50 MG, Forma Farmacêutica: Pó Liófilo P/ Injetável + Diluente"
+   },
+   {
+    "numero": "1600200590021202400044",
+    "descricao": "Benzilpenicilina",
+    "quantidade": 2400,
+    "valor": "R$ 5,35",
+    "descComplementarItemCompra": "Benzilpenicilina Apresentação: Benzatina , Dosagem: 1.200.000ui , Uso: InjetávelBenzilpenicilina Apresentação: Benzatina , Dosagem: 1.200.000ui , Uso: Injetável"
+   },
+   {
+    "numero": "1600200590021202400077",
+    "descricao": "Ciprofloxacino Cloridrato",
+    "quantidade": 2600,
+    "valor": "R$ 12,00",
+    "descComplementarItemCompra": "Ciprofloxacino Cloridrato Dosagem: 2 MG/ML, Apresentação: Solução InjetávelCiprofloxacino Cloridrato Dosagem: 2 MG/ML, Apresentação: Solução Injetável"
+   },
+   {
+    "numero": "1600200590021202400238",
+    "descricao": "Imunoglobulina humana",
+    "quantidade": 5000,
+    "valor": "R$ 9,70",
+    "descComplementarItemCompra": "Tipo: Hiper Imuni Para Hepatite B, Dosagem: 50 Ui/Ml, Apresentação: Solução Injetável,Tipo: Hiper Imuni Para Hepatite B, Dosagem: 50 Ui/Ml, Apresentação: Solução Injetável,"
+   },
+   {
+    "numero": "1600200590021202400296",
+    "descricao": "Surfactante pulmonar",
+    "quantidade": 50,
+    "valor": "R$ 2.224,94",
+    "descComplementarItemCompra": "Surfactante Pulmonar Composição: Fração Fosfolipídica De Pulmão Porcino , Concentração: 80 MG/ML, Forma Farmaceutica: Suspensão Para Instilação EndotraqueobrônquicaSurfactante Pulmonar Composição: Fração Fosfolipídica De Pulmão Porcino , Concentração: 80 MG/ML, Forma Farmaceutica: Suspensão Para Instilação Endotraqueobrônquica"
+   }
+  ]
+ },
+ {
+  "orgao": "52121",
+  "contrato": {
+   "id": 808637,
+   "numero": "001102024",
+   "objeto": "Objeto: AQUISIÇÃO DE MATERIAIS FARMACOLÓGICOS",
+   "dataAssinatura": "2025-01-02",
+   "dataFimVigencia": "2026-01-03",
+   "valorFinalCompra": 26832.0
+  },
+  "fornecedor": {
+   "nome": "PROSPER COMERCIO E DISTRIBUICAO LTDA",
+   "cnpjFormatado": "20.489.064/0001-05"
+  },
+  "unidadeGestora": {
+   "codigo": "160020",
+   "nome": "HOSPITAL MILITAR DE AREA DE MANAUS",
+   "orgao_cnpj": "00394452000103"
+  },
+  "itens": [
+   {
+    "numero": "1600200590021202400123",
+    "descricao": "Enoxaparina",
+    "quantidade": 1200,
+    "valor": "R$ 22,36",
+    "descComplementarItemCompra": "Enoxaparina Concentração: 100 MG/ML, Forma Farmaceutica: Solução Injetável , Características Adicionais 1: Seringa PreenchidaEnoxaparina Concentração: 100 MG/ML, Forma Farmaceutica: Solução Injetável , Características Adicionais 1: Seringa Preenchida"
+   }
+  ]
+ },
+ {
+  "orgao": "52121",
+  "contrato": {
+   "id": 808893,
+   "numero": "001572024",
+   "objeto": "Objeto: AQUISIÇÃO DE MATERIAIS FARMACOLÓGICOS",
+   "dataAssinatura": "2025-01-08",
+   "dataFimVigencia": "2026-01-08",
+   "valorFinalCompra": 1075.5
+  },
+  "fornecedor": {
+   "nome": "EREFARMA PRODUTOS PARA SAUDE LTDA",
+   "cnpjFormatado": "15.439.366/0001-39"
+  },
+  "unidadeGestora": {
+   "codigo": "160020",
+   "nome": "HOSPITAL MILITAR DE AREA DE MANAUS",
+   "orgao_cnpj": "00394452000103"
+  },
+  "itens": [
+   {
+    "numero": "1600200590021202400309",
+    "descricao": "Tropicamida",
+    "quantidade": 50,
+    "valor": "R$ 21,51",
+    "descComplementarItemCompra": "Tropicamida Dosagem: 1% , Apresentação: Solução OftálmicaTropicamida Dosagem: 1% , Apresentação: Solução Oftálmica"
+   }
+  ]
+ },
+ {
+  "orgao": "52131",
+  "contrato": {
+   "id": 824846,
+   "numero": "000022025",
+   "objeto": "Objeto: TERMO DE CONTRATO Nº 765741/2025-002/00 CUJO OBJETO É A CONTRATAÇÃO DE SOLUÇÃO DE TECNOLOGIA DA INFORMAÇÃO E COMUNICAÇÃO DE EMPRESA PARA PRESTAÇÃO DE SERVIÇOS DE INSTALAÇÃO, LANÇAMENTO E MANUTENÇÃO PREVENTIVA, CORRETIVA E EVOLUTIVA DE CABEAMENTO DE FIBRA ÓPTICA, TANTO NA PARTE INTERNA QUANTO NA PARTE EXTERNA DO LABORATÓRIO FARMACÊUTICO DA MARINHA",
+   "dataAssinatura": "2025-01-21",
+   "dataFimVigencia": "2026-01-21",
+   "valorFinalCompra": 30468.0
+  },
+  "fornecedor": {
+   "nome": "L PELLE COMERCIO DE INFORMATICA LTDA",
+   "cnpjFormatado": "01.363.700/0001-03"
+  },
+  "unidadeGestora": {
+   "codigo": "765741",
+   "nome": "LABORATORIO FARMACEUTICO DA MARINHA",
+   "orgao_cnpj": "00394502000144"
+  },
+  "itens": [
+   {
+    "numero": "7657410590008202400010",
+    "descricao": "Dióxido de titânio",
+    "quantidade": 100,
+    "valor": "R$ 30,00",
+    "descComplementarItemCompra": "Dióxido De Titânio Aspecto Físico: Pó Branco, Inodoro , Fórmula Química: Tio2 , Peso Molecular: 79,87 G/MOL, Grau De Pureza: Pureza Mínima De 99% , Característica Adicional: Reagente P.A. , Número De Referência Química: Cas 13463-67-7Dióxido De Titânio Aspecto Físico: Pó Branco, Inodoro , Fórmula Química: Tio2 , Peso Molecular: 79,87 G/MOL, Grau De Pureza: Pureza Mínima De 99% , Característica Adicional: Reagente P.A. , Número De Referência Química: Cas 13463-67-7"
+   },
+   {
+    "numero": "7657410590008202400012",
+    "descricao": "Estearato de magnésio",
+    "quantidade": 1,
+    "valor": "R$ 1.100,00",
+    "descComplementarItemCompra": "Estearato De Magnésio Aspecto Físico: Pó Amorfo, Branco, Fino, Odor Sebáceo , Fórmula Química: C36h70mgo4 , Peso Molecular: 591,24 G/MOL, Grau De Pureza: Pureza Mínima De 98% , Característica Adicional: Reagente Usp , Número De Referência Química: Cas 557-04-0Estearato De Magnésio Aspecto Físico: Pó Amorfo, Branco, Fino, Odor Sebáceo , Fórmula Química: C36h70mgo4 , Peso Molecular: 591,24 G/MOL, Grau De Pureza: Pureza Mínima De 98% , Característica Adicional: Reagente Usp , Número De Referência Química: Cas 557-04-0"
+   },
+   {
+    "numero": "7657410590008202400013",
+    "descricao": "Excipiente Farmacêutico",
+    "quantidade": 4,
+    "valor": "R$ 750,00",
+    "descComplementarItemCompra": "Excipiente Farmacêutico Composição: Estearil Fumarato De Sódio , Aspecto Físico: Pó Fino, BrancoExcipiente Farmacêutico Composição: Estearil Fumarato De Sódio , Aspecto Físico: Pó Fino, Branco"
+   },
+   {
+    "numero": "7657410590008202400020",
+    "descricao": "Povidona (polivinilpirrolidona)",
+    "quantidade": 228,
+    "valor": "R$ 22,00",
+    "descComplementarItemCompra": "Povidona (Polivinilpirrolidona) Aspecto Físico: Pó Branco Ou Esbranquiçado, Inodoro , Fórmula Química: (C6h9no).N - Povidona , Característica Adicional: Reagente Usp , Número De Referência Química: Cas 9003-39-8Povidona (Polivinilpirrolidona) Aspecto Físico: Pó Branco Ou Esbranquiçado, Inodoro , Fórmula Química: (C6h9no).N - Povidona , Característica Adicional: Reagente Usp , Número De Referência Química: Cas 9003-39-8"
+   },
+   {
+    "numero": "7657410590008202400027",
+    "descricao": "INSTALAÇÃO E MONTAGEM DE REDE LOCAL DE CONECTIVIDADE",
+    "quantidade": 3050,
+    "valor": "R$ 4,00",
+    "descComplementarItemCompra": "INSTALAÇÃO E MONTAGEM DE REDE LOCAL DE CONECTIVIDADE"
+   },
+   {
+    "numero": "7657410590008202400037",
+    "descricao": "INSTALAÇÃO / MANUTENÇÃO ELÉTRICA - PREDIAL, INDUSTRIAL",
+    "quantidade": 300,
+    "valor": "R$ 3,00",
+    "descComplementarItemCompra": "INSTALAÇÃO / MANUTENÇÃO ELÉTRICA - PREDIAL, INDUSTRIAL"
+   },
+   {
+    "numero": "7657410590008202400038",
+    "descricao": "INSTALAÇÃO / MANUTENÇÃO ELÉTRICA - PREDIAL, INDUSTRIAL",
+    "quantidade": 600,
+    "valor": "R$ 4,45",
+    "descComplementarItemCompra": "INSTALAÇÃO / MANUTENÇÃO ELÉTRICA - PREDIAL, INDUSTRIAL"
+   },
+   {
+    "numero": "7657410590008202400061",
+    "descricao": "SERVIÇOS  DE PROJETO DE  REDES DE TECNOLOGIA DA INFORMAÇÃO ECOMUNICAÇÃO (TIC)",
+    "quantidade": 1,
+    "valor": "R$ 2.582,00",
+    "descComplementarItemCompra": "SERVIÇOS  DE PROJETO DE  REDES DE TECNOLOGIA DA INFORMAÇÃO ECOMUNICAÇÃO (TIC)"
+   }
+  ]
+ },
+ {
+  "orgao": "52131",
+  "contrato": {
+   "id": 858248,
+   "numero": "008002025",
+   "objeto": "Objeto: O OBJETO DO PRESENTE INSTRUMENTO É A CONTRATAÇÃO DE EMPRESA ESPECIALIZADA PARA PRESTAÇÃO DE SERVIÇOS DE ADMINISTRAÇÃO E GERENCIAMENTO COMPARTILHADO DE FROTA DE VEÍCULOS, DE FORMA CONTINUADA, POR DEMANDA, JUNTO À REDE DE OFICINAS, CENTROS AUTOMOTIVOS CREDENCIADOS, PARA ATENDER AS DEMANDAS DO 3º BATALHÃO DE PROTEÇÃO E DEFESA NUCLEAR, BIOLÓGICA, QUÍMICA E RADIOLÓGICA, COM O PROPÓSITO DE ATENDER AS NECESSIDADES DE MANUTENÇÃO PREVENTIVA E CORRETIVA DOS VEÍCULOS AUTOMOTIVOS E EMBARCAÇÕES. INCLUSIVE COM O SERVIÇO",
+   "dataAssinatura": "2025-09-08",
+   "dataFimVigencia": "2026-09-07",
+   "valorFinalCompra": 1208352.18
+  },
+  "fornecedor": {
+   "nome": "PRIME CONSULTORIA E ASSESSORIA EMPRESARIAL LTDA",
+   "cnpjFormatado": "05.340.639/0001-30"
+  },
+  "unidadeGestora": {
+   "codigo": "787200",
+   "nome": "3º BAT. DE PROT.E DEFESA NUCL.BIO.QUIN.RADIO.",
+   "orgao_cnpj": "00394502000144"
+  },
+  "itens": [
+   {
+    "numero": "7872000590012202500013",
+    "descricao": "ADMINISTRAÇÃO / GERENCIAMENTO-MANUTENÇÃO VEÍCULO AUTOMOTIVO",
+    "quantidade": 1,
+    "valor": "R$ 1.208.352,18",
+    "descComplementarItemCompra": "ADMINISTRAÇÃO / GERENCIAMENTO-MANUTENÇÃO VEÍCULO AUTOMOTIVO"
+   }
+  ]
+ },
+ {
+  "orgao": "52131",
+  "contrato": {
+   "id": 872635,
+   "numero": "000172025",
+   "objeto": "Objeto: CONTRATAÇÃO DE SERVIÇOS COMUNS DE USINAGEM, SOLDAGEM E CONFECÇÃO DE PEÇAS UTILIZADAS NAS MÁQUINAS DE PRODUÇÃO DE MEDICAMENTOS DO PARQUE FABRIL DO LABORATÓRIO FARMACÊUTICO DA MARINHA.",
+   "dataAssinatura": "2025-06-19",
+   "dataFimVigencia": "2026-06-24",
+   "valorFinalCompra": 4985.0
+  },
+  "fornecedor": {
+   "nome": "BRASTEC INDUSTRIA COMERCIO E SERVICOS LTDA",
+   "cnpjFormatado": "40.357.735/0001-91"
+  },
+  "unidadeGestora": {
+   "codigo": "765741",
+   "nome": "LABORATORIO FARMACEUTICO DA MARINHA",
+   "orgao_cnpj": "00394502000144"
+  },
+  "itens": [
+   {
+    "numero": "7657410590009202400017",
+    "descricao": "Usinagem / Retífica / Eletroerosão",
+    "quantidade": 5,
+    "valor": "R$ 997,00",
+    "descComplementarItemCompra": "Fabricação de placa superior e inferior de formação de blister, dimensões até 150 mm x 250 mm, com fornecimento do\r\nferramental, maquinário e consumíveis necessários à sua execução, para manutenção das Emblistadoras.Fabricação de placa superior e inferior de formação de blister, dimensões até 150 mm x 250 mm, com fornecimento do\r\nferramental, maquinário e consumíveis necessários à sua execução, para manutenção das Emblistadoras."
+   }
+  ]
+ },
+ {
+  "orgao": "52111",
+  "contrato": {
+   "id": 828201,
+   "numero": "000172025",
+   "objeto": "Objeto: CONTRATAÇÃO DE EMPRESA DE ENGENHARIA ESPECIALIZADA PARA A EXECUÇÃO DA REFORMA DA UTI E READEQUAÇÃO DA FARMÁCIA DO HOSPITAL DE FORÇA AÉREA DE BRASÍLIA (OBRA), NAS CONDIÇÕES ESTABELECIDAS NO TERMO DE REFERÊNCIA",
+   "dataAssinatura": "2025-06-18",
+   "dataFimVigencia": "2025-09-02",
+   "valorFinalCompra": 2898509.67
+  },
+  "fornecedor": {
+   "nome": "WS YIGDAL SERVICE CONSTRUCAO E REFORMAS LTDA",
+   "cnpjFormatado": "31.959.605/0001-38"
+  },
+  "unidadeGestora": {
+   "codigo": "120625",
+   "nome": "GRUPAMENTO DE APOIO DO DISTRITO FED",
+   "orgao_cnpj": "00394429000100"
+  },
+  "itens": [
+   {
+    "numero": "1206250390001202500001",
+    "descricao": "Manutenção / Reforma Predial",
+    "quantidade": 1,
+    "valor": "R$ 2.898.509,67",
+    "descComplementarItemCompra": "REFORMA E AMPLIAÇÃO DA UNIDADE DE TERAPIA INTENSIVA E READEQUAÇÃO DA FARMÁCIA DO HFAB.REFORMA E AMPLIAÇÃO DA UNIDADE DE TERAPIA INTENSIVA E READEQUAÇÃO DA FARMÁCIA DO HFAB."
+   }
+  ]
+ },
+ {
+  "orgao": "52111",
+  "contrato": {
+   "id": 859504,
+   "numero": "000632025",
+   "objeto": "Objeto: AQUISIÇÃO DE MATERIAIS DE MEDICAMENTOS ESPECÍFICOS PARA AS ORGANIZAÇÕES DE SAÚDE DA AERONÁUTICA",
+   "dataAssinatura": "2025-05-28",
+   "dataFimVigencia": "2026-05-28",
+   "valorFinalCompra": 429768.0
+  },
+  "fornecedor": {
+   "nome": "TRES PHARMA DISTRIBUIDORA E SERVICOS LTDA",
+   "cnpjFormatado": "26.401.571/0001-21"
+  },
+  "unidadeGestora": {
+   "codigo": "120195",
+   "nome": "CENTRO DE AQUISICOES ESPECIFICAS",
+   "orgao_cnpj": "00394429000100"
+  },
+  "itens": [
+   {
+    "numero": "1201950590126202400067",
+    "descricao": "INFLIXIMABE",
+    "quantidade": 480,
+    "valor": "R$ 895,35",
+    "descComplementarItemCompra": "INFLIXIMABE, 100 MGINFLIXIMABE, 100 MG"
+   }
+  ]
+ },
+ {
+  "orgao": "52111",
+  "contrato": {
+   "id": 859568,
+   "numero": "000552025",
+   "objeto": "Objeto: AQUISIÇÃO DE MATERIAIS DE MEDICAMENTOS ESPECÍFICOS PARA AS ORGANIZAÇÕES DE SAÚDE DA AERONÁUTICA",
+   "dataAssinatura": "2025-05-28",
+   "dataFimVigencia": "2026-05-28",
+   "valorFinalCompra": 28659.8
+  },
+  "fornecedor": {
+   "nome": "CRISTALIA PRODUTOS QUIMICOS FARMACEUTICOS LTDA",
+   "cnpjFormatado": "44.734.671/0022-86"
+  },
+  "unidadeGestora": {
+   "codigo": "120195",
+   "nome": "CENTRO DE AQUISICOES ESPECIFICAS",
+   "orgao_cnpj": "00394429000100"
+  },
+  "itens": [
+   {
+    "numero": "1201950590126202400009",
+    "descricao": "DIFENIDRAMINA CLORIDRATO",
+    "quantidade": 1510,
+    "valor": "R$ 18,98",
+    "descComplementarItemCompra": "DIFENIDRAMINA, 50 MG, SOLUC?A?O INJETA?VELDIFENIDRAMINA, 50 MG, SOLUC?A?O INJETA?VEL"
+   }
+  ]
+ }
+]

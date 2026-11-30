@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, AlertTriangle, RefreshCw, Trophy, Info } from 'lucide-react'
 import { usePersistedState } from '../hooks/usePersistedState'
-import { fmtBRL, fmtBRLM } from '../utils/format'
+import { fmtBRL, fmtBRLM, hojeISO } from '../utils/format'
 import { getMercadoLicitacoes, coletarLicitacoes, getMercadoStatus } from '../api/mercado'
 
 // Vencedores e preços: os itens de medicamento que o ESTADO licitou (portal de
@@ -10,6 +10,13 @@ import { getMercadoLicitacoes, coletarLicitacoes, getMercadoStatus } from '../ap
 // banco local; a busca na fonte é só pelo botão (admin).
 
 const dataBR = s => (s && s.length >= 10 ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '—')
+// 18/11/2026: contrato federal (Portal da Transparência) traz o fim da vigência —
+// quando o órgão vai precisar comprar de novo.
+const Vigencia = ({ fim }) => {
+  if (!fim) return null
+  const vigente = fim >= hojeISO()
+  return <div className={`text-[11px] ${vigente ? 'text-brand-700' : 'text-gray-400'}`}>{vigente ? 'contrato vigente até' : 'contrato encerrado em'} {dataBR(fim)}</div>
+}
 const qtd = v => (v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 }))
 const truncar = (s, n = 140) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '—')
 const inputCls = 'border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-800 bg-white focus:outline-none focus:ring-2 focus:ring-brand-200'
@@ -38,7 +45,7 @@ function Card({ label, valor, sub, ativo, onClick, cls = '' }) {
 function buscaMolecula(b) {
   if (!b) return ''
   if (b.erro) return ` Busca por molécula falhou: ${b.erro}`
-  if (b.ja_feita_hoje) return ' Busca por molécula: já feita hoje.'
+  if (b.em_dia) return ' Busca por molécula: em dia (roda 2 vezes por semana).'
   return ` Busca por molécula: ${b.gravados ?? 0} itens em todo o Brasil${b.repetidos_fundidos ? ` (${b.repetidos_fundidos} já conhecidos, marca anexada)` : ''}${b.completo ? '' : ' — incompleta (ver situação)'}.`
 }
 
@@ -111,7 +118,7 @@ export default function LicitacoesVencedores({ admin }) {
             <Info size={16} className="flex-shrink-0 mt-0.5 text-brand-600" />
             Itens de medicamento licitados pelo estado desde 2025, com o vencedor e o preço homologado, cruzados com os nossos contratos.
             Mostra também o que o PNCP não traz pela nossa busca por molécula. Fonte: Paraíba e Sergipe pelos portais do estado; Rio Grande do Sul pelo LicitaCon do TCE-RS; demais estados pelos dados abertos do Compras.gov.br (resultados publicados no PNCP).
-            Todos os estados também pela busca por molécula da Pesquisa de Preço do Compras.gov.br, com a marca e com compras estaduais, municipais e federais feitas no estado (no máximo uma vez por dia; filtre pela Esfera).
+            Todos os estados também pela busca por molécula da Pesquisa de Preço do Compras.gov.br, com a marca e com compras estaduais, municipais e federais feitas no estado (duas vezes por semana, à parte, sem travar a tela; filtre pela Esfera).
           </p>
           <div className="flex items-center gap-2">
             {sit && (
@@ -228,12 +235,16 @@ export default function LicitacoesVencedores({ admin }) {
                       <td className="pr-2 text-xs">{truncar(r.orgao, 40)}
                         <div className="text-gray-400">{r.esfera && r.esfera !== 'E' ? <span className="text-brand-700">{ESFERA[r.esfera] || r.esfera} · </span> : null}{r.modalidade}{r.registro_preco ? ' · SRP' : ''}</div>
                         {r.numero_controle_pncp ? <div className="text-[11px] text-gray-400" title="Mesmo processo no PNCP">{r.numero_controle_pncp}</div> : null}
+                        <Vigencia fim={r.vigencia_fim} />
                       </td>
                       <td className="pr-2 text-xs text-gray-600 max-w-[24rem]" title={r.descricao}>
                         <div className="font-medium text-gray-700">{(r.moleculas || '').replaceAll('|', ' + ') || '—'}</div>
                         {truncar(r.descricao)}
                       </td>
-                      <td className="pr-2 text-right tabular-nums text-xs">{qtd(r.quantidade)} <span className="text-gray-400">{r.unidade_medida}</span></td>
+                      <td className="pr-2 text-right tabular-nums text-xs">{qtd(r.quantidade)} <span className="text-gray-400">{r.unidade_medida}</span>
+                        {r.quantidade_consumida != null && r.quantidade
+                          ? <div className="text-[11px] text-gray-400" title="Quanto da ata já foi consumido">consumido {qtd(r.quantidade_consumida)} ({Math.round(100 * r.quantidade_consumida / r.quantidade)}%)</div> : null}
+                      </td>
                       <td className="pr-2 text-right tabular-nums text-xs">{fmtBRL(r.valor_unit_homologado)}
                         {desc !== null && Math.abs(desc) >= 0.005
                           ? <div className={`text-[11px] ${desc < 0 ? 'text-green-700' : 'text-red-700'}`}>{(desc * 100).toFixed(0)}% vs estimado</div> : null}

@@ -33,6 +33,8 @@ import logging
 import os
 import re
 import threading
+import time
+from contextlib import contextmanager
 from datetime import date, datetime
 
 from . import ba, ce, es, go, ma, mg, pb, pca, pe, pi, repositorio, rj, sc
@@ -65,6 +67,70 @@ def estado() -> dict:
 def _set(**kw):
     with _lock:
         _estado.update(kw)
+
+
+# ── Busca por molécula (vencedores do Brasil, Compras.gov) ───────────────
+# 23/11/2026: etapa própria, com estado próprio. A parte demorada (1.350
+# consultas, dezenas de minutos) é só rede e NÃO segura a trava das coletas —
+# os botões "Atualizar" da aba Mercado continuam livres. Só a gravação final
+# pega a trava, para nunca duas escritas grandes ao mesmo tempo.
+_lock_busca = threading.Lock()
+_estado_busca = {"rodando": False, "mensagem": "", "inicio": None, "fim": None, "resultado": None}
+ESPERA_TRAVA_BUSCA = 1800.0     # s esperando outra coleta largar o banco para gravar
+
+
+def estado_busca() -> dict:
+    with _lock_busca:
+        return dict(_estado_busca)
+
+
+def _set_busca(**kw):
+    with _lock_busca:
+        _estado_busca.update(kw)
+
+
+@contextmanager
+def _trava_para_gravar(mensagem: str, espera: float | None = None, passo: float = 5.0):
+    """Pega a trava das coletas só para gravar; espera quem estiver com ela."""
+    limite = time.monotonic() + (ESPERA_TRAVA_BUSCA if espera is None else espera)
+    while True:
+        with _lock:
+            if not _estado["rodando"]:
+                _estado.update(rodando=True, mensagem=mensagem, inicio=datetime.now().isoformat(timespec="seconds"),
+                               fim=None)
+                break
+        if time.monotonic() >= limite:
+            raise TimeoutError("outra coleta ficou com o banco; a gravação fica para a próxima tentativa")
+        time.sleep(passo)
+    try:
+        yield
+    finally:
+        _set(rodando=False, mensagem="", fim=datetime.now().isoformat(timespec="seconds"))
+
+
+def busca_molecula_nacional(db, hoje: date | None = None, forcar: bool = False) -> dict:
+    """Varredura nacional por molécula (licitacoes.busca_por_molecula), no máximo
+    2×/semana. Nunca levanta exceção."""
+    from . import licitacoes
+    with _lock_busca:
+        if _estado_busca["rodando"]:
+            return {"ja_rodando": True}
+        _estado_busca.update(rodando=True, mensagem="vencedores por molécula (Brasil)",
+                             inicio=datetime.now().isoformat(timespec="seconds"), fim=None, resultado=None)
+    try:
+        r = licitacoes._busca_segura(
+            db, None, hoje or date.today(), lambda texto: _set_busca(mensagem=texto), forcar=forcar,
+            trava=lambda: _trava_para_gravar("gravando vencedores por molécula (Brasil)"))
+        _set_busca(resultado={k: v for k, v in r.items() if k != "unidades"})
+        if not r.get("em_dia"):
+            logger.info("Vencedores por molécula: %s", r)
+        return r
+    finally:
+        _set_busca(rodando=False, mensagem="", fim=datetime.now().isoformat(timespec="seconds"))
+
+
+def _busca_ok(r: dict) -> bool:
+    return bool(r.get("completo") or r.get("em_dia") or r.get("ja_rodando"))
 
 
 def ufs_ativas() -> list:
@@ -420,6 +486,7 @@ def coletar_licitacoes_em_segundo_plano(db, ufs) -> bool:
             _set(resultado=res, mensagem="concluída")
         finally:
             _set(rodando=False, fim=datetime.now().isoformat(timespec="seconds"))
+        busca_molecula_nacional(db)       # fora da trava; no máximo 2×/semana
 
     threading.Thread(target=alvo, daemon=True, name="dados-publicos-licitacoes").start()
     return True
@@ -551,6 +618,9 @@ def rotina_licitacoes_nacional(b, hoje: date | None = None, forcar: bool = False
     Itens licitados (vencedor e preço) das 27 UFs — cada uma no máximo 1×/dia,
     incremental pela meta da própria UF — e depois os contratos federais
     vigentes (Portal da Transparência). Uma UF fora do ar não para as outras.
+    Por último, fora da trava, a busca por molécula (nacional, 2×/semana —
+    busca_molecula_nacional); incompleta, conta como falha e a próxima tentativa
+    só refaz as consultas que faltaram.
     None = nada a fazer (ou outra coleta rodando); True = tudo completo;
     False = algo ficou incompleto (o agendador espera 1 h e tenta o que faltou)."""
     from . import licitacoes
@@ -564,8 +634,23 @@ def rotina_licitacoes_nacional(b, hoje: date | None = None, forcar: bool = False
     tc_feito = not forcar and db.get_meta(TC.META_DIA, "") == hoje.isoformat()
     extras = [(nome, m) for nome, m in _fontes_extras()
               if forcar or db.get_meta(m.META_DIA, "") != hoje.isoformat()]
+    busca = forcar or licitacoes.busca_molecula_pendente(db, hoje)
     if not pendentes and tc_feito and not extras:
+        if not busca:
+            return None
+        return _busca_ok(busca_molecula_nacional(db, hoje, forcar))
+    ok = _rotina_estados(db, hoje, forcar, pendentes, tc_feito, extras)
+    if ok is None:
         return None
+    if busca:
+        # 23/11/2026: depois de largar a trava, uma vez só (antes: dentro de cada UF).
+        ok = _busca_ok(busca_molecula_nacional(db, hoje, forcar)) and ok
+    return ok
+
+
+def _rotina_estados(db, hoje, forcar, pendentes, tc_feito, extras):
+    from . import licitacoes
+    from . import transparencia_contratos as TC
     with _lock:
         if _estado["rodando"]:
             return None

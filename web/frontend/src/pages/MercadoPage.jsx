@@ -3,7 +3,7 @@ import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
 } from 'recharts'
 import {
-  Store, RefreshCw, Loader2, AlertTriangle, X, Filter, DownloadCloud, Info,
+  Store, RefreshCw, Loader2, AlertTriangle, X, Filter, DownloadCloud, Info, Search,
 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
 import { usePersistedState } from '../hooks/usePersistedState'
@@ -289,23 +289,41 @@ function TabelaEstados({ linhas, aoClicar }) {
   )
 }
 
+// 23/11/2026: busca livre só da lista de compras (molécula, empresa, marca e
+// descrição), feita no servidor — a lista é paginada, filtrar no navegador só
+// veria as 50 linhas da página. Espera 400 ms parado de digitar antes de pedir.
 function TabelaCompras({ params }) {
   const [pagina, setPagina] = useState(1)
   const [dados, setDados] = useState(null)
   const [carregando, setCarregando] = useState(false)
-  useEffect(() => { setPagina(1) }, [params])
+  const [texto, setTexto] = useState('')
+  const [busca, setBusca] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setBusca(texto.trim()), 400)
+    return () => clearTimeout(t)
+  }, [texto])
+  useEffect(() => { setPagina(1) }, [params, busca])
   useEffect(() => {
     let vivo = true
     setCarregando(true)
-    getMercadoCompras({ ...params, pagina, por_pagina: 50 })
+    getMercadoCompras({ ...params, pagina, por_pagina: 50, ...(busca ? { busca } : {}) })
       .then(d => { if (vivo) setDados(d) })
       .catch(() => { if (vivo) setDados({ total: 0, linhas: [], erro: true }) })
       .finally(() => { if (vivo) setCarregando(false) })
     return () => { vivo = false }
-  }, [params, pagina])
+  }, [params, pagina, busca])
   const paginas = dados ? Math.max(1, Math.ceil(dados.total / 50)) : 1
   return (
     <div className="flex flex-col gap-2">
+      <div className="relative max-w-md">
+        <Search size={14} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400" />
+        <input id="mercado-busca-compras" className={`${inputCls} w-full pl-7 pr-7`} value={texto}
+          placeholder="Buscar molécula, empresa ou marca…" onChange={e => setTexto(e.target.value)} />
+        {texto && (
+          <button onClick={() => setTexto('')} title="Limpar busca"
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"><X size={14} /></button>
+        )}
+      </div>
       <div className="overflow-auto max-h-[32rem]">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-white">
@@ -337,7 +355,7 @@ function TabelaCompras({ params }) {
         {dados?.erro && <div className="py-4 text-center text-sm text-red-600">Não foi possível carregar as compras.</div>}
       </div>
       <div className="flex items-center justify-between text-xs text-gray-600">
-        <span>{dados ? `${dados.total.toLocaleString('pt-BR')} compras` : ''}</span>
+        <span>{dados ? `${dados.total.toLocaleString('pt-BR')} compras${busca ? ` com “${busca}”` : ''}` : ''}</span>
         <div className="flex gap-2 items-center">
           <button disabled={pagina <= 1} onClick={() => setPagina(p => p - 1)} className="px-2 py-1 border rounded disabled:opacity-40">Anterior</button>
           <span>Página {pagina} de {paginas}</span>
@@ -359,7 +377,7 @@ function Situacao({ ultima, desatualizado, emUso }) {
 
 // Busca por demanda: cada estado e o plano de compras têm seu botão. Sozinho, o
 // sistema só atualiza o que já está em uso e passou de N dias sem atualizar.
-function StatusColeta({ status, admin, aoAtualizar, coletando }) {
+function StatusColeta({ status, admin, aoAtualizar, coletando, aoVerOrgaos }) {
   if (!status) return null
   const rodando = status.coleta?.rodando
   const bloqueado = coletando || rodando
@@ -371,6 +389,12 @@ function StatusColeta({ status, admin, aoAtualizar, coletando }) {
         <h2 className="font-semibold text-gray-700">Atualização dos dados</h2>
         {rodando && (
           <span className="text-brand-700 flex items-center gap-1"><Loader2 size={14} className="animate-spin" /> {status.coleta.mensagem}</span>
+        )}
+        {/* 23/11/2026: a busca por molécula (Brasil, 2×/semana) roda à parte e não trava os botões */}
+        {!rodando && status.busca_molecula?.rodando && (
+          <span className="text-gray-500 text-xs flex items-center gap-1" title="Vencedores e marcas de todo o Brasil pelo Compras.gov. Roda à parte, 2 vezes por semana; os botões continuam livres.">
+            <Loader2 size={12} className="animate-spin" /> {status.busca_molecula.mensagem}
+          </span>
         )}
       </div>
       <table className="w-full text-sm">
@@ -397,7 +421,13 @@ function StatusColeta({ status, admin, aoAtualizar, coletando }) {
           <tr>
             <td className="py-1.5 pr-2 font-medium">Plano de compras</td>
             <td className="pr-2 text-xs"><Situacao ultima={plano.ultima_atualizacao} desatualizado={plano.desatualizado} emUso={plano.em_uso} /></td>
-            <td className="pr-2 text-xs text-gray-500">{(plano.orgaos || []).length} órgãos no PNCP</td>
+            <td className="pr-2 text-xs text-gray-500">
+              {/* 23/11/2026: o número leva ao quadro "Planos coletados", com cada órgão e a situação */}
+              <button type="button" onClick={aoVerOrgaos} className="underline decoration-dotted hover:text-brand-700"
+                title="Ver cada órgão, por estado, e a situação do plano">
+                {(plano.orgaos || []).length} órgãos no PNCP
+              </button>
+            </td>
             <td className="text-right">
               {admin && (
                 <button className={btn} disabled={bloqueado} onClick={() => aoAtualizar([], true)}>
@@ -453,13 +483,14 @@ export default function MercadoPage() {
     return () => { vivo = false }
   }, [params, visao, multi])
 
-  // Enquanto uma coleta roda, confere o andamento a cada 5 s e recarrega no fim.
+  // Enquanto uma coleta (ou a busca por molécula) roda, confere o andamento a cada 5 s e recarrega no fim.
+  const algoRodando = !!(status?.coleta?.rodando || status?.busca_molecula?.rodando)
   useEffect(() => {
-    if (!status?.coleta?.rodando) return
+    if (!algoRodando) return
     const t = setInterval(() => {
       getMercadoStatus().then(s => {
         setStatus(s)
-        if (!s.coleta?.rodando) {
+        if (!s.coleta?.rodando && !s.busca_molecula?.rodando) {
           getMercadoOpcoes().then(setOpcoes).catch(() => {})
           setFiltros(f => ({ ...f }))
           setRecarga(n => n + 1)
@@ -467,10 +498,22 @@ export default function MercadoPage() {
       }).catch(() => {})
     }, 5000)
     return () => clearInterval(t)
-  }, [status?.coleta?.rodando, setFiltros])
+  }, [algoRodando, setFiltros])
 
   const aplicar = (f = rascunho) => setFiltros({ ...f })
   const limpar = () => { setRascunho(FILTROS_VAZIOS); setFiltros(FILTROS_VAZIOS) }
+  // 23/11/2026: "N órgãos no PNCP" abre o Plano de compras e desce até o quadro
+  // dos órgãos. O quadro só existe depois que o plano carrega: tenta por até 8 s.
+  const verOrgaosPlano = () => {
+    setVisao('plano')
+    let n = 0
+    const ir = () => {
+      const el = document.getElementById('planos-coletados')
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      else if (n++ < 40) setTimeout(ir, 200)
+    }
+    setTimeout(ir, 50)
+  }
   const porEmpresa = raiz => { const n = { ...filtros, fornecedor: raiz }; setRascunho(n); setFiltros(n) }
   const porMolecula = mol => { const n = { ...filtros, molecula: [mol] }; setRascunho(n); setFiltros(n) }
   const porEstado = uf => { const n = { ...filtros, uf }; setRascunho(n); setFiltros(n) }
@@ -602,7 +645,7 @@ export default function MercadoPage() {
       {carregando && !painel && <div className="py-10 text-center text-gray-500"><Loader2 className="inline animate-spin" /> Carregando…</div>}
       </>}
 
-      <StatusColeta status={status} admin={admin} aoAtualizar={coletar} coletando={coletando} />
+      <StatusColeta status={status} admin={admin} aoAtualizar={coletar} coletando={coletando} aoVerOrgaos={verOrgaosPlano} />
       {visao === 'vendas' && <p className="text-xs text-gray-400">
         Valor empenhado pela Saúde de cada estado, com as anulações descontadas; no Ceará, valor contratado (sem os rescindidos). Pernambuco não informa a data: o ano aparece em janeiro. Minas, Rio de Janeiro e Piauí não trazem a descrição do produto: ali dá para ver quem vende, não a molécula. Os estados não se somam.
       </p>}

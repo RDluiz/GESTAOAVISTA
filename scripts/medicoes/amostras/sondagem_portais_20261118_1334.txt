@@ -1,0 +1,62 @@
+Sondagem dos portais estaduais — 18/11/2026 13:34. Só leitura.
+==============================================================================
+SP  https://dados.sp.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.sp.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+SP  https://www.dadosabertos.sp.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='www.dadosabertos.sp.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionEr)
+RS  https://dados.rs.gov.br: CKAN ok
+      'despesa': 17 conjuntos
+         - 2026 - Despesa do Estado | Contadoria e Auditoria-Geral d | mod. 2026-11-13 | csv/zip,zip/csv
+         - 2023 - Despesas do Estado | Contadoria e Auditoria-Geral d | mod. 2026-04-23 | ZIP,CSV,csv, zip,zip csv
+         - 2022 - Despesas do Estado | Contadoria e Auditoria-Geral d | mod. 2026-04-23 | csv/zip,zip/csv
+         - 2025 - Despesa do Estado | Contadoria e Auditoria-Geral d | mod. 2026-04-23 | csv/zip,zip/csv
+         - 2024 - Despesas do Estado | Contadoria e Auditoria-Geral d | mod. 2026-04-23 | csv, zip,csv/zip,zip/csv
+         - 2021 - Despesas do Estado | Contadoria e Auditoria-Geral d | mod. 2026-04-23 | ZIP
+      'empenho': 0 conjuntos
+      'pagamento': 0 conjuntos
+      'credor': 0 conjuntos
+      'contrato': 3 conjuntos
+         - Contratos do Estado | Contadoria e Auditoria-Geral d | mod. 2026-11-13 | PDF,csv/zip,zip/csv
+         - Layouts dos arquivos | Contadoria e Auditoria-Geral d | mod. 2026-04-23 | PDF
+         - Secretaria Estadual da Saúde - Dados Abertos | Secretaria da Saúde | mod. 2026-11-18 | 
+      'ata registro preco': 0 conjuntos
+      'licitacao': 0 conjuntos
+DF  https://dados.df.gov.br: responde (HTTP 404), mas não é CKAN
+PR  https://dados.pr.gov.br: responde (HTTP 404), mas não é CKAN
+PR  https://www.dadosabertos.pr.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='www.dadosabertos.pr.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionEr)
+MS  https://dados.ms.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.ms.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+AM  https://dados.am.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.am.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+PA  https://dados.pa.gov.br: NÃO RESPONDEU (ConnectTimeout: HTTPSConnectionPool(host='dados.pa.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by ConnectTimeoutError(<urllib)
+MT  https://dados.mt.gov.br: responde (HTTP 404), mas não é CKAN
+AC  https://dados.ac.gov.br: CKAN ok
+      'despesa': 1 conjuntos
+         - Despesa Total com Saúde Per Capita | Secretaria de Estado de Planej | mod. 2022-11-29 | CSV
+      'empenho': 0 conjuntos
+      'pagamento': 0 conjuntos
+      'credor': 0 conjuntos
+      'contrato': 0 conjuntos
+      'ata registro preco': 0 conjuntos
+      'licitacao': 0 conjuntos
+RO  https://dados.ro.gov.br: responde (HTTP 500), mas não é CKAN
+SE  https://dados.se.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.se.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+AL  https://dados.al.gov.br: responde (HTTP 404), mas não é CKAN
+TO  https://dados.to.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.to.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+AP  https://dados.ap.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.ap.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+RR  https://dados.rr.gov.br: NÃO RESPONDEU (ConnectionError: HTTPSConnectionPool(host='dados.rr.gov.br', port=443): Max retries exceeded with url: /api/3/action/status_show (Caused by NameResolutionError("<urlli)
+RN  https://dados.rn.gov.br: CKAN ok
+      'despesa': 0 conjuntos
+      'empenho': 0 conjuntos
+      'pagamento': 0 conjuntos
+      'credor': 0 conjuntos
+      'contrato': 0 conjuntos
+      'ata registro preco': 0 conjuntos
+      'licitacao': 0 conjuntos
+
+Fontes pontuais
+------------------------------------------------------------------------------
+  RN atas (planilha Google, medicamentos): HTTP 200 em 1.9s · text/csv; charset=utf-8
+     ITEM,CATMAT,DESCRIÇÃO,UND,MARCA,CNPJ,FORNECEDOR,VALOR UNITÁRIO,QTD,REGISTRO DE PREÇOS,PREGÃO ELETRÔNICO,UNIDADE DETENTORA,PROCESSO ,VIGÊNCIA 1,,AMOXICILINA 500mg,CAP,EMS,,F WILTON,"0,2100",,90010/2024 - UNICAT/SH,,,00610
+  SE ComprasNet atas: HTTP 200 em 0.3s · text/html; charset=utf-8
+     <!DOCTYPE html> <html lang="pt-br"> <head><meta http-equiv="Content-Type" content="text/html; charset=utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title> Portal ComprasNet.SE / Governo 
+  SP BEC (portal): HTTP 200 em 0.4s · text/html; charset=utf-8
+     <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"> <html> <head id="Head1"><script src="/xplory-Heere-and-may-hadowne-to-any-Macb-Me-to-t" async></sc
+  AL transparência API (utilizações de ARP): HTTP 200 em 0.4s · application/json
+     {"total": 7684, "titulo": "Utiliza\u00e7\u00f5es de Atas de Registro de Pre\u00e7o", "rows": [{"numero_autorizacao": "025-08-2023", "numero_pregao": "12.100/2020 ", "objeto": "MATERIAL DE EXPEDIENTE", "tipo": "PREG\u00c3

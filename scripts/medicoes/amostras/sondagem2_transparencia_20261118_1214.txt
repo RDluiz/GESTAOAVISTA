@@ -1,0 +1,119 @@
+Segunda sondagem do Portal da Transparência — 18/11/2026 11:57. Somente leitura.
+Do banco (só leitura): 985 moléculas da carteira; 45326 UASGs com UF; 112835 itens do Compras.gov (Pesquisa de Preço) já guardados.
+
+==============================================================================
+A. VOLUME — contratos com vigência desde 01/01/2025 (até 400 páginas por órgão)
+==============================================================================
+  36000 Ministério da Saúde: 1858 contratos (0 repetidos descartados) em 125 req / 73s
+  26443 EBSERH: 1219 contratos (0 repetidos descartados) em 83 req / 44s
+  52121 Comando do Exército: 6000 contratos (0 repetidos descartados) em 401 req / 337s  ⚠ NÃO terminou (teto de páginas ou falha)
+  52131 Comando da Marinha: 1485 contratos (0 repetidos descartados) em 100 req / 38s
+  52111 Comando da Aeronáutica: 1086 contratos (0 repetidos descartados) em 74 req / 24s
+
+==============================================================================
+B. UF PELA UASG (código da unidade gestora = UASG → dp_uasg)
+==============================================================================
+  36000 Ministério da Saúde: UF achada em 1858 de 1858 (100%)
+      nos 5 estados: PB 12, RN 5, PI 2, MA 52, CE 64   |   maiores UFs: RJ 595, DF 378, PA 195, MG 123, AM 107
+          57  DISTRITO SANIT.ESP.INDIGENA - CEARA
+          34  SUPERINTENDENCIA DO MINISTERIO DA SAUDE / MA
+          18  DISTRITO SANIT.ESP.INDIGENA - MARANHAO
+          10  DISTRITO SANIT.ESP.INDIGENA - POTIGUARA
+           7  SUPERINTENDENCIA DO MINISTERIO DA SAUDE / CE
+           5  SUPERINTENDENCIA DO MINISTERIO DA SAUDE / RN
+           2  SUPERINTENDENCIA DO MINISTERIO DA SAUDE / PI
+           2  SUPERINTENDENCIA DO MINISTERIO DA SAUDE / PB
+  26443 EBSERH: UF achada em 1219 de 1219 (100%)
+      nos 5 estados: PB 68, RN 59, PI 64, MA 28, CE 71   |   maiores UFs: MG 268, RS 123, SE 107, CE 71, PB 68
+          71  EBSERH COMPLEXO HOSPITALAR DO CEARA
+          64  HOSPITAL UNIVERSITARIO DO PIAUI
+          32  HOSPITAL UNIVERSITARIO LAURO WANDERLEY
+          28  HOSPITAL UNIVERSITARIO ONOFRE LOPES
+          28  HOSPITAL UNIVERSITARIO DA UFMA
+          26  HOSPITAL UNIVERSITARIO ALCIDES CARNEIRO
+          19  MATERNIDADE ESCOLA JANUARIO CICCO
+          12  HOSPITAL UNIVERSITARIO ANA BEZERRA
+  52121 Comando do Exército: UF achada em 6000 de 6000 (100%)
+      nos 5 estados: PB 542, RN 43, PI 243, MA 21, CE 317   |   maiores UFs: PE 1456, RJ 749, PB 542, BA 356, CE 317
+         464  ESCRITORIO REGIONAL OP C PIPA/1º GPT E
+         287  ESCRITORIO REGIONAL OP C PIPA/10ª RM
+         177  ESCRITORIO AVANCADO OP C PIPA/10ª RM
+          40  31º BATALHAO DE INFANTARIA MOTORIZADO
+          35  3º BATALHAO DE ENGENHARIA DE CONSTRUCAO
+          32  BASE ADMINISTRATIVA DA GUARNICAO DE JP
+          21  2º BATALHAO DE ENGENHARIA DE CONSTRUCAO
+          16  24º BATALHAO DE INFANTARIA DE SELVA
+  52131 Comando da Marinha: UF achada em 1484 de 1485 (100%)
+      nos 5 estados: PB 0, RN 111, PI 50, MA 31, CE 31   |   maiores UFs: RJ 694, DF 201, RN 111, SP 67, PA 51
+          50  CAPITANIA DOS PORTOS DO  PIAUI
+          33  BASE NAVAL DE NATAL
+          31  CAPITANIA DOS PORTOS DO MARANHAO
+          31  ESCOLA DE APRENDIZES-MARINHEIROS DO CEARA
+          26  CAPITANIA DOS PORTOS DO RIO GRANDE DO NORTE
+          15  CENTRO DE INTENDENCIA DA MARINHA EM NATAL
+          10  HOSPITAL NAVAL DE NATAL
+           5  COMANDO DO 3.DISTRITO NAVAL
+  52111 Comando da Aeronáutica: UF achada em 1086 de 1086 (100%)
+      nos 5 estados: PB 0, RN 24, PI 0, MA 2, CE 14   |   maiores UFs: RJ 408, SP 197, DF 68, RR 66, AM 51
+          24  BASE AEREA DE NATAL
+          14  BASE AEREA DE FORTALEZA
+           2  CENTRO DE LANCAMENTO DE ALCANTARA
+
+==============================================================================
+C/D. ITENS (sem duplicata, medicamento pelo ITEM) e SOBREPOSIÇÃO com o que o sistema já tem
+==============================================================================
+  36000 Ministério da Saúde: 165 contratos (135 nos 5 estados) → 499 itens, 98 de medicamento (80 nos 5 estados), 56 com molécula da carteira
+      já no sistema: item idêntico 57 (58%) · mesma compra, outro item 38 (39%) · NOVO 3 (3%)
+  26443 EBSERH: 320 contratos (290 nos 5 estados) → 962 itens, 62 de medicamento (60 nos 5 estados), 33 com molécula da carteira
+      já no sistema: item idêntico 2 (3%) · mesma compra, outro item 9 (15%) · NOVO 51 (82%)
+  52121 Comando do Exército: 1196 contratos (1166 nos 5 estados) → 1660 itens, 2 de medicamento (2 nos 5 estados), 2 com molécula da carteira
+      já no sistema: item idêntico 0 (0%) · mesma compra, outro item 0 (0%) · NOVO 2 (100%)
+  52131 Comando da Marinha: 253 contratos (223 nos 5 estados) → 676 itens, 0 de medicamento (0 nos 5 estados), 0 com molécula da carteira
+      já no sistema: item idêntico 0 (0%) · mesma compra, outro item 0 (0%) · NOVO 0 (0%)
+  52111 Comando da Aeronáutica: 70 contratos (40 nos 5 estados) → 256 itens, 14 de medicamento (2 nos 5 estados), 13 com molécula da carteira
+      já no sistema: item idêntico 0 (0%) · mesma compra, outro item 0 (0%) · NOVO 14 (100%)
+
+  Exemplos de itens NOVOS com molécula da carteira (UF | unidade | molécula | fornecedor | qtd | valor):
+    DF | DEPARTAMENTO DE LOGISTICA EM SAUDE | ICATIBANTO | TAKEDA FARMACEUTICA BRASIL L | qtd 680 | R$ 6.414,10
+    CE | EBSERH COMPLEXO HOSPITALAR DO CEAR | DOXORRUBICINA | NSA DISTRIBUIDORA DE MEDICAM | qtd 300 | R$ 38,00
+    PI | HOSPITAL UNIVERSITARIO DO PIAUI | PROGESTERONA | INSTITUTO HERMES PARDINI S/A | qtd 6 | R$ 34,50
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | FIBRINOGENIO | CIASAUDE COMERCIO, REPRESENT | qtd 2500 | R$ 5,00
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | TROMBINA | CIASAUDE COMERCIO, REPRESENT | qtd 50000 | R$ 6,00
+    RN | HOSPITAL UNIVERSITARIO ONOFRE LOPE | TROMBINA | DIAGNOCEL COMERCIO E REPRESE | qtd 31400 | R$ 3,27
+    RN | HOSPITAL UNIVERSITARIO ONOFRE LOPE | FIBRINOGENIO | DIAGNOCEL COMERCIO E REPRESE | qtd 15000 | R$ 3,89
+    PI | HOSPITAL UNIVERSITARIO DO PIAUI | ESTRADIOL | ESSE ENE COMERCIO E SERVICOS | qtd 1200 | R$ 7,20
+    RN | HOSPITAL UNIVERSITARIO ONOFRE LOPE | TROMBINA | DIAGNOCEL COMERCIO E REPRESE | qtd 31400 | R$ 3,27
+    RN | HOSPITAL UNIVERSITARIO ONOFRE LOPE | FIBRINOGENIO | DIAGNOCEL COMERCIO E REPRESE | qtd 15000 | R$ 3,89
+    RN | HOSPITAL UNIVERSITARIO ONOFRE LOPE | TESTOSTERONA | CDH - CENTRO DE DIAGNOSTICO  | qtd 3000 | R$ 7,69
+    RN | MATERNIDADE ESCOLA JANUARIO CICCO | DIMETILA | SISPACK MEDICAL LTDA. | qtd 2 | R$ 12.500,00
+    RN | MATERNIDADE ESCOLA JANUARIO CICCO | DIMETILA | SISPACK MEDICAL LTDA. | qtd 4 | R$ 233,00
+    PB | HOSPITAL UNIVERSITARIO JULIO BANDE | ESTRADIOL | SG TECNOLOGIA CLINICA LTDA | qtd 4300 | R$ 12,83
+    PB | HOSPITAL UNIVERSITARIO JULIO BANDE | PROGESTERONA | SG TECNOLOGIA CLINICA LTDA | qtd 6200 | R$ 9,35
+    PB | HOSPITAL UNIVERSITARIO JULIO BANDE | DIMETILA | WORLD CLEAN DISTRIBUIDORA DE | qtd 12 | R$ 1.010,00
+    RN | HOSPITAL UNIVERSITARIO ANA BEZERRA | DIMETILA | WT DISTRIBUIDORA LTDA | qtd 1750 | R$ 13,33
+    RN | HOSPITAL UNIVERSITARIO ANA BEZERRA | DIMETILA | WT DISTRIBUIDORA LTDA | qtd 8 | R$ 13,74
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | AMOXICILINA SODICA, OXACILINA SODICA | DIAG SOLUTION ARTIGOS MEDICO | qtd 2400 | R$ 0,30
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | AMPICILINA SODICA | DIAG SOLUTION ARTIGOS MEDICO | qtd 500 | R$ 0,30
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | AMPICILINA SODICA, SULBACTAM SODICO | DIAG SOLUTION ARTIGOS MEDICO | qtd 250 | R$ 0,30
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | CEFAZOLINA SODICA | DIAG SOLUTION ARTIGOS MEDICO | qtd 250 | R$ 0,30
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | CEFTRIAXONA SODICA | DIAG SOLUTION ARTIGOS MEDICO | qtd 2400 | R$ 0,30
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | CIPROFLOXACINO | DIAG SOLUTION ARTIGOS MEDICO | qtd 1700 | R$ 0,30
+    MA | HOSPITAL UNIVERSITARIO DA UFMA | ERTAPENEM | DIAG SOLUTION ARTIGOS MEDICO | qtd 2400 | R$ 0,30
+
+==============================================================================
+E. VENCEDOR POR ITEM DA LICITAÇÃO (/licitacoes por mês + /licitacoes/itens-licitados)
+==============================================================================
+  26443 EBSERH 03/2025: 0 licitações
+  26443 EBSERH 09/2025: 0 licitações
+  26443 EBSERH 10/2026: 0 licitações
+  52121 Comando do Exército 03/2025: 0 licitações
+  52121 Comando do Exército 09/2025: 0 licitações
+  52121 Comando do Exército 10/2026: 0 licitações
+
+==============================================================================
+RESUMO
+==============================================================================
+  contratos lidos: Saúde 1858, EBSERH 1219, Exército 6000, Marinha 1485, Aeronáutica 1086
+  contratos nos 5 estados: Saúde 135, EBSERH 290, Exército 1166, Marinha 223, Aeronáutica 40
+  itens de medicamento olhados: 176 — já no sistema 106 (60%), NOVOS 70 (40%)
+  requisições: 2793 em 1020s

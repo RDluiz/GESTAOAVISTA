@@ -116,8 +116,18 @@ def run(playwright: Playwright, caminho_pasta: str = None, usuario: Optional[str
         # --- 4. PREENCHIMENTO DOS FILTROS ---
         painel_relatorio = page.get_by_role("tabpanel", name=re.compile(r"Mapa de Vendas", re.IGNORECASE))
 
+        def esperar_carregamento(limite_ms: int = 60000) -> None:
+            """18/11/2026: o site cobre a tela com um "carregando" (div.ui-blockui)
+            que intercepta o clique — em 18/11 09:30 o clique esperou 30 s e falhou.
+            Espera o bloqueio sumir antes de mexer nos campos."""
+            try:
+                page.locator(".ui-blockui").first.wait_for(state="hidden", timeout=limite_ms)
+            except Exception:  # noqa: BLE001 — sem bloqueio na tela, segue
+                pass
+
         def preencher_data(campo, valor: str) -> None:
             expect(campo).to_be_visible()
+            esperar_carregamento()
             campo.click()
             campo.press("Control+A")
             campo.type(valor, delay=50)

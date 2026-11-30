@@ -149,7 +149,27 @@ def atas_da_pagina(html: str) -> list[dict]:
     return out
 
 
+def total_da_busca(html: str, cod_orgao: str, ano: int):
+    """Total de atas; 0 quando a tela confirma o filtro (órgão e ano ecoados) e
+    não traz grade. Medido em 19/11/2026: FUNESA 2026 e FSPH 2025 voltam o
+    formulário com o filtro aplicado, sem grade e sem "Nenhum registro" — o
+    leitor tratava como falha e o SE inteiro ficava incompleto todo dia. Sem o
+    eco do filtro não dá para afirmar zero (silêncio da fonte): None."""
+    total = total_declarado(html)
+    if total is not None:
+        return total
+    if atas_da_pagina(html) or "Exibindo resultados" in html:
+        return None
+    c = campos(html).campos
+    if c.get(f"{P}cmbOrgao") == str(cod_orgao) and c.get(f"{P}cmbAno") == str(ano):
+        return 0
+    return None
+
+
 def alvo_da_pagina(html: str, n: int):
+    # 19/11/2026: o site passou a escapar as aspas do href (&#39;) — sem o
+    # unescape o leitor parava em "sem link para a página 2 (20 de 247)".
+    html = _html.unescape(html)
     for alvo, txt in re.findall(r"__doPostBack\('([^']*lstPaginacao1[^']*)',''\)\"[^>]*>\s*(\d+)\s*</a>", html):
         if int(txt) == n:
             return alvo
@@ -237,7 +257,7 @@ def coletar_ano(sessao, ano: int, sigla: str = "SES") -> tuple[list[dict], dict]
                   f"{P}txtFiltro": FILTRO, "__EVENTTARGET": "",
                   f"{P}btnPesq": c.campos.get(f"{P}btnPesq", "Pesquisar")})
     pagina_html = _post(sessao, dados)
-    total = total_declarado(pagina_html)
+    total = total_da_busca(pagina_html, cod, ano)
     if total is None:
         raise ErroFonte(f"SE ComprasNet {sigla} {ano}: a tela não informou o total de atas")
     itens, lidas, pagina = [], 0, 1

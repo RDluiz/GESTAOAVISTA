@@ -76,9 +76,11 @@ def montar_filtro(user: dict, uf: str = "", consultor: str = "", esfera: str = "
     if chips is not None:
         ufs = chips if ufs is None else (ufs & chips)
     esferas = {e for e in _lista(esfera) if e in ("E", "M", "F", "X")} or None
+    from app.flags import modulo_ativo
+    # com_kpi (25/11/2026): editais abertos × checklist do KPI só com o módulo KPI ligado
     return _svc().Filtro(ufs=ufs, ufs_chips=chips, esferas=esferas, meses_nossos=meses,
                          meses_externos=meses_externos or None, clientes_proprios=proprios,
-                         clientes_outros=outros)
+                         clientes_outros=outros, com_kpi=modulo_ativo("kpi"))
 
 
 @router.get("/ficha")

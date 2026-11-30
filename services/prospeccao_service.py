@@ -27,6 +27,7 @@ quebraria esse cálculo. As três tabelas convivem sem se tocar.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import date, timedelta
 
@@ -666,7 +667,7 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                     f"(timeouts/erros) — a API do PNCP está instável. "
                     f"ABORTADO para não gravar resultado parcial enganoso. "
                     f"Tente de novo em alguns minutos.")
-                logger.error("PROSPECÇÃO ABORTADA: %s", motivo_aborto)
+                # 18/11/2026: o erro é registrado uma vez só, no fim (saía duplicado no log)
                 if progresso:
                     progresso(f"ABORTADO: {motivo_aborto}", i, len(alvos))
                 break
@@ -700,7 +701,6 @@ def varrer(db, moleculas: list[str] | None = None, ufs: list[str] | None = None,
                 # nunca gravar "nada encontrado" por cima de uma falha.
                 abortado = True
                 motivo_aborto = (f"Falha na busca de {mol}: {e}")
-                logger.error("PROSPECÇÃO ABORTADA: %s", motivo_aborto)
                 if progresso:
                     progresso(f"ABORTADO: {motivo_aborto}", i, len(alvos))
                 break
@@ -1404,3 +1404,43 @@ def marcar_lidos(db, ids: list | None = None,
         return cur.rowcount
     finally:
         conn.close()
+
+
+# ── prospecção nacional pelo agendador (18/11/2026) ──────────────────────
+
+#: Decisão do Luiz (18/11/2026): a busca cobre as 27 UFs sozinha; cada
+#: consultor VÊ a sua região (as rotas filtram por `get_user_ufs`). O botão
+#: manual continua varrendo a região de quem clicou.
+META_CURSOR_NACIONAL = "prospeccao_nacional_cursor"
+
+
+def por_rodada_nacional() -> int:
+    """Moléculas por rodada. 0 (padrão) = desligada: ligar só depois de medir
+    uma rodada (scripts/medicoes/medir_prospeccao_nacional.py)."""
+    try:
+        return max(0, int(os.environ.get("PROSPECCAO_NACIONAL_POR_RODADA", "0")))
+    except ValueError:
+        return 0
+
+
+def rodada_nacional(db, progresso=None, cancelado=None) -> dict | None:
+    """Varre as próximas N moléculas (contratos + prioritários, em rodízio) em
+    TODO o Brasil (ufs=None). O cursor só avança se a rodada terminou ok — o
+    que falhou é refeito na próxima. None = desligada ou sem moléculas."""
+    n = por_rodada_nacional()
+    if n <= 0:
+        return None
+    alvos = sorted({m for f in (FONTE_CONTRATOS, FONTE_PRIORITARIOS)
+                    for m in (moleculas_de(db, f, None, limite=10**9) or []) if m})
+    if not alvos:
+        return None
+    try:
+        ini = int(db.get_meta(META_CURSOR_NACIONAL, "0") or 0) % len(alvos)
+    except ValueError:
+        ini = 0
+    lote = [alvos[(ini + k) % len(alvos)] for k in range(min(n, len(alvos)))]
+    r = varrer(db, moleculas=lote, ufs=None, progresso=progresso, cancelado=cancelado)
+    if r.get("ok") and not r.get("abortado") and not r.get("interrompido"):
+        db.set_meta(META_CURSOR_NACIONAL, str((ini + len(lote)) % len(alvos)))
+    r["lote"] = lote
+    return r

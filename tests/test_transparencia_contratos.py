@@ -438,6 +438,8 @@ PDP = item("1550200590063202400011", "OUTROS CONTRATOS DE TRANSFERÊNCIA DE TECN
     "AQUISIÇÃO, REALIZAÇÃO DOS SERVIÇOS DE ADEQUAÇÃO E INSTALAÇÃO DE APARELHO DE TOMOGRAFIA",
     "CONTRATAÇÃO DE AQUISIÇÃO DE GÊNEROS ALIMENTÍCIOS",
     "MANUTENÇÃO EM EQUIPAMENTOS DE COZINHA INDUSTRIAL",
+    "FORNECIMENTO DE ENERGIA ELÉTRICA NA MODALIDADE VAREJISTA",   # Raízen → aciclovir R$ 2,6 mi
+    "AQUISIÇÃO DE ÓLEO DIESEL MARÍTIMO (ODM)",
 ])
 def test_contrato_de_equipamento_ti_servico_ou_alimento_nao_grava_remedio(db, objeto):
     api = ApiFalsa(contratos={"26443": [[contrato(1, objeto=objeto)]]}, itens={1: [DOXO]})

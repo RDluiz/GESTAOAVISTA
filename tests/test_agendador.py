@@ -167,3 +167,34 @@ def test_varredura_manual_recusa_se_agendador_esta_rodando(db_vazio, monkeypatch
     assert e.value.status_code == 409
     with op._lock:
         assert op._estado["rodando"] is False  # não deixou o estado preso
+
+
+# 18/11/2026 — reinício do sistema deixava a trava do processo morto por até 6 h
+# (log de 18/11: 'licitacoes_nacional'/'oportunidades' "outro processo está rodando"
+# a cada reinício, sendo o "outro" o processo fechado).
+
+def test_trava_de_processo_morto_na_mesma_maquina_e_liberada(db_vazio, monkeypatch):
+    import socket
+    host = socket.gethostname()
+    assert T.reivindicar(db_vazio, "oportunidades", 6 * 3600, dono=f"{host}:999999")
+    monkeypatch.setattr(T, "_processo_vivo", lambda pid: pid != 999999)
+    assert T.reivindicar(db_vazio, "oportunidades", 6 * 3600) is True
+
+
+def test_trava_de_processo_vivo_continua_valendo(db_vazio, monkeypatch):
+    import socket
+    host = socket.gethostname()
+    assert T.reivindicar(db_vazio, "oportunidades", 6 * 3600, dono=f"{host}:12345")
+    monkeypatch.setattr(T, "_processo_vivo", lambda pid: True)
+    assert T.reivindicar(db_vazio, "oportunidades", 6 * 3600) is False
+
+
+def test_trava_de_outra_maquina_nao_e_julgada_pelo_pid(db_vazio, monkeypatch):
+    assert T.reivindicar(db_vazio, "pncp", 6 * 3600, dono="OUTRA-MAQUINA:1")
+    monkeypatch.setattr(T, "_processo_vivo", lambda pid: False)
+    assert T.reivindicar(db_vazio, "pncp", 6 * 3600) is False
+
+
+def test_processo_atual_esta_vivo():
+    import os
+    assert T._processo_vivo(os.getpid()) is True

@@ -207,12 +207,14 @@ PB_PNCP_ESTAVEL_DIAS = 120    # processo mais velho que isto: a conferência gua
 
 
 def _pncp_get(sessao, caminho: str, params=None):
-    """JSON (200), None (204/404 = não há) ou ErroFonte (fora do ar)."""
+    """JSON (200), None (204/400/404 = não há) ou ErroFonte (fora do ar).
+    400: endereço inválido gravado pela PB (ex.: /orgaos/00000000001197/…, medido
+    em 19/11/2026) — nunca vai existir; não é o PNCP fora do ar."""
     try:
         r = sessao.get(PNCP_API + caminho, params=params, timeout=60)
     except Exception as e:  # noqa: BLE001
         raise ErroFonte(f"PNCP {caminho}: {e}") from e
-    if r.status_code in (204, 404):
+    if r.status_code in (204, 400, 404):
         return None
     if r.status_code != 200:
         raise ErroFonte(f"PNCP {caminho}: HTTP {r.status_code}")
@@ -327,6 +329,10 @@ def conferir_pb(sessao, brutos: list, contratacoes: dict, hoje: date, cache=None
     for it in brutos:
         por_proc.setdefault(_s(it.get("nuProcesso")), []).append(it)
     itens, problemas, descartadas = [], {}, 0
+    if e_remedio:
+        # 19/11/2026: a 1ª carga foi ao PNCP para TODOS os 4.526 processos da PB
+        # (papel, obra, alimento…). Só vale conferir onde há medicamento.
+        por_proc = {p: ls for p, ls in por_proc.items() if any(e_remedio(_s(x.get("descricao"))) for x in ls)}
     for n, (proc, linhas) in enumerate(por_proc.items(), 1):
         c = contratacoes.get(proc)
         ano = linhas[0].get("ano")
@@ -349,7 +355,6 @@ def conferir_pb(sessao, brutos: list, contratacoes: dict, hoje: date, cache=None
                 pares = guardado[1]
         if pares:
             itens += [item_pb_pncp(proc, ano, i, r, c) for i, r in pares]
-            descartadas += len(linhas)
         elif all(_linha_se_confirma(it) for it in linhas):
             itens += [item_pb(it, c) for it in linhas]
         else:
@@ -402,8 +407,8 @@ def coletar_pb(sessao, hoje: date | None = None, cache=None, e_remedio=None, pro
     if descartadas:
         r0 = next(iter(rels.values()), None)
         if r0 is not None:
-            r0["detalhe"].append(f"{descartadas} linhas da PB com item × resultado embaralhado (par tirado do PNCP "
-                                 f"ou descartado)")
+            r0["detalhe"].append(f"{descartadas} linhas da PB descartadas: item × resultado embaralhado e "
+                                 f"processo sem resultado no PNCP")
     return itens, list(rels.values())
 
 
@@ -590,8 +595,7 @@ def atualizar(db, uf: str, sessao=None, hoje: date | None = None, progresso=None
         if sem_mudanca and not itens and all(r["completo"] for r in rels):
             # arquivo igual ao da última leitura: o que está no banco continua valendo
             db.set_meta(META.format(uf=uf), hoje.isoformat())
-            return {"gravados": 0, "descartados": {}, "anos": {}, "completo": True, "sem_mudanca": True,
-                    "busca_molecula": _busca_segura(db, sessao, hoje, progresso)}
+            return {"gravados": 0, "descartados": {}, "anos": {}, "completo": True, "sem_mudanca": True}
         for o, e in etags.items():
             if e and all(r["completo"] for r in rels):
                 db.set_meta(rs_licitacon.META.format(orgao=o), e)
@@ -619,14 +623,22 @@ def atualizar(db, uf: str, sessao=None, hoje: date | None = None, progresso=None
         db.set_meta(META.format(uf=uf), hoje.isoformat())
         if FONTES.get(uf, "compras_gov") == "compras_gov":
             db.set_meta(META_MENSAL.format(uf=uf), hoje.isoformat())
-    res["busca_molecula"] = _busca_segura(db, sessao, hoje, progresso)
+    # ALTERADO em 23/11/2026: a busca por molécula (nacional) saiu daqui. Rodava
+    # no fim de CADA estado e, se não terminasse, recomeçava do zero no seguinte.
+    # Agora é etapa própria: coleta.busca_molecula_nacional.
     return res
 
 
-def _busca_segura(db, sessao, hoje, progresso) -> dict:
-    """A busca por molécula complementa; nunca derruba a coleta do estado."""
+def busca_molecula_pendente(db, hoje: date) -> bool:
+    """A varredura por molécula está para vencer (2×/semana, decisão de 23/11/2026)?"""
+    from . import pesquisa_preco as P
+    return P.pendente(db, hoje)
+
+
+def _busca_segura(db, sessao, hoje, progresso, forcar: bool = False, trava=None) -> dict:
+    """A busca por molécula complementa; nunca derruba quem a chamou."""
     try:
-        return busca_por_molecula(db, sessao, hoje, progresso)
+        return busca_por_molecula(db, sessao, hoje, progresso, forcar=forcar, trava=trava)
     except Exception as e:  # noqa: BLE001
         logger.exception("Busca por molécula")
         return {"erro": str(e)}
@@ -636,14 +648,20 @@ META_MARCA_V2 = "dados_publicos_marca_fusao_v2"
 META_MENSAL = "licitacoes_{uf}_leitura_mensal"
 
 
-def busca_por_molecula(db, sessao=None, hoje: date | None = None, progresso=None, forcar: bool = False) -> dict:
-    """Varredura nacional da Pesquisa de Preço (pesquisa_preco.py), no máximo 1×/dia.
-    Grava todos os estados; só é marcada como feita se completa."""
+def busca_por_molecula(db, sessao=None, hoje: date | None = None, progresso=None, forcar: bool = False,
+                       trava=None) -> dict:
+    """Varredura nacional da Pesquisa de Preço (pesquisa_preco.py), no máximo a cada
+    P.DIAS_ENTRE_VARREDURAS dias. Grava todos os estados; só é marcada como feita se
+    completa. Retoma as consultas já respondidas (P.progresso_guardado).
+    `trava()`: gerenciador de contexto em volta da GRAVAÇÃO (a rede roda fora dele)."""
+    from contextlib import nullcontext
+
     from . import pesquisa_preco as P
     from .comum import nova_sessao
     hoje = hoje or date.today()
-    if not forcar and db.get_meta(P.META_DIA, "") == hoje.isoformat():
-        return {"ja_feita_hoje": True}
+    if not forcar and not P.pendente(db, hoje):
+        ultima = db.get_meta(P.META_DIA, "")
+        return {"em_dia": True, "ultima": ultima, "proxima": P.proxima_varredura(ultima).isoformat()}
     garantir_tabela(db, forcar=True)
     conn = db.get_connection()
     try:
@@ -658,7 +676,22 @@ def busca_por_molecula(db, sessao=None, hoje: date | None = None, progresso=None
         gravar(db, [], rels)
         return {"completo": False, "medicamentos": 0}
     sessao = sessao or nova_sessao()
-    itens, rels = P.coletar(sessao, pdms, list(NOMES), hoje, INICIO, progresso)
+    itens, rels = P.coletar(sessao, pdms, list(NOMES), hoje, INICIO, progresso,
+                            feitas=P.progresso_guardado(db, hoje),
+                            guardar=lambda lote: P.guardar_progresso(db, lote, hoje))
+    with (trava() if trava else nullcontext()):
+        res = _gravar_busca(db, itens, rels, hoje)
+    try:   # CNPJ do órgão comprador — para a aba Contratos reconhecer o mesmo cliente
+        uasg = P.atualizar_uasgs(db, sessao, list(NOMES), hoje, progresso=progresso)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("Cadastro de UASG")
+        uasg = {"erro": str(e)}
+    return {"completo": res["completo"], "medicamentos": len(pdms), "gravados": res["gravados"],
+            "repetidos_fundidos": res["repetidos_fundidos"], "unidades": uasg}
+
+
+def _gravar_busca(db, itens, rels, hoje) -> dict:
+    from . import pesquisa_preco as P
     if not db.get_meta(META_MARCA_V2, ""):
         # A 1ª fusão (08/11/2026) não exigia a mesma molécula e copiou marca errada
         # para linhas de outras fontes. Limpa uma vez; esta gravação recopia certo.
@@ -673,13 +706,8 @@ def busca_por_molecula(db, sessao=None, hoje: date | None = None, progresso=None
     res = gravar(db, itens, rels)
     if res["completo"]:
         db.set_meta(P.META_DIA, hoje.isoformat())
-    try:   # CNPJ do órgão comprador — para a aba Contratos reconhecer o mesmo cliente
-        uasg = P.atualizar_uasgs(db, sessao, list(NOMES), hoje, progresso=progresso)
-    except Exception as e:  # noqa: BLE001
-        logger.exception("Cadastro de UASG")
-        uasg = {"erro": str(e)}
-    return {"completo": res["completo"], "medicamentos": len(pdms), "gravados": res["gravados"],
-            "repetidos_fundidos": res["repetidos_fundidos"], "unidades": uasg}
+        P.limpar_progresso(db)      # incompleta: o guardado fica e a próxima só refaz o que faltou
+    return res
 
 
 def situacao(db) -> list:

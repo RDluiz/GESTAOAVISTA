@@ -550,6 +550,42 @@ e recolhe o resto em "ver os outros N itens do processo". Quando a busca casa
 pelo processo inteiro (nº, edital, cliente), todos os itens casam e nada é
 recolhido.
 
+### Molécula do item — acento e valor lixo (25/11/2026)
+
+Medido no `dados.db` de 25/11 (recálculo em memória, sem gravar): 469 itens
+ativos do checklist sem molécula. Dois defeitos explicavam 303 deles:
+
+- `kpi_nao_captados._moleculas` passava o texto cru para `base_lista`, que
+  espera maiúsculas sem acento: "TIOTRÓPIO, BROM DE" virava vazio (Spiriva, 92
+  itens), "ZIRCÔNIO SÓDICO… CIC" também (Lokelma, 77), e "ACETILCISTEÍNA"
+  virava "ACETILCISTE" (47 códigos com molécula cortada). Agora normaliza com
+  `MN.norm` antes.
+- `kpi_produtos._mapa_origem` e o mapa do cruzamento deixavam um princípio
+  ativo lixo da proposta ("1", "MAT MED") sobrescrever o do contrato: OZURDEX
+  (item 3725) é DEXAMETASONA no contrato e "1" na proposta — 46 itens.
+  Agora valor que não vira molécula é ignorado.
+
+| | antes | depois |
+|---|---:|---:|
+| itens sem molécula | 469 | 165 |
+| editais no cruzamento | 8.659 | 8.714 (+55 que nem entravam) |
+| captado | 1.937 | 1.966 |
+| data remarcada | 701 | 714 |
+| edital sem o item | 1.886 | 1.892 |
+| não captado | 4.135 | 4.142 |
+
+Edital a edital: nenhum piorou; 17 melhoraram (edital sem o item → captado 8,
+→ data remarcada 7; não captado → data remarcada 2). `VERSAO_REGRA` de
+`kpi_nao_captados` e `kpi_ligacao` foram para 2026-11-25: o próximo acesso
+ao KPI recalcula.
+
+Os 165 que sobram são marcas que o sistema não conhece (NOXX, EYDENZELT,
+AVTOZMA…). A aba Moléculas casa esses itens pela marca conhecida DA MOLÉCULA
+consultada (catálogo, nossos contratos/empenhos, marcas dos vencedores) —
+`molecula_ficha.checklist_dos_editais`, item marcado "pela marca". O de-para
+manual (Processos KPI → Não captados) continua sendo o jeito de resolver
+de vez.
+
 ## Próximas fases
 5. Varredura dedicada de dispensas por órgão (350 órgãos com DL no checklist) para subir a
    cobertura do andamento das DL acima dos 16% do radar.

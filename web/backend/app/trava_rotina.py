@@ -31,6 +31,47 @@ def dono_atual() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
+def _processo_vivo(pid: int) -> bool:
+    """O processo `pid` desta máquina ainda existe? Na dúvida, True (não toma a trava)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return True
+    if pid <= 0:
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            h = k32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return k32.GetLastError() == 5             # acesso negado = existe
+            codigo = ctypes.c_ulong()
+            ok = k32.GetExitCodeProcess(h, ctypes.byref(codigo))
+            k32.CloseHandle(h)
+            return (not ok) or codigo.value == 259         # STILL_ACTIVE
+        except Exception:  # noqa: BLE001
+            return True
+    try:
+        os.kill(pid, 0)                                    # POSIX: sinal 0 só testa
+        return True
+    except ProcessLookupError:
+        return False
+    except Exception:  # noqa: BLE001 — sem permissão etc.: existe
+        return True
+
+
+def _dono_morto(dono) -> bool:
+    """Dono 'maquina:pid' DESTA máquina cujo processo já não existe (18/11/2026:
+    reiniciar o sistema deixava a trava do processo fechado por até 6 h)."""
+    host, _, pid = str(dono or "").rpartition(":")
+    if not host or host != socket.gethostname() or not pid.isdigit():
+        return False
+    if int(pid) == os.getpid():
+        return False
+    return not _processo_vivo(int(pid))
+
+
 def _ler(conn, chave):
     row = conn.execute("SELECT valor FROM app_meta WHERE chave=?", (chave,)).fetchone()
     if not row or not row[0]:
@@ -53,7 +94,8 @@ def reivindicar(db, nome: str, ttl_s: int, dono: str | None = None, origem: str 
         atual = _ler(conn, chave)
         livre = (atual is None
                  or atual.get("dono") == dono
-                 or agora - float(atual.get("desde", 0)) > float(atual.get("ttl", ttl_s)))
+                 or agora - float(atual.get("desde", 0)) > float(atual.get("ttl", ttl_s))
+                 or _dono_morto(atual.get("dono")))
         if livre:
             valor = json.dumps({"dono": dono, "desde": agora, "ttl": ttl_s, "origem": origem})
             conn.execute(

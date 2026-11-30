@@ -445,7 +445,11 @@ def _node_pdf(dados):
     cli = os.path.join(os.path.dirname(__file__), "..", "scripts", "molecula_pdf_cli.mjs")
     if not shutil.which("node"):
         pytest.skip("node ausente")
-    r = subprocess.run(["node", cli], input=json.dumps(dados), capture_output=True, text=True, timeout=60)
+    # CORRIGIDO em 30/11/2026: sem encoding, o Windows lê a saída do Node em cp1252;
+    # UTF-8 com "Á"/"Í" (bytes 0x81/0x8D) não existe em cp1252, a thread de leitura
+    # falha e r.stdout volta None ("NoneType is not iterable"). No Linux passava.
+    r = subprocess.run(["node", cli], input=json.dumps(dados), capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     return r.stdout
 

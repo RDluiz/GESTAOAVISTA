@@ -114,7 +114,7 @@ def test_so_carteira_classe_6505(db_vazio):
         conn.close()
 
 
-def test_varredura_grava_todos_os_estados_uma_vez_por_dia(db_vazio):
+def test_varredura_grava_todos_os_estados_e_respeita_a_frequencia(db_vazio):
     _catalogo(db_vazio, ("18503", "TRASTUZUMABE", "6505"))
     s = Sessao({"18503": [_reg(), _reg(id_item="9255500600387202600026", uf="SP", forn="07724173000444",
                                        nome="ROCHE", marca="ROCHE", unit=7625.71),
@@ -124,7 +124,9 @@ def test_varredura_grava_todos_os_estados_uma_vez_por_dia(db_vazio):
     linhas = _linhas(db_vazio)
     assert {(x[0], x[3]) for x in linhas} == {("RN", "DAIICHI SANKYO"), ("SP", "ROCHE")}
     assert all(x[6] == "TRASTUZUMABE" for x in linhas)
-    assert L.busca_por_molecula(db_vazio, s, HOJE) == {"ja_feita_hoje": True}
+    # 23/11/2026: era "1×/dia"; agora 2×/semana — no mesmo dia, em dia, sem consultar
+    assert L.busca_por_molecula(db_vazio, s, HOJE) == {"em_dia": True, "ultima": "2026-11-08",
+                                                        "proxima": "2026-11-11"}
     assert sorted(s.chamadas) == [("18503", "E"), ("18503", "F"), ("18503", "M")]
 
 
@@ -253,3 +255,67 @@ def test_consulta_que_falha_ganha_segunda_chance(db_vazio):
 
     r = L.busca_por_molecula(db_vazio, Instavel({"18503": [_reg()]}), HOJE)
     assert r["completo"] and db_vazio.get_meta(P.META_DIA, "") == HOJE.isoformat()
+
+
+# ── 23/11/2026: 2×/semana, retomada após reinício, fora de cada estado ───
+
+def test_frequencia_duas_vezes_por_semana(db_vazio):
+    _catalogo(db_vazio, ("18503", "TRASTUZUMABE", "6505"))
+    db_vazio.set_meta(P.META_DIA, "2026-11-06")              # 2 dias antes: em dia
+    s = Sessao({"18503": [_reg()]})
+    assert L.busca_por_molecula(db_vazio, s, HOJE)["em_dia"] and s.chamadas == []
+    assert not L.busca_molecula_pendente(db_vazio, HOJE)
+    db_vazio.set_meta(P.META_DIA, "2026-11-05")              # 3 dias: roda
+    assert L.busca_molecula_pendente(db_vazio, HOJE)
+    assert L.busca_por_molecula(db_vazio, s, HOJE)["completo"] and len(s.chamadas) == 3
+
+
+def test_reiniciado_no_meio_continua_de_onde_parou(db_vazio):
+    _catalogo(db_vazio, ("18503", "TRASTUZUMABE", "6505"))
+    # o sistema caiu depois de guardar a estadual e a municipal
+    P.guardar_progresso(db_vazio, [(P.chave_tarefa("18503", "E"), [_reg()]),
+                                   (P.chave_tarefa("18503", "M"), [])], HOJE)
+    s = Sessao({"18503": [_reg(uf="SP")]})                   # se consultasse a E de novo, viria SP
+    r = L.busca_por_molecula(db_vazio, s, HOJE)
+    assert r["completo"] and s.chamadas == [("18503", "F")]
+    assert [x[0] for x in _linhas(db_vazio)] == ["RN"]       # a estadual veio do guardado
+    assert P.progresso_guardado(db_vazio, HOJE) == {}        # completa: guardado limpo
+
+
+def test_incompleta_guarda_o_que_respondeu_e_so_refaz_o_que_faltou(db_vazio):
+    _catalogo(db_vazio, ("18503", "TRASTUZUMABE", "6505"), ("12996", "PEMBROLIZUMABE", "6505"))
+    conn = db_vazio.get_connection()
+    with conn:
+        conn.execute("INSERT INTO contratos (contrato, cnpj, orgao, uf_cliente, principio_ativo, vigencia) "
+                     "VALUES ('C2','x','SES','RN','PEMBROLIZUMABE','2027-01-01')")
+    conn.close()
+    assert not L.busca_por_molecula(db_vazio, Sessao({"18503": [_reg()]}, falha={"12996"}), HOJE)["completo"]
+    assert len(P.progresso_guardado(db_vazio, HOJE)) == 3      # as 3 do trastuzumabe
+    s = Sessao({"18503": [_reg()]})
+    assert L.busca_por_molecula(db_vazio, s, HOJE)["completo"]
+    assert sorted(s.chamadas) == [("12996", "E"), ("12996", "F"), ("12996", "M")]
+
+
+def test_guardado_vencido_sai(db_vazio):
+    P.guardar_progresso(db_vazio, [("1|E", [_reg()])], date(2026, 11, 5))
+    P.guardar_progresso(db_vazio, [("2|E", [])], date(2026, 11, 7))
+    assert list(P.progresso_guardado(db_vazio, HOJE)) == ["2|E"]
+
+
+def test_retomada_mostra_brasil_e_quanto_falta():
+    avisos = []
+    pdms = {str(c): f"MOL{c}" for c in range(100, 140)}         # 40 × 3 = 120 consultas
+    feitas = {P.chave_tarefa(c, "E"): [] for c in pdms}
+    P.coletar(Sessao({}), pdms, ["RN"], HOJE, progresso=avisos.append, feitas=feitas)
+    assert avisos[0] == "vencedores por molécula (Brasil) · continua de 40 de 120"
+    assert all("AL" not in a and a.startswith("vencedores por molécula (Brasil)") for a in avisos)
+    assert any(" de 120 · falta ~" in a for a in avisos) and avisos[-1] == "vencedores por molécula (Brasil) · 120 de 120"
+
+
+def test_coleta_de_um_estado_nao_dispara_mais_a_busca(db_vazio, monkeypatch):
+    from services.dados_publicos import se_compras
+    monkeypatch.setattr(se_compras, "coletar", lambda *a, **k: ([], [{"uf": "SE", "fonte": "se_compras", "ano": 2026,
+                        "completo": True, "lidos": 0, "declarados": 0, "gravados": 0, "detalhe": []}]))
+    monkeypatch.setattr(L, "busca_por_molecula", lambda *a, **k: pytest.fail("busca dentro do estado"))
+    r = L.atualizar(db_vazio, "SE", sessao=object(), hoje=HOJE)
+    assert r["completo"] and "busca_molecula" not in r

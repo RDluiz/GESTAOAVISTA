@@ -211,6 +211,55 @@ def dados_publicos(b):
     return coleta.rotina_automatica(b)
 
 
+def licitacoes_nacional(b):
+    """Vencedores e preços das 27 UFs + contratos federais vigentes — 18/11/2026.
+
+    Decisão do Luiz: a coleta é nacional e não depende de ninguém clicar.
+    Cada UF no máximo 1×/dia (incremental); incompleta -> False (espera 1 h e
+    refaz só o que faltou). Ver services/dados_publicos/coleta.py."""
+    from services.dados_publicos import coleta
+    return coleta.rotina_licitacoes_nacional(b)
+
+
+def prospeccao_nacional(b):
+    """Prospecção do PNCP em todo o Brasil, N moléculas por rodada em rodízio — 18/11/2026.
+
+    Desligada até PROSPECCAO_NACIONAL_POR_RODADA > 0 no .env (medir antes:
+    scripts/medicoes/medir_prospeccao_nacional.py). Não roda junto com uma
+    varredura manual da Prospecção."""
+    from services import prospeccao_service as svc
+    if svc.por_rodada_nacional() <= 0:
+        return None
+    from app.routers import prospeccao as m
+    with m._lock:
+        if m._estado.get("rodando"):
+            return None
+        m._estado.update({"rodando": True, "iniciado_por": "agendador (Brasil)", "mensagem": "Prospecção nacional"})
+    try:
+        r = svc.rodada_nacional(b.db)
+    finally:
+        with m._lock:
+            m._estado["rodando"] = False
+    if r is None:
+        return None
+    return bool(r.get("ok")) and not r.get("abortado")
+
+
+def pncp_atualizacoes(b):
+    """PNCP — "o que mudou desde ontem" nas compras que o sistema já acompanha — 23/11/2026.
+
+    Lê as listas diárias de mudanças do PNCP (/api/consulta/v1/*/atualizacao),
+    fica só com as compras de cruzamentos/oportunidades e relê o resultado só
+    delas: o vencedor aparece no dia seguinte, sem esperar o rodízio da
+    varredura. Dia com falha na fonte -> False (espera 1 h e refaz o dia).
+    Ver services/pncp_atualizacoes.py."""
+    from services import pncp_atualizacoes
+    r = pncp_atualizacoes.rodar(b.db)
+    if not r["dias_lidos"] and r["completo"]:
+        return None
+    return bool(r["completo"])
+
+
 def esferas_pncp(b):
     """Esfera (Município/Estado/União) dos órgãos publicadores novos — 30/10/2026.
 
@@ -230,11 +279,14 @@ ROTINAS = [
     ("manutencao", manutencao, 2 * 3600, None),
     ("backup", backup, 1 * 3600, None),
     ("pncp", varredura_pncp, 6 * 3600, "pncp"),
+    ("pncp_atualizacoes", pncp_atualizacoes, 2 * 3600, "pncp"),
     ("esferas_pncp", esferas_pncp, 1 * 3600, "pncp"),
     ("oportunidades", varredura_oportunidades, 6 * 3600, "oportunidades"),
     ("capag", capag, 1 * 3600, "prospeccao"),
     ("kpi_processos", kpi_processos, 1 * 3600, "kpi"),
     ("dados_publicos", dados_publicos, 2 * 3600, "mercado"),
+    ("licitacoes_nacional", licitacoes_nacional, 6 * 3600, "mercado"),
+    ("prospeccao_nacional", prospeccao_nacional, 6 * 3600, "prospeccao"),
 ]
 
 

@@ -278,3 +278,20 @@ def test_pb_processo_antigo_ja_conferido_nao_volta_ao_pncp(db_vazio):
 def test_cnpj_com_tipo_pessoa_trocado_na_fonte_continua_pj():
     it = L.item_pb(PB_101[0], None)
     assert it["fornecedor_cnpj"] == "56994502002698" and it["fornecedor_raiz"] == "56994502"
+
+
+def test_pb_endereco_pncp_invalido_nao_trava_a_leitura(db_vazio):
+    # 19/11/2026 (1ª carga real): uma contratação da PB aponta para
+    # /orgaos/00000000001197/… e o PNCP responde HTTP 400 — o ano inteiro ficava incompleto.
+    um = [_pb("OCTREOTIDA 0,1 mg/mL (ampola 1 mL).", 1800, "Amp", 53.507, 96312.6, 53.5,
+              "16699864000264", "SANTE MEDICA HOSPITALAR LTDA")]
+    s = _s101(pncp={f"{CAM_101}/itens": (400, {"message": "requisição inválida"})}, itens=um)
+    res = L.atualizar(db_vazio, "PB", sessao=s, hoje=date(2026, 11, 18))
+    assert res["completo"] is True and len(_linhas_pb(db_vazio)) == 1
+
+
+def test_pb_processo_sem_medicamento_nao_vai_ao_pncp(db_vazio):
+    papel = [_pb("PAPEL A4 RESMA 500 FOLHAS", 10, "Un", 20.0, 200.0, 19.0, "11222333000144", "PAPELARIA X")]
+    s = _s101(itens=papel)
+    L.atualizar(db_vazio, "PB", sessao=s, hoje=date(2026, 11, 18))
+    assert not [c for c in s.chamadas if c[0] == "pncp"]

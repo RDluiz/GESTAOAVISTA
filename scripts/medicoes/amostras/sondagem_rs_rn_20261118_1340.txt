@@ -1,0 +1,192 @@
+Sondagem RS e RN — 18/11/2026 13:40. Só leitura.
+RN: abas encontradas na página da planilha (gid): 1560321314, 1692561182, 299177704, 452648766, 740081879, 889200060, 99652587
+
+==============================================================================
+RS SES Contratos
+  0.0 MB em 2s · text/csv
+  contrato.csv: separador ';', 158 linhas, 64 citam medicamento
+  colunas: ['Código GCE', 'Sigla Unidade Medida', 'Valor Unitário', 'Valor Total', 'Qtd. Previsão', 'Qtd. Consumida', 'CPF/CNPJ Credor', 'Razão Social Credor', 'Código Credor', 'Nro Ata Registro de Preço', 'Ano Ata Registro de Preço', 'Nro Pregão', 'Ano Pregão', 'Data Início Vigência', 'Data Fim Vigência', 'Data Início Vigência Prorrogada', 'Data Fim Vigência Prorrogada', 'Descrição Situação', 'Data Última Atualização']
+    · 0888.0330.000002 | fa | 1.680,0800 | 504.024,0000 | 300 | 580 | 04.071.245/0001-60 | LICIMED DISTRIBUIDORA DE MEDICAMENTOS, C | 29854962 | 239 | 2026 | 52 | 2026 | 27/03/2026 00:00:00 | 27/03/2027 00:00:00 |  |  | Vigente | 18/11/2026 05:35:21
+    · 0884.0014.000015 | cp | 1,8770 | 14.265,2000 | 7600 | 3600 | 04.071.245/0001-60 | LICIMED DISTRIBUIDORA DE MEDICAMENTOS, C | 29854962 | 353 | 2026 | 103 | 2026 | 16/06/2026 00:00:00 | 16/06/2027 00:00:00 |  |  | Vigente | 18/11/2026 05:35:21
+    · 0884.0019.000061 | cs | 0,7300 | 863.896,6000 | 1183420 | 700080 | 04.071.245/0001-60 | LICIMED DISTRIBUIDORA DE MEDICAMENTOS, C | 29854962 | 353 | 2026 | 103 | 2026 | 16/06/2026 00:00:00 | 16/06/2027 00:00:00 |  |  | Vigente | 18/11/2026 05:35:21
+
+==============================================================================
+RS SES Remessas
+  0.1 MB em 0s · text/csv
+  guias.csv: separador ';', 1283 linhas, 961 citam medicamento
+  colunas: ['Órgão dispensador', 'Município', 'Data de Recebimento', 'Nome medicamento', 'Tipo de medicamento', 'Data Última Atualização']
+    · Alecrim | ALECRIM | 12/11/2026 | TIMOLOL SOLUÇÃO OFTÁLMICA A 0,5% (FRASCO | Especializado | 18/11/2026 05:35:20
+    · Alecrim | ALECRIM | 17/09/2026 | UPADACITINIBE 15 MG (COMPRIMIDO LIB PROL | Especializado | 18/11/2026 05:35:20
+    · Alegrete | ALEGRETE | 05/10/2026 | ATORVASTATINA 40 MG (COMPRIMIDO) | Especializado | 18/11/2026 05:35:20
+
+==============================================================================
+RS SES Estoque estadual
+  0.6 MB em 0s · application/zip
+  no zip: Acegua_estoque_responsabilidade_aquisicao_estadual.csv (0.0 MB)
+  no zip: Agua Santa_estoque_responsabilidade_aquisicao_estadual.csv (0.0 MB)
+  no zip: Agudo_estoque_responsabilidade_aquisicao_estadual.csv (0.0 MB)
+  no zip: Ajuricaba_estoque_responsabilidade_aquisicao_estadual.csv (0.0 MB)
+  no zip: Alecrim_estoque_responsabilidade_aquisicao_estadual.csv (0.0 MB)
+  no zip: Alegrete_estoque_responsabilidade_aquisicao_estadual.csv (0.0 MB)
+  Acegua_estoque_responsabilidade_aquisicao_estadual.csv: separador ';', 21 linhas, 16 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Acegua | ACEGUA | AMANTADINA 100 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0017.000010 | 18/11/2026 05:35:19
+    · Acegua | ACEGUA | ATORVASTATINA 40 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0014.000006 | 18/11/2026 05:35:19
+    · Acegua | ACEGUA | AZATIOPRINA 50 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0361.000034 | 18/11/2026 05:35:19
+  Agua Santa_estoque_responsabilidade_aquisicao_estadual.csv: separador ';', 26 linhas, 18 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Agua Santa | AGUA SANTA | AMANTADINA 100 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0017.000010 | 18/11/2026 05:35:19
+    · Agua Santa | AGUA SANTA | ATORVASTATINA 40 MG (COMPRIMIDO) | Especializado | Estadual | Novo Tratamento | 0884.0014.000006 | 18/11/2026 05:35:19
+    · Agua Santa | AGUA SANTA | AZATIOPRINA 50 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0361.000034 | 18/11/2026 05:35:19
+  Agudo_estoque_responsabilidade_aquisicao_estadual.csv: separador ';', 56 linhas, 48 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Agudo | AGUDO | ÁCIDO URSODESOXICÓLICO 300 MG (COMPRIMID | Especializado | Estadual | Disponível | 0886.0177.000007 | 18/11/2026 05:35:19
+    · Agudo | AGUDO | ÁCIDO ZOLEDRÔNICO 5MG/100ML (FRASCO DE 1 | Especializado | Estadual | Atendido | 0880.0358.000011 | 18/11/2026 05:35:19
+    · Agudo | AGUDO | AMANTADINA 100 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0017.000010 | 18/11/2026 05:35:19
+  Ajuricaba_estoque_responsabilidade_aquisicao_estadual.csv: separador ';', 43 linhas, 33 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Ajuricaba | AJURICABA | ACITRETINA 10 MG (CÁPSULA) | Especializado | Estadual | Disponível | 0884.0001.000004 | 18/11/2026 05:35:19
+    · Ajuricaba | AJURICABA | AMANTADINA 100 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0017.000010 | 18/11/2026 05:35:19
+    · Ajuricaba | AJURICABA | ATORVASTATINA 20 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0014.000017 | 18/11/2026 05:35:19
+  Alecrim_estoque_responsabilidade_aquisicao_estadual.csv: separador ';', 47 linhas, 39 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Alecrim | ALECRIM | AMANTADINA 100 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0017.000010 | 18/11/2026 05:35:19
+    · Alecrim | ALECRIM | ATORVASTATINA 20 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0014.000017 | 18/11/2026 05:35:19
+    · Alecrim | ALECRIM | ATORVASTATINA 40 MG (COMPRIMIDO) | Especializado | Estadual | Indisponível | 0884.0014.000006 | 18/11/2026 05:35:19
+  Alegrete_estoque_responsabilidade_aquisicao_estadual.csv: separador ';', 71 linhas, 59 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Alegrete | ALEGRETE | ACITRETINA 25 MG (CÁPSULA) | Especializado | Estadual | Disponível | 0884.0001.000005 | 18/11/2026 05:35:19
+    · Alegrete | ALEGRETE | AMANTADINA 100 MG (COMPRIMIDO) | Especializado | Estadual | Disponível | 0884.0017.000010 | 18/11/2026 05:35:19
+    · Alegrete | ALEGRETE | AMBRISENTANA 10 MG (COMPRIMIDO REVESTIDO | Especializado | Estadual | Disponível | 0880.0002.000040 | 18/11/2026 05:35:19
+
+==============================================================================
+RS SES Estoque federal
+  0.5 MB em 0s · application/zip
+  no zip: Acegua_estoque_responsabilidade_aquisicao_federal.csv (0.0 MB)
+  no zip: Agua Santa_estoque_responsabilidade_aquisicao_federal.csv (0.0 MB)
+  no zip: Agudo_estoque_responsabilidade_aquisicao_federal.csv (0.0 MB)
+  no zip: Ajuricaba_estoque_responsabilidade_aquisicao_federal.csv (0.0 MB)
+  no zip: Alecrim_estoque_responsabilidade_aquisicao_federal.csv (0.0 MB)
+  no zip: Alegrete_estoque_responsabilidade_aquisicao_federal.csv (0.0 MB)
+  Acegua_estoque_responsabilidade_aquisicao_federal.csv: separador ';', 11 linhas, 7 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Acegua | ACEGUA | ALFAEPOETINA 10.000 UI INJETÁVEL (FRASCO | Especializado | Federal | Indisponível |  | 18/11/2026 05:35:18
+    · Acegua | ACEGUA | ALFAEPOETINA 4.000 UI INJETÁVEL (FRASCO- | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Acegua | ACEGUA | CERTOLIZUMABE PEGOL 200 MG/ML INJETÁVEL  | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+  Agua Santa_estoque_responsabilidade_aquisicao_federal.csv: separador ';', 18 linhas, 16 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Agua Santa | AGUA SANTA | ALFAEPOETINA 4.000 UI INJETÁVEL (FRASCO- | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Agua Santa | AGUA SANTA | CABERGOLINA 0,5 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Agua Santa | AGUA SANTA | CLOZAPINA 100 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+  Agudo_estoque_responsabilidade_aquisicao_federal.csv: separador ';', 52 linhas, 46 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Agudo | AGUDO | ALFAEPOETINA 4.000 UI INJETÁVEL (FRASCO- | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Agudo | AGUDO | BARICITINIBE 4 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Agudo | AGUDO | BETAINTERFERONA 1A 6.000.000 UI (30 MCG) | Especializado | Federal | Atendido |  | 18/11/2026 05:35:18
+  Ajuricaba_estoque_responsabilidade_aquisicao_federal.csv: separador ';', 39 linhas, 33 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Ajuricaba | AJURICABA | ALFAEPOETINA 4.000 UI INJETÁVEL (FRASCO- | Especializado | Federal | Novo Tratamento |  | 18/11/2026 05:35:18
+    · Ajuricaba | AJURICABA | CLOZAPINA 100 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Ajuricaba | AJURICABA | CLOZAPINA 25 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+  Alecrim_estoque_responsabilidade_aquisicao_federal.csv: separador ';', 37 linhas, 34 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Alecrim | ALECRIM | ALFAEPOETINA 4.000 UI INJETÁVEL (FRASCO- | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Alecrim | ALECRIM | CABERGOLINA 0,5 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Alecrim | ALECRIM | CLOZAPINA 100 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+  Alegrete_estoque_responsabilidade_aquisicao_federal.csv: separador ';', 71 linhas, 65 citam medicamento
+  colunas: ['Órgão Dispensador', 'Município', 'Nome do Medicamento', 'Tipo de Medicamento', 'Responsabilidade de Aquisição', 'Quantidade em Estoque', 'Código GCE', 'Data Última Atualização']
+    · Alegrete | ALEGRETE | ALFAEPOETINA 10.000 UI INJETÁVEL (FRASCO | Especializado | Federal | Indisponível |  | 18/11/2026 05:35:18
+    · Alegrete | ALEGRETE | ALFAEPOETINA 4.000 UI INJETÁVEL (FRASCO- | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+    · Alegrete | ALEGRETE | BARICITINIBE 4 MG (COMPRIMIDO) | Especializado | Federal | Disponível |  | 18/11/2026 05:35:18
+
+==============================================================================
+RS CAGE Contratos de fornecimento de bens
+  0.7 MB em 0s · application/zip
+  no zip: ContratoBens-RS.csv (3.6 MB)
+  ContratoBens-RS.csv: separador ';', 6854 linhas, 41 citam medicamento
+  colunas: ['NumeroContrato', 'NumeroProcesso', 'NumeroContratoOrgao', 'Objeto', 'InfoComplementar', 'Cod_Orgao', 'Orgao', 'Cod_UO', 'UO', 'Contratada', 'Interveniente', 'Vigencia', 'ProcedimentoLicitatorio', 'TipoProcedimento', 'ComplementoProcedimento', 'Valor', 'Percentual', 'PeriodicidadeValor', 'DataPublicacaoDOE', 'NumeroPaginaDOE']
+    · 21692/2013 | 001842-3000/13-9 | 024/2013 | Aquisição de um veículo tipo microonibus | Contrato de Adesão ao Registro de Preços | 30 | DEFENSORIA PUBLICA DO ESTADO | 3001 | DEFENSORIA PUBLICA DO ESTADO | MASCARELLO CARROCERIAS E ONIBUS LTDA |  | 17/09/2013 a 31/12/2013 | Licitação | Pregão eletrônico | Secretaria de Saúde de MG | 188500,00 | 100,00 | Total | 18/09/2013 | 3
+    · 22612/2013 | 026162-1203/13-5 | 374/2013 | Aquisição de 03 (três) Geradores de Ener | Contrato nº 374/2013 | 12 | SECRETARIA DA SEGURANCA PUBLICA | 1260 | FUNDO ESPECIAL DE SEGURANCA PUBLICA | ELETROLAMP COM DE MAT ELETRICO LTDA |  | A partir de Ordem de fornecimento (Prazo | Licitação | Pregão eletrônico | GELIC | 6330,00 | 100,00 | Total | 31/12/2013 | 34
+    · 22822/2014 | 004990-1204/14-8 | CT 112/2014-SFEC/DCC | Aquisição de 189 (cento e oitenta e nove | CT 112/2014-SFEC/DCC - ARP 72/2013/TRE/M | 12 | SECRETARIA DA SEGURANCA PUBLICA | 1204 | POLICIA CIVIL | REPREMIG REPR E COM DE MINAS GERAIS LTDA |  | A partir de assinatura contratual (Prazo | Licitação | Pregão eletrônico | TRE/MG | 301360,50 | 100,00 | Total | 18/12/2014 | 73
+
+==============================================================================
+RS CAGE Despesa 08/2026
+  0.0 MB em 0s · application/zip
+  no zip: Gasto-RS-202608.csv (0.0 MB)
+  Gasto-RS-202608.csv: separador ';', 10 linhas, 0 citam medicamento
+  colunas: ['Exercicio', 'Mes', 'FaseGasto', 'TipoGasto', 'Empenho', 'Liquidacao', 'Pagamento', 'Retencao', 'Processo', 'Cod_Credor', 'Favorecido', 'CNPJ', 'Poder', 'Cod_Setor_Gov', 'Setor', 'Cod_orgao', 'Orgao', 'Cod_UO', 'UO', 'Cod_Categoria', 'Categoria', 'Cod_grupo', 'Grupo', 'Cod_Modalidade', 'Modalidade', 'Cod_Elemento', 'Elemento', 'Cod_Rubrica', 'Rubrica', 'Cod_Contrapartida', 'Contrapartida', 'Cod_Funcao', 'Funcao', 'Cod_Subfuncao', 'Subfuncao', 'Cod_Acao', 'Acao', 'Cod_Projeto', 'Projeto', 'Cod_Programa', 'Programa', 'Cod_Recurso', 'Recurso', 'Data', 'Valor', 'Ordenador', 'Historico', 'Cod_Tesouraria', 'Tesouraria', 'MotivoRetencao', 'Beneficiario', 'Banco', 'Agencia', 'ProcedimentoLicitatorio', 'TipoProcedimento', 'Cod_Municipio', 'Municipio', 'Competencia', 'Exercicio_Convenio', 'Cod_Convenio', 'Exercicio_Contrato', 'Cod_Contrato', 'Cod_Classificacao_Fonte_Recurso', 'Classificacao Fonte Recurso', 'Cod_Natureza_Despesa', 'Nome Natureza Despesa', 'Informacoes Complementares']
+    · 2026 | 8 | Prescrição de Liquidação | Gasto Direto | 20000537111 | 17 | 0 | 0 | 0021120400041532 | 1056670 | Municipio de Augusto Pestana | 87.613.246/0001-17 | Poder Executivo | 19 | DIRETA | 12 | Secretaria da Seguranca Publica | 1201 | Gabinete e Orgaos Centrais | 3 | DESPESA CORRENTE | 3 | Outras Despesas Correntes | 90 | APLICACOES DIRETAS | 39 | Outros Servicos de Terceiros-pessoa Juri | 390
+    · 2026 | 8 | Prescrição de Empenho | Gasto Direto | 20003359836 | 0 | 0 | 0 | 0020300000014859 | 36611654 | Marcos Andre Reichert Ltda | 06.941.912/0001-44 | Defensoria Publica | 19 | DIRETA | 30 | Defensoria Publica do Estado | 3001 | Defensoria Publica do Estado | 3 | DESPESA CORRENTE | 3 | Outras Despesas Correntes | 90 | APLICACOES DIRETAS | 39 | Outros Servicos de Terceiros-pessoa Juri | 3946 |
+    · 2026 | 8 | Prescrição de Empenho | Gasto Direto | 20003993871 | 0 | 0 | 0 | 0020300000016290 | 54837979 | Sml Consult e Tecnologia Em Inform S/a | 00.671.063/0002-50 | Defensoria Publica | 19 | DIRETA | 30 | Defensoria Publica do Estado | 3001 | Defensoria Publica do Estado | 3 | DESPESA CORRENTE | 3 | Outras Despesas Correntes | 90 | APLICACOES DIRETAS | 40 | Servicos de Tecnologia da Informacao 
+
+==============================================================================
+RN atas de medicamentos (1ª aba)
+  0.2 MB em 1s · text/csv; charset=utf-8
+  export?format=csv: separador ',', 1022 linhas, 802 citam medicamento
+  colunas: ['ITEM', 'CATMAT', 'DESCRIÇÃO', 'UND', 'MARCA', 'CNPJ', 'FORNECEDOR', 'VALOR UNITÁRIO', 'QTD', 'REGISTRO DE PREÇOS', 'PREGÃO ELETRÔNICO', 'UNIDADE DETENTORA', 'PROCESSO ', 'VIGÊNCIA']
+    · 2 |  | AMOXICILINA (suspensão oral) 150ml (50 m | FR | CIMED (SP) |  | DROGAFONTE LTDA | 5,8000 |  | 90010/2024 - UNICAT/SH |  |  | 00610256.000297/2024-18 | 30/07/2025
+    · 3 |  | AMOXICILINA + CLAVULANATO de potássio (p | ML | SANDOZ (SP) |  | DROGAFONTE LTDA | 0,2270 |  | 90010/2024 - UNICAT/SH |  |  | 00610256.000297/2024-18 | 30/07/2025
+    · 10 |  | CEFALEXINA (pó suspensão oral) 60mL (50  | FR | TEUTO |  | SHOPMED BRASIL | 6,6600 |  | 90010/2024 - UNICAT/SH |  |  | 00610256.000297/2024-18 | 30/07/2025
+
+==============================================================================
+RN aba gid=1560321314
+  0.1 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=1560321314: separador ',', 321 linhas, 272 citam medicamento
+  colunas: ['Contagem de Atas =', '', '', '', '', '', '41', '', '', '', '', '', '', '']
+    · 5 |  | GLIBENCLAMIDA 5 MG | COM | GEOLAB |  | DROGAFONTE LTDA | 0,0300 | 12.600 | ARP 26/2026 -  PE 90025/2026 |  |  | 00610256.001241/2025-61 | 20/05/2027
+    · 5 |  | ÁCIDO FÓLICO 5 MG | COM | AFOLIC)-NATULAB |  | CIRUFARMA | 0,0490 | 36.500 | ARP 005/2026 - PE 90188/2025 |  |  | 00610256.001050/2025-08 | 19/02/2027
+    · 18 | 267772 | PROPRANOLOL 40mg | COM | Generico/osorio de moraes | 16.553.940/0001-48 | MEDMAX COMERCIO DE MEDICAMENTOS LTDA | 0,0600 | 27.700 | 89/2026 | 377/2026 | UNICAT Hospitalar | 00610256.000375/2026-46 | 28/10/2027
+
+==============================================================================
+RN aba gid=1692561182
+  0.1 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=1692561182: separador ',', 916 linhas, 27 citam medicamento
+  colunas: ['NUMERO DO CNPJ', 'NOME DO FORNCEDOR']
+    · 11.389.858/0001-06 | MG 777 COMPUTADORES E INFORMÁTICA EIRELI
+    · 44.734.671/0001-51 | CRISTÁLIA PRODUTOS QUÍMICOS FARMACÊUTICO
+    · 55.972.087/0001-50 | JP INDÚSTRIA FARMACÊUTICA S/A
+
+==============================================================================
+RN aba gid=299177704
+  0.2 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=299177704: separador ',', 1022 linhas, 802 citam medicamento
+  colunas: ['ITEM', 'CATMAT', 'DESCRIÇÃO', 'UND', 'MARCA', 'CNPJ', 'FORNECEDOR', 'VALOR UNITÁRIO', 'QTD', 'REGISTRO DE PREÇOS', 'PREGÃO ELETRÔNICO', 'UNIDADE DETENTORA', 'PROCESSO ', 'VIGÊNCIA']
+    · 2 |  | AMOXICILINA (suspensão oral) 150ml (50 m | FR | CIMED (SP) |  | DROGAFONTE LTDA | 5,8000 |  | 90010/2024 - UNICAT/SH |  |  | 00610256.000297/2024-18 | 30/07/2025
+    · 3 |  | AMOXICILINA + CLAVULANATO de potássio (p | ML | SANDOZ (SP) |  | DROGAFONTE LTDA | 0,2270 |  | 90010/2024 - UNICAT/SH |  |  | 00610256.000297/2024-18 | 30/07/2025
+    · 10 |  | CEFALEXINA (pó suspensão oral) 60mL (50  | FR | TEUTO |  | SHOPMED BRASIL | 6,6600 |  | 90010/2024 - UNICAT/SH |  |  | 00610256.000297/2024-18 | 30/07/2025
+
+==============================================================================
+RN aba gid=452648766
+  1.1 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=452648766: separador ',', 9127 linhas, 5837 citam medicamento
+  colunas: ['PLANILHAS GERAL DE MEDICAMENTOS ENCERRADOS', '', '', '', '', '', '', '', '', '']
+    · Nº DO RP | MEDICAMENTO | UND | NOME COMERCIAL | FABRICANTE | EMPRESA | VALOR UNITÁRIO | REGISTRO DE PREÇO | PROCESSO | VIGÊNCIA
+    · 1 | Betametasona, cetato + betametasona, fos | Amp | Celestone | Mantecorp | MAJELA HOSPITALAR LTDA | R$ 4,18 | RP 059/2010 |  | 3/4/2012
+    · 5 | Aciclovir pomada oftálmica 0,03g/g – Bg  | Bg | Zovirax | Glaxosmithkline | PRODIET FARMACÊUTICA LTDA | 49,96 | RP 059/2010 |  | 3/4/2012
+
+==============================================================================
+RN aba gid=740081879
+  0.1 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=740081879: separador ',', 321 linhas, 272 citam medicamento
+  colunas: ['Contagem de Atas =', '', '', '', '', '', '41', '', '', '', '', '', '', '']
+    · 5 |  | GLIBENCLAMIDA 5 MG | COM | GEOLAB |  | DROGAFONTE LTDA | 0,0300 | 12.600 | ARP 26/2026 -  PE 90025/2026 |  |  | 00610256.001241/2025-61 | 20/05/2027
+    · 5 |  | ÁCIDO FÓLICO 5 MG | COM | AFOLIC)-NATULAB |  | CIRUFARMA | 0,0490 | 36.500 | ARP 005/2026 - PE 90188/2025 |  |  | 00610256.001050/2025-08 | 19/02/2027
+    · 18 | 267772 | PROPRANOLOL 40mg | COM | Generico/osorio de moraes | 16.553.940/0001-48 | MEDMAX COMERCIO DE MEDICAMENTOS LTDA | 0,0600 | 27.700 | 89/2026 | 377/2026 | UNICAT Hospitalar | 00610256.000375/2026-46 | 28/10/2027
+
+==============================================================================
+RN aba gid=889200060
+  0.1 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=889200060: separador ',', 517 linhas, 392 citam medicamento
+  colunas: ['Contagem de Atas =', '', '', '', '', '', '515', '', '', '', '', '', '', '']
+    · 16 |  | HIDROCLOROTIAZIDA 25mg | COM | CIMED(MG) |  | DROGAFONTE LTDA | 0,0187 |  | RP 90039/2024 |  |  | 00610256.000306/2024-71 | 25/10/2025
+    · 13 |  | HIDROCLOROTIAZIDA 25mg | COM | CIMED (MG) |  | DROGAFONTE LTDA | 0,0200 | 75.200 | 047/2025 |  |  | 00610256.000603/2025-05 | 31/10/2026
+    · 10 |  | ENALAPRIL, maleato 10mg | COM | CIMED/1FARM(MG) |  | DROGAFONTE LTDA | 0,0275 |  | RP 90039/2024 |  |  | 00610256.000306/2024-71 | 25/10/2025
+
+==============================================================================
+RN aba gid=99652587
+  0.0 MB em 1s · text/csv; charset=utf-8
+  export?format=csv&gid=99652587: separador ',', 110 linhas, 89 citam medicamento
+  colunas: ['Contagem de Atas =', '', '', '', '', '', '109', '', '', '', '', '', '', '']
+    · 5 |  | ÁCIDO FÓLICO 5 MG | COM | AFOLIC)-NATULAB |  | CIRUFARMA | 0,0490 | 36.500 | ARP 005/2026 - PE 90188/2025 |  |  | 00610256.001050/2025-08 | 19/02/2027
+    · 3 |  | ÁCIDO ASCÓRBICO 500 MG | COM | AIRELA(SC) |  | DROGAFONTE | 0,1088 | 45.300 | ARP 005/2026 - PE 90188/2025 |  |  | 00610256.001050/2025-08 | 19/02/2027
+    · 12 |  | VARFARINA, sódica 5mg | COM | FARMOQUIMICA |  | ONMED DISTRIBUIDORA DE MEDICAMENTOS LTDA | 0,1800 | 6.000 | ATA 51/2025 - PE 90172/2025 - UNICAT |  |  | 00610256.000904/2025-21 | 01/12/2026

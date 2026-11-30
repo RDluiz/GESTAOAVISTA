@@ -240,21 +240,36 @@ function Filtros({ rascunho, setRascunho, ufs, opcoes, aplicar, limpar, excluido
   )
 }
 
-function TabelaPlanos({ planos }) {
+// 23/11/2026: coluna UF, ordem por estado e também os órgãos consultados que
+// não têm plano (ou nunca foram lidos) — antes eles sumiam e não dava para
+// saber se o sistema tinha olhado. O backend manda `orgaos_sem_plano`.
+const SITUACAO_SEM_PLANO = {
+  sem_plano: ['não publicou plano neste ano', 'text-gray-500'],
+  leitura_incompleta: ['leitura incompleta (vai tentar de novo)', 'text-amber-700'],
+  nunca_lido: ['ainda não lido', 'text-gray-400'],
+}
+
+function TabelaPlanos({ planos, semPlano = [] }) {
+  const linhas = [
+    ...planos.map(p => ({ ...p, _tem: true })),
+    ...semPlano.map(p => ({ ...p, _tem: false })),
+  ].sort((a, b) => (a.uf || '').localeCompare(b.uf || '') || (b._tem - a._tem))
   return (
     <div className="overflow-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-gray-500 border-b">
-            <th className="py-2 pr-2">Órgão</th><th className="pr-2 text-right">Plano inteiro</th>
+            <th className="py-2 pr-2">UF</th>
+            <th className="pr-2">Órgão</th><th className="pr-2 text-right">Plano inteiro</th>
             <th className="pr-2 text-right">Medicamentos</th><th className="pr-2 text-right">Itens de medicamento</th>
             <th className="pr-2 text-right">Da carteira</th><th className="pr-2">Detalhe</th><th>Atualizado pelo órgão</th>
           </tr>
         </thead>
         <tbody>
-          {planos.map(p => (
+          {linhas.map(p => p._tem ? (
             <tr key={p.cnpj} className="border-b border-gray-50">
-              <td className="py-1.5 pr-2"><span className="font-medium">{p.sigla || p.uf}</span> <span className="text-xs text-gray-500">{p.orgao}</span></td>
+              <td className="py-1.5 pr-2 font-medium">{p.uf}</td>
+              <td className="pr-2"><span className="font-medium">{p.sigla || p.uf}</span> <span className="text-xs text-gray-500">{p.orgao}</span></td>
               <td className="pr-2 text-right tabular-nums">{fmtBRLMFonte(p.valor_plano)}</td>
               <td className="pr-2 text-right tabular-nums"
                 title={p.valor_medicamento_nao_informado
@@ -271,6 +286,19 @@ function TabelaPlanos({ planos }) {
                 {!p.completo && !p.possivel_corte && <span className="text-amber-700"> · leitura incompleta</span>}
               </td>
               <td className="text-xs text-gray-500">{dataBR((p.atualizado_fonte || '').slice(0, 10))}</td>
+            </tr>
+          ) : (
+            <tr key={p.cnpj} className="border-b border-gray-50 bg-gray-50/60">
+              <td className="py-1.5 pr-2 font-medium text-gray-500">{p.uf}</td>
+              <td className="pr-2"><span className="font-medium text-gray-600">{p.sigla}</span> <span className="text-xs text-gray-400">{p.orgao}</span></td>
+              <td className="pr-2 text-right text-gray-400">—</td><td className="pr-2 text-right text-gray-400">—</td>
+              <td className="pr-2 text-right text-gray-400">—</td><td className="pr-2 text-right text-gray-400">—</td>
+              <td className={`pr-2 text-xs ${(SITUACAO_SEM_PLANO[p.situacao] || ['', ''])[1]}`}>
+                {(SITUACAO_SEM_PLANO[p.situacao] || [p.situacao])[0]}
+              </td>
+              <td className="text-xs text-gray-400" title="Quando o sistema consultou">
+                {p.coletado_em ? `consultado em ${dataBR(p.coletado_em.slice(0, 10))}` : ''}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -858,8 +886,16 @@ export default function PlanoCompras({ opcoes, recarregar, admin }) {
       {dados && !carregando && !(dados.planos || []).length && (
         <>
           <div className="bg-white rounded-xl border border-dashed border-gray-300 p-6 text-center text-sm text-gray-600">
-            Nenhum plano de compras buscado para {filtros.ano}. Use "Buscar" na linha Plano de compras, em Atualização dos dados, abaixo.
+            {(dados.orgaos_sem_plano || []).some(o => o.situacao !== 'nunca_lido')
+              ? <>Nenhum dos órgãos consultados publicou plano de compras para {filtros.ano}. A lista está abaixo.</>
+              : <>Nenhum plano de compras buscado para {filtros.ano}. Use "Buscar" na linha Plano de compras, em Atualização dos dados, abaixo.</>}
           </div>
+          {(dados.orgaos_sem_plano || []).length > 0 && (
+            <div id="planos-coletados" className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 scroll-mt-4">
+              <h2 className="text-sm font-semibold text-gray-700 mb-3">Órgãos consultados</h2>
+              <TabelaPlanos planos={[]} semPlano={dados.orgaos_sem_plano} />
+            </div>
+          )}
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 flex flex-col gap-3">
             <div className="flex gap-1 border-b">
               <button onClick={() => setAba('cobertura')}
@@ -902,10 +938,12 @@ export default function PlanoCompras({ opcoes, recarregar, admin }) {
                 </ResponsiveContainer>
               </div>
             </div>
-            <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+            <div id="planos-coletados" className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 scroll-mt-4">
               <h2 className="text-sm font-semibold text-gray-700 mb-1">Planos coletados</h2>
-              <p className="text-xs text-gray-500 mb-3">Alguns órgãos publicam medicamento numa linha só: dá o orçamento, não a molécula.</p>
-              <TabelaPlanos planos={dados.planos} />
+              <p className="text-xs text-gray-500 mb-3">
+                Todos os órgãos consultados no PNCP, por estado — inclusive os que não publicaram plano no ano (em cinza).
+                Alguns órgãos publicam medicamento numa linha só: dá o orçamento, não a molécula.</p>
+              <TabelaPlanos planos={dados.planos} semPlano={dados.orgaos_sem_plano || []} />
             </div>
           </div>
 

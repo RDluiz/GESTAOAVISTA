@@ -317,6 +317,56 @@ def test_pagamento_liga_ao_empenho_do_mesmo_fornecedor_e_numero(db):
     assert "OMALIZUMABE" in consultas.opcoes(db)["moleculas"]
 
 
+def test_busca_da_lista_de_compras_acha_molecula_empresa_marca_e_descricao(db):
+    """Busca livre da aba Compras (23/11/2026). Sem acento e sem caixa; cada
+    palavra precisa aparecer; a DESCRIÇÃO conta porque compra de molécula fora
+    da carteira (DEFERIPRONA) chega com a coluna de molécula vazia."""
+    _carga_pb(db, [
+        ne("1", "2026-09-01", "4307650002502", "ONCO PROD", 300, "AQUISICAO DE KEYTRUDA. PEMBROLIZUMABE 100MG"),
+        ne("2", "2026-09-02", "08958628000100", "ONCOEXO", 700, "AQUISICAO DE XOLAIR 150 MG. OMALIZUMABE. MARCA: NOVARTIS. PARA ATENDER"),
+        ne("3", "2026-09-03", "07484373000124", "UNI HOSPITALAR CEARÁ", 50, "DEFERIPRONA 500MG COMPRIMIDO SODICO"),
+    ])
+
+    def achou(busca):
+        r = consultas.compras(db, {"uf": "PB"}, busca=busca)
+        assert r["total"] == len(r["linhas"])
+        return sorted(l["empenho"] for l in r["linhas"])
+
+    assert achou("") == ["1", "2", "3"]
+    assert achou("pembrolizumabe") == ["1"]          # molécula
+    assert achou("oncoexo") == ["2"]                 # empresa
+    assert achou("ceara") == ["3"]                   # empresa, sem acento
+    assert achou("08958628") == ["2"]                # raiz do CNPJ
+    assert achou("novartis") == ["2"]                # marca
+    assert achou("deferiprona") == ["3"]             # só na descrição
+    assert achou("deferiprona sodico") == ["3"]      # palavras fora de ordem
+    assert achou("deferiprona oncoexo") == []        # todas as palavras precisam aparecer
+    assert achou("nada disso") == []
+
+
+def test_rota_de_compras_repassa_a_busca(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.deps import get_current_user, get_backend
+
+    visto = {}
+
+    def falso(db, f, pagina, por_pagina, busca=""):
+        visto.update(busca=busca, pagina=pagina)
+        return {"total": 0, "pagina": 1, "linhas": []}
+
+    monkeypatch.setattr(consultas, "compras", falso)
+    app.dependency_overrides[get_current_user] = lambda: {"username": "admin", "role": "admin"}
+    app.dependency_overrides[get_backend] = lambda: type("B", (), {"db": None})()
+    try:
+        r = TestClient(app).get("/api/mercado/compras", params={"uf": "PB", "busca": "dipirona", "pagina": 2})
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_backend, None)
+    assert r.status_code == 200, r.text
+    assert visto == {"busca": "dipirona", "pagina": 2}
+
+
 def test_coleta_seguinte_sem_a_linha_nao_apaga_nada(db):
     """Silêncio da fonte: o que não voltou não foi necessariamente cancelado."""
     _carga_pb(db, [ne("1", "2026-09-01", "4307650002502", "ONCO PROD", 300, "PEMBROLIZUMABE 100MG"),
@@ -1206,3 +1256,34 @@ def test_situacao_separa_falha_de_espera_e_de_fonte_que_nao_publica(db, monkeypa
     assert e["incompletos"] == ["2026-08"]
     assert e["aguardando"] == ["2026-09"]
     assert e["fonte_nao_publica"] == ["2025-03"]
+
+
+def test_plano_lista_tambem_os_orgaos_sem_plano_e_os_nunca_lidos(db, monkeypatch):
+    """23/11/2026: o quadro "Planos coletados" mostrava só quem TEM plano; quem
+    não publicou sumia e o Luiz não tinha como saber se o sistema olhou. Agora
+    o plano devolve `orgaos_sem_plano` com a situação de cada um. Falha de
+    leitura (existe=0, completo=0) NÃO vira "sem plano" (silêncio da fonte)."""
+    org_pb = {"cnpj": "08778268000160", "uf": "PB", "sigla": "SES-PB"}
+    org_pi = {"cnpj": "06553564000146", "uf": "PI", "sigla": "SESAPI"}
+    org_rn = {"cnpj": "08241754000145", "uf": "RN", "sigla": "SESAP-RN"}
+    from services.dados_publicos import coleta
+    monkeypatch.setattr(coleta, "orgaos_pca", lambda: [ORG_MA, org_pb, org_pi, org_rn])
+
+    _grava_pca(db, [it(1, "PEMBROLIZUMABE 100MG")])  # MA: tem plano
+    cat = repositorio.carregar_catalogo(db)
+    sem = pca.RelatorioPca(cnpj=org_pb["cnpj"], uf="PB", ano=2026, existe=False, completo=True)
+    repositorio.gravar_pca(db, [], [], sem, cat, agora="2026-11-19T10:00:00")
+    falhou = pca.RelatorioPca(cnpj=org_rn["cnpj"], uf="RN", ano=2026, existe=False, completo=False,
+                              detalhe=["timeout"])
+    repositorio.gravar_pca(db, [], [], falhou, cat, agora="2026-11-19T10:00:00")
+
+    p = consultas.plano(db, {"ano": 2026})
+    assert [x["uf"] for x in p["planos"]] == ["MA"]
+    sit = {x["sigla"]: x["situacao"] for x in p["orgaos_sem_plano"]}
+    assert sit == {"SES-PB": "sem_plano", "SESAPI": "nunca_lido", "SESAP-RN": "leitura_incompleta"}
+    assert [x["uf"] for x in p["orgaos_sem_plano"]] == ["PB", "PI", "RN"]
+    assert next(x for x in p["orgaos_sem_plano"] if x["uf"] == "PB")["coletado_em"].startswith("2026-11-19")
+
+    # o recorte por UF (região do consultor) vale também para a lista
+    q = consultas.plano(db, {"ano": 2026, "uf": "PB"})
+    assert [x["sigla"] for x in q["orgaos_sem_plano"]] == ["SES-PB"] and q["planos"] == []

@@ -107,6 +107,22 @@ ORGAOS = [
     {"cnpj": "01409580000138", "uf": "GO", "sigla": "Estado de Goiás", "so_saude": True},
     {"cnpj": "42498600000171", "uf": "RJ", "sigla": "Estado do Rio de Janeiro", "so_saude": True},
     {"cnpj": "00394544000185", "uf": "BR", "sigla": "MS"},
+    # 18/11/2026 — cobertura nacional (decisão do Luiz): as UFs que em 28/10/2026
+    # não tinham plano de saúde no PNCP entram assim mesmo. Sem plano, a fonte
+    # responde "não há plano" e a coleta registra isso (completo, sem itens);
+    # quando o órgão publicar, entra sozinho. CNPJs = os que publicam edital de
+    # medicamento no PNCP (pncp_oportunidades, 18/11/2026).
+    # PR: o FUNSAUDE publica edital de medicamento no PNCP; o plano, a conferir.
+    {"cnpj": "08597121000174", "uf": "PR", "sigla": "FUNSAUDE-PR"},
+    {"cnpj": "05816630000152", "uf": "BA", "sigla": "FES-BA"},
+    {"cnpj": "13937032000160", "uf": "BA", "sigla": "Estado da Bahia", "so_saude": True},
+    {"cnpj": "00394700000108", "uf": "DF", "sigla": "SES-DF"},
+    {"cnpj": "27080605000196", "uf": "ES", "sigla": "SESA-ES"},
+    {"cnpj": "05461142000170", "uf": "MG", "sigla": "SEPLAG-MG", "so_saude": True},
+    {"cnpj": "06553564000138", "uf": "PI", "sigla": "SESAPI"},
+    {"cnpj": "53212344000120", "uf": "RR", "sigla": "SELC-RR", "so_saude": True},
+    {"cnpj": "87958625000149", "uf": "RS", "sigla": "SES-RS"},
+    {"cnpj": "04384829000196", "uf": "SE", "sigla": "FES-SE"},
 ]
 
 
