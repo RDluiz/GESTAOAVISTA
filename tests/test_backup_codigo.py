@@ -4,11 +4,18 @@
    zip do backup levava apenas os bancos. `embalar_codigo` põe o código no zip.
 2. `rodar()` devolve 0/1 (código de saída). A rotina testava `ok is False`;
    1 não é False, então backup que FALHAVA marcava o dia como feito.
+3. (04/12/2026) Os testes da rotina trocam `rodar` por uma função falsa; nada
+   rodava o backup de verdade, e um zip sem o dados.db passava como sucesso.
+   Os testes do fim do arquivo rodam o `rodar()` real com bancos temporários.
 """
+import json
+import sqlite3
 import sys
 import threading
 import zipfile
 from pathlib import Path
+
+import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
@@ -81,3 +88,171 @@ def test_backup_que_falha_nao_marca_o_dia(monkeypatch):
 
 def test_backup_ok_marca_o_dia(monkeypatch):
     assert _rodar_rotina(monkeypatch, 0) != ""
+
+
+# ── rodar() de verdade, com bancos temporários (04/12/2026) ─────────────────
+# Nada aqui substitui `rodar`: roda o backup inteiro (API de backup do SQLite,
+# integrity_check, zip, código, rotação, status) numa pasta temporária.
+# ONCOPROD_DB e WEB_DB_PATH apontam para lá e o `origem_de` real os segue — o
+# dados.db de produção nunca é lido. BACKUP_DESTINO_EXTERNO é sempre fixado
+# pelo teste, para o .env real nunca mandar cópia para lugar nenhum.
+
+@pytest.fixture
+def sistema(tmp_path, monkeypatch):
+    raiz = tmp_path / "sistema"
+    raiz.mkdir()
+    con = sqlite3.connect(raiz / "dados.db")
+    con.execute("CREATE TABLE vendas (id INTEGER PRIMARY KEY, produto TEXT)")
+    con.executemany("INSERT INTO vendas (produto) VALUES (?)",
+                    [("RITUXIMABE",), ("PEMBROLIZUMABE",)])
+    con.commit()
+    con.close()
+    con = sqlite3.connect(raiz / "web_users.db")
+    con.execute("CREATE TABLE users (username TEXT)")
+    con.commit()
+    con.close()
+    (raiz / "config.json").write_text('{"consultores": {}}', encoding="utf-8")
+    (raiz / "services").mkdir()
+    (raiz / "services" / "x.py").write_text("x = 1", encoding="utf-8")
+
+    pasta = raiz / "Backups"
+    monkeypatch.setattr(backup_auto, "RAIZ", raiz)
+    monkeypatch.setattr(backup_auto, "PASTA_BACKUP", pasta)
+    monkeypatch.setattr(backup_auto, "ARQUIVO_STATUS", pasta / "status.json")
+    monkeypatch.setenv("ONCOPROD_DB", str(raiz / "dados.db"))
+    monkeypatch.setenv("WEB_DB_PATH", str(raiz / "web_users.db"))
+    monkeypatch.setenv("ONCOPROD_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("BACKUP_DESTINO_EXTERNO", "")
+    return raiz
+
+
+def _zips(pasta):
+    return sorted(p.name for p in pasta.glob("backup_*.zip"))
+
+
+def _log_backup(sistema):
+    return (sistema.parent / "logs" / "backup.log").read_text(encoding="utf-8")
+
+
+def _status(sistema):
+    return json.loads((sistema / "Backups" / "status.json").read_text(encoding="utf-8"))
+
+
+def test_rodar_de_verdade_gera_zip_com_os_bancos(sistema):
+    assert backup_auto.rodar(manter=7) == 0
+
+    pasta = sistema / "Backups"
+    zips = _zips(pasta)
+    assert len(zips) == 1
+    with zipfile.ZipFile(pasta / zips[0]) as zf:
+        nomes = set(zf.namelist())
+        zf.extract("dados.db", sistema / "restaurado")
+    assert {"dados.db", "web_users.db", "config.json", "codigo/services/x.py"} <= nomes
+    con = sqlite3.connect(sistema / "restaurado" / "dados.db")
+    try:
+        produtos = [r[0] for r in con.execute("SELECT produto FROM vendas ORDER BY id")]
+    finally:
+        con.close()
+    assert produtos == ["RITUXIMABE", "PEMBROLIZUMABE"]
+    assert not list(pasta.glob("*.parcial")) and not list(pasta.glob("tmp_*"))
+    assert _status(sistema)["ultima_execucao_ok"] is True
+
+
+def test_origem_ausente_e_falha_e_o_zip_nao_entra_na_rotacao(sistema):
+    pasta = sistema / "Backups"
+    pasta.mkdir()
+    antigos = [f"backup_2026010{i}_000000.zip" for i in range(1, 8)]
+    for nome in antigos:
+        (pasta / nome).write_bytes(b"zip antigo")
+    (sistema / "dados.db").unlink()
+
+    assert backup_auto.rodar(manter=7) != 0
+
+    assert _zips(pasta) == antigos  # nada novo na rotação e nenhum antigo apagado
+    assert not list(pasta.glob("*.parcial"))
+    status = _status(sistema)
+    assert status["ultima_execucao_ok"] is False
+    assert "dados.db não existe" in status["ultima_falha"]["detalhe"]
+    assert "[ERRO] dados.db não existe" in _log_backup(sistema)
+
+
+def test_main_sai_com_codigo_de_erro_quando_falta_origem(sistema, monkeypatch):
+    (sistema / "web_users.db").unlink()
+    monkeypatch.setattr(sys, "argv", ["backup_auto.py"])
+    assert backup_auto.main() != 0
+
+
+def test_zip_em_andamento_nao_tem_nome_de_backup_bom(sistema, monkeypatch):
+    """Queda de energia no meio não executa `finally`: o que sobrar no disco
+    tem de ser reconhecível como incompleto e ficar fora do glob da rotação."""
+    pasta = sistema / "Backups"
+    durante = []
+    embalar_real = backup_auto.embalar_codigo
+
+    def espia(zf, raiz=None):
+        durante.append((_zips(pasta), [p.name for p in pasta.glob("*.parcial")]))
+        return embalar_real(zf, raiz)
+    monkeypatch.setattr(backup_auto, "embalar_codigo", espia)
+
+    assert backup_auto.rodar(manter=7) == 0
+
+    ((zips, parciais),) = durante
+    assert zips == []
+    assert len(parciais) == 1
+
+
+def test_zip_interrompido_nao_fica_com_nome_de_backup_bom(sistema, monkeypatch):
+    origem_real = backup_auto.origem_de
+
+    def quebra_no_meio(nome):
+        if nome == "config.json":
+            raise OSError("disco sumiu no meio do backup")
+        return origem_real(nome)
+    monkeypatch.setattr(backup_auto, "origem_de", quebra_no_meio)
+
+    with pytest.raises(OSError):
+        backup_auto.rodar(manter=7)
+
+    pasta = sistema / "Backups"
+    assert _zips(pasta) == []
+    assert not list(pasta.glob("*.parcial"))
+
+
+def test_nao_pisa_no_temporario_de_outra_execucao(sistema):
+    """A tarefa do Windows e o backup do boot da API podem rodar ao mesmo
+    tempo; o temporário de nome fixo era sobrescrito e apagado pelo outro."""
+    pasta = sistema / "Backups"
+    pasta.mkdir()
+    alheio = pasta / "tmp_dados.db"
+    alheio.write_bytes(b"de outra execucao")
+    assert backup_auto.rodar(manter=7) == 0
+    assert alheio.read_bytes() == b"de outra execucao"
+
+
+def test_sem_destino_externo_registra_aviso(sistema):
+    assert backup_auto.rodar(manter=7) == 0
+    assert "[AVISO] BACKUP_DESTINO_EXTERNO não configurado" in _log_backup(sistema)
+
+
+def test_com_destino_externo_copia_o_zip(sistema, monkeypatch, tmp_path):
+    externo = tmp_path / "externo"
+    externo.mkdir()
+    monkeypatch.setenv("BACKUP_DESTINO_EXTERNO", str(externo))
+
+    assert backup_auto.rodar(manter=7) == 0
+
+    (local,) = (sistema / "Backups").glob("backup_*.zip")
+    assert (externo / local.name).read_bytes() == local.read_bytes()
+    assert not list(externo.glob("*.parcial"))
+
+
+def test_destino_externo_inexistente_e_erro_sem_derrubar_o_backup_local(
+        sistema, monkeypatch, tmp_path):
+    desligado = tmp_path / "disco_desligado"
+    monkeypatch.setenv("BACKUP_DESTINO_EXTERNO", str(desligado))
+
+    assert backup_auto.rodar(manter=7) == 0
+
+    assert len(_zips(sistema / "Backups")) == 1
+    assert not desligado.exists()  # a pasta não é criada no lugar errado
+    assert "[ERRO] cópia externa" in _log_backup(sistema)

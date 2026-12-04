@@ -4,13 +4,21 @@
 Copia os bancos vivos (dados.db + web_users.db) e o config.json para a
 pasta Backups/ com carimbo de data/hora, valida a integridade de cada cópia
 (PRAGMA integrity_check) e mantém rotação: os MANTER_PADRAO (7) backups mais recentes.
+Com BACKUP_DESTINO_EXTERNO no .env, o zip vai também para essa pasta (outro disco).
+O que acontece fica em logs/backup.log — pela tarefa do Windows não há console.
 
 Uso:
     python backup_auto.py                # roda agora
     python backup_auto.py --manter 30    # rotação customizada
 
-Agendamento (Windows — roda diariamente às 02:37):
-    schtasks /Create /TN "ONCOPROD_BACKUP" /TR "python \\<caminho>\\backup_auto.py" /SC DAILY /ST 02:37 /F
+Agendamento (Windows — tarefa ONCOPROD_BACKUP, diária às 02:37):
+    ação: "<python.exe com caminho completo>" "<pasta do sistema>\\backup_auto.py"
+    e "executar assim que possível se o horário foi perdido" (StartWhenAvailable).
+CORRIGIDO em 04/12/2026: a tarefa chamava um backup_auto.py numa pasta que não
+existe (PROJETO APP\\backup\\RESERVA_WEB) e falhava calada — o backup só saía
+quando a API subia. O python vai com caminho completo (o "python" solto também
+acha o atalho da Microsoft Store) e StartWhenAvailable fica ligado porque às
+02:37 o PC costuma estar hibernado: sem ela, o dia era simplesmente pulado.
 
 Cuidado: o SQLite usa WAL — copiar dados.db enquanto o sistema escreve pode
 gerar cópia inconsistente. O backup usa o modo de backup do sqlite3
@@ -79,6 +87,27 @@ def _gravar_status(ok: bool, detalhe: str = ""):
         ARQUIVO_STATUS.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as e:
         print(f"[AVISO] não consegui gravar {ARQUIVO_STATUS}: {e}")
+
+
+def _pasta_logs() -> Path:
+    """Mesma regra do logger_service: ONCOPROD_LOG_DIR (a suíte desvia os logs
+    para uma pasta temporária) ou <pasta do sistema>/logs."""
+    import os
+    env = os.environ.get("ONCOPROD_LOG_DIR", "").strip()
+    return Path(env) if env else RAIZ / "logs"
+
+
+def _log(nivel: str, msg: str) -> None:
+    """Console E logs/backup.log. ADICIONADO em 04/12/2026: pela tarefa do
+    Windows o script roda sem console — um [ERRO] só no print sumia."""
+    print(f"[{nivel}] {msg}")
+    try:
+        pasta = _pasta_logs()
+        pasta.mkdir(parents=True, exist_ok=True)
+        with open(pasta / "backup.log", "a", encoding="utf-8", newline="\n") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} [{nivel}] {msg}\n")
+    except OSError:
+        pass  # o log não pode derrubar o backup
 
 
 def backup_sqlite_consistente(origem: Path, destino: Path) -> bool:
@@ -188,56 +217,128 @@ def rotacionar(manter: int):
         backups = backups[1:]
 
 
+def destino_externo() -> str:
+    """Pasta FORA deste disco para a segunda cópia do zip (BACKUP_DESTINO_EXTERNO).
+
+    ADICIONADO em 04/12/2026: Backups/ fica ao lado do dados.db — disco que
+    queima, ransomware ou pasta apagada levavam banco e backups juntos. O
+    destino é escolha de quem opera; vazio = sem cópia externa (AVISO no log).
+    O .env vem do pacote config, a mesma leitura do resto do sistema: pela
+    tarefa do Windows este script roda solto, sem o app ter carregado nada.
+    """
+    import os
+    try:
+        import config  # noqa: F401  (o import carrega o .env da pasta do sistema)
+    except Exception:
+        pass
+    return os.environ.get("BACKUP_DESTINO_EXTERNO", "").strip().strip('"').strip("'")
+
+
+def copiar_para_externo(zip_path: Path) -> bool | None:
+    """None = destino não configurado; True = copiado; False = falhou.
+
+    A pasta de destino precisa EXISTIR — aqui ela não é criada. Com o disco
+    externo desligado, a mesma letra pode ser de outro dispositivo, e criar a
+    pasta mandaria o backup para o lugar errado sem ninguém saber. A cópia
+    entra com nome provisório e só ganha o nome final com o tamanho conferido.
+    Falhar aqui é ERRO no log, mas não desfaz o backup local, que está bom.
+    """
+    destino = destino_externo()
+    if not destino:
+        _log("AVISO", "BACKUP_DESTINO_EXTERNO não configurado no .env — "
+                      "a única cópia do backup está neste disco")
+        return None
+    pasta = Path(destino)
+    final = pasta / zip_path.name
+    parcial = final.with_name(final.name + ".parcial")
+    try:
+        if not pasta.is_dir():
+            raise FileNotFoundError(f"a pasta {pasta} não existe ou não está acessível")
+        shutil.copyfile(zip_path, parcial)
+        if parcial.stat().st_size != zip_path.stat().st_size:
+            raise OSError("a cópia ficou com tamanho diferente do original")
+        parcial.replace(final)
+    except Exception as e:
+        try:
+            parcial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _log("ERRO", f"cópia externa para {pasta} falhou: {e}")
+        return False
+    _log("OK", f"cópia externa: {final}")
+    return True
+
+
 def rodar(manter: int = MANTER_PADRAO):
+    import os
+    import zipfile
+
     PASTA_BACKUP.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     zip_path = PASTA_BACKUP / f"backup_{stamp}.zip"
+    # CORRIGIDO em 04/12/2026: o zip nasce com nome provisório (".parcial",
+    # fora do glob backup_*.zip da rotação) e só ganha o nome final se tudo deu
+    # certo. Antes, um zip com falha ou interrompido no meio já tinha nome de
+    # backup bom: ocupava vaga na rotação e passava por "o mais recente".
+    # Os temporários levam o pid: a tarefa do Windows (que agora recupera o
+    # horário perdido quando o PC volta) pode rodar junto com o backup do boot
+    # da API, e os dois escreviam no mesmo tmp_dados.db.
+    sufixo = f"{stamp}_{os.getpid()}"
+    parcial = PASTA_BACKUP / f"backup_{sufixo}.zip.parcial"
 
-    import zipfile
-
-    ok_total = True
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for nome in ARQUIVOS:
-            origem = origem_de(nome)
-            if not origem.exists():
-                print(f"[AVISO] {nome} não existe — pulando")
-                continue
-            if origem.suffix == ".db":
-                # Copia temporária consistente e embala
-                tmp = PASTA_BACKUP / f"tmp_{nome}"
-                try:
-                    integro = backup_sqlite_consistente(origem, tmp)
-                    if not integro:
-                        print(f"[ERRO] {nome}: integrity_check falhou — NÃO embalado")
-                        ok_total = False
-                        tmp.unlink(missing_ok=True)
-                        continue
-                    zf.write(tmp, arcname=nome)
-                    tmp.unlink(missing_ok=True)
-                except Exception as e:
-                    print(f"[ERRO] {nome}: {e}")
-                    ok_total = False
-                    tmp.unlink(missing_ok=True)
+    # O motivo de cada falha vai para o status.json, que o GET /api/health
+    # (público) mostra: só nome de arquivo, sem caminho nem texto de exceção —
+    # o detalhe completo fica em logs/backup.log.
+    falhas = []
+    try:
+        with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED) as zf:
+            for nome in ARQUIVOS:
+                origem = origem_de(nome)
+                if not origem.exists():
+                    # CORRIGIDO em 04/12/2026: era "[AVISO] pulando" — o zip
+                    # saía sem o banco, contava como sucesso e entrava na
+                    # rotação no lugar de um backup bom.
+                    falhas.append(f"{nome} não existe")
+                    _log("ERRO", f"{nome} não existe em {origem} — sem ele o backup não vale")
                     continue
-            else:
-                zf.write(origem, arcname=nome)
-            print(f"[OK] {nome}")
+                if origem.suffix == ".db":
+                    # Copia temporária consistente e embala
+                    tmp = PASTA_BACKUP / f"tmp_{sufixo}_{nome}"
+                    try:
+                        integro = backup_sqlite_consistente(origem, tmp)
+                        if not integro:
+                            falhas.append(f"{nome}: integrity_check falhou")
+                            _log("ERRO", f"{nome}: integrity_check falhou — NÃO embalado")
+                            continue
+                        zf.write(tmp, arcname=nome)
+                    except Exception as e:
+                        falhas.append(f"{nome}: erro ao copiar (ver logs/backup.log)")
+                        _log("ERRO", f"{nome}: {e}")
+                        continue
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                else:
+                    zf.write(origem, arcname=nome)
+                _log("OK", nome)
 
-        try:
-            n_cod = embalar_codigo(zf)
-            print(f"[OK] código: {n_cod} arquivos")
-        except Exception as e:
-            print(f"[AVISO] código não embalado: {e}")
+            try:
+                n_cod = embalar_codigo(zf)
+                _log("OK", f"código: {n_cod} arquivos")
+            except Exception as e:
+                _log("AVISO", f"código não embalado: {e}")
 
-    if not ok_total:
-        zip_path.unlink(missing_ok=True)
-        print("[FALHA] backup NÃO concluído — o zip foi descartado")
-        _gravar_status(False, "integrity_check falhou ou erro ao empacotar — ver saída do console")
-        return 1
+        if falhas:
+            _log("FALHA", "backup NÃO concluído — o zip foi descartado e não entra na rotação")
+            _gravar_status(False, "; ".join(falhas))
+            return 1
+        parcial.replace(zip_path)
+    finally:
+        parcial.unlink(missing_ok=True)
 
+    _log("OK", f"backup criado: {zip_path.name}")
+    copiar_para_externo(zip_path)
     rotacionar(manter)
-    print(f"[OK] backup criado: {zip_path.name}")
-    print(f"[OK] rotação: mantendo os {manter} mais recentes em {PASTA_BACKUP}")
+    _log("OK", f"rotação: mantendo os {manter} mais recentes em {PASTA_BACKUP}")
     _gravar_status(True)
     return 0
 
@@ -251,8 +352,8 @@ def main():
     except Exception as e:
         # Falha inesperada (disco cheio, permissão, etc.) — ainda assim
         # precisa ficar registrada, senão o /api/health nunca vê a falha.
-        print(f"[FALHA] backup_auto.py quebrou de forma inesperada: {e}")
-        _gravar_status(False, f"exceção não tratada: {e}")
+        _log("FALHA", f"backup_auto.py quebrou de forma inesperada: {e}")
+        _gravar_status(False, "exceção não tratada (ver logs/backup.log)")
         return 1
 
 
