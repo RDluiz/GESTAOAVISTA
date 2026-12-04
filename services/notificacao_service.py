@@ -104,7 +104,8 @@ def _romano(n: int) -> str:
 # ---------------------------------------------------------------------------
 # Resolução de processo/CNPJ/órgão via vendas → contratos
 # ---------------------------------------------------------------------------
-def resolver_processo(db, cliente: str, empenho: str, ufs_permitidas: list = None) -> dict:
+def resolver_processo(db, cliente: str, empenho: str, ufs_permitidas: list = None,
+                      clientes_permitidos: list = None) -> dict:
     """Tenta localizar o nº de processo administrativo, CNPJ e nome oficial
     do órgão por trás de um título, cruzando:
 
@@ -133,9 +134,16 @@ def resolver_processo(db, cliente: str, empenho: str, ufs_permitidas: list = Non
         if df_v.empty:
             return vazio
 
-        if ufs_permitidas:
+        # Regra única de escopo (CORRIGIDO em 04/12/2026): era `if ufs_permitidas:`
+        # — com a lista vazia do consultor sem UF, resolvia processo/CNPJ/órgão
+        # de cliente de qualquer UF. Agora: UF do setor OU cliente do consultor.
+        if ufs_permitidas is not None:
             permitidas_up = {u.upper().strip() for u in ufs_permitidas}
-            df_v = df_v[df_v["uf"].astype(str).str.upper().str.strip().isin(permitidas_up)]
+            proprios = {_norm(c) for c in (clientes_permitidos or []) if _norm(c)}
+            manter = df_v["uf"].astype(str).str.upper().str.strip().isin(permitidas_up)
+            if proprios:
+                manter |= df_v["cliente"].map(_norm).isin(proprios)
+            df_v = df_v[manter]
             if df_v.empty:
                 return vazio
 

@@ -340,22 +340,15 @@ def _uf_do_remetente(email: str) -> str | None:
     return None
 
 
-def _badge_auditoria(backend, setor, ufs) -> dict:
-    try:
-        payload = backend.carregar_resultado_auditoria() or {}
-    except Exception:
-        logger.exception("badge de auditoria")
-        return _vazio()
+def auditoria_no_escopo(backend, df: pd.DataFrame, setor, ufs) -> tuple[pd.DataFrame, int]:
+    """Achados da auditoria que o usuário pode ver + quantos ficaram sem UF.
 
-    dados = payload.get("dados") or []
-    ref = str(payload.get("data_hora") or payload.get("data_auditoria") or "")
-    if not dados or not ref:
-        return _vazio(ref or None)
-
-    df = pd.DataFrame(dados)
-    if df.empty:
-        return _vazio(ref)
-
+    A auditoria só traz empenho, remetente e assunto — a UF de cada achado é
+    descoberta pelo empenho (vendas/reservas) e, se não casar, pelo domínio do
+    remetente. Extraída do contador em 04/12/2026 para a LISTA da tela
+    (GET /api/auditoria/ultimo_resultado) usar exatamente o mesmo filtro: o
+    contador já era filtrado por UF, a lista entregava as linhas de todas.
+    """
     c_emp = _col(df, "EMPENHO ACHADO", "EMPENHO")
     c_rem = _col(df, "REMETENTE")
 
@@ -372,6 +365,7 @@ def _badge_auditoria(backend, setor, ufs) -> dict:
         [(_uf_do_remetente(e) or "") for e in df[c_rem]] if c_rem is not None
         else ["" for _ in range(len(df))]
     )
+    df = df.copy()
     df["UF"] = [a or b for a, b in zip(uf_por_empenho, uf_por_remetente)]
 
     sem_uf = int((df["UF"] == "").sum())
@@ -380,6 +374,26 @@ def _badge_auditoria(backend, setor, ufs) -> dict:
         # conta do consultor (na dúvida, o consultor não vê).
         df = _filtrar_escopo(df[df["UF"] != ""], "UF", None, setor, ufs)
         sem_uf = 0
+    return df, sem_uf
+
+
+def _badge_auditoria(backend, setor, ufs) -> dict:
+    try:
+        payload = backend.carregar_resultado_auditoria() or {}
+    except Exception:
+        logger.exception("badge de auditoria")
+        return _vazio()
+
+    dados = payload.get("dados") or []
+    ref = str(payload.get("data_hora") or payload.get("data_auditoria") or "")
+    if not dados or not ref:
+        return _vazio(ref or None)
+
+    df = pd.DataFrame(dados)
+    if df.empty:
+        return _vazio(ref)
+
+    df, sem_uf = auditoria_no_escopo(backend, df, setor, ufs)
 
     total = len(df)
     if not total:

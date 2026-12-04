@@ -18,7 +18,7 @@ from app.deps import (get_current_user, get_backend, get_user_ufs, get_user_seto
                       aplicar_filtro_setor, aplicar_filtro_consultor,
                       require_admin_ou_supervisor, escopo_usuario)
 from app.erro_seguro import mensagem_erro_segura
-from app.mapa import get_mapa_consultores
+from app.mapa import get_mapa_consultores, get_consultor_clientes
 from app.filtros import aplicar_filtro_consultor as aplicar_filtro_consultor_uf
 from app.routers.meta import set_import_date
 from app.utils.normalize import norm
@@ -62,10 +62,49 @@ def _exigir_titulo_no_setor(ndoc, backend, current_user):
         raise HTTPException(status_code=404, detail="Título não encontrado no seu setor")
 
 
+def _escopo_inad(current_user, consultor_param=None):
+    """Escopo da inadimplência — regra única (04/12/2026).
+
+    Devolve (permitidas, proprios, outros, consultor_filtro):
+      admin/supervisor → (None, [], [], consultor da tela): o filtro de
+        consultor escolhido na tela continua valendo, como antes;
+      consultor → (UFs do setor, clientes dele, clientes dos outros, None):
+        o `?consultor=` da URL é IGNORADO — o recorte vem do TOKEN e vai para
+        o SQL (lista, totais e "pagos" batem). O consultor sem UF ([]) vê os
+        clientes dele; antes `if permitidas:` mostrava o país inteiro.
+    """
+    setor = get_user_setor(current_user)
+    if not setor:
+        return None, [], [], (consultor_param or None)
+    chave = str(setor).strip().upper()
+    mapa_cli = get_consultor_clientes()
+    proprios = list(mapa_cli.get(chave, []))
+    outros = [c for nome, lst in mapa_cli.items() if nome != chave for c in lst]
+    return get_user_ufs(current_user), proprios, outros, None
+
+
+def _exigir_cliente_no_setor(current_user, cliente, uf):
+    """404 se o cliente da notificação estiver fora do escopo do usuário.
+
+    Regra única (04/12/2026): o cliente do próprio consultor passa mesmo fora
+    das UFs dele; o consultor sem UF ([]) só passa com cliente dele. Antes a
+    checagem era só por UF — bloqueava a ROBERTA nos próprios clientes e
+    deixava o resolvedor sem recorte nenhum para ela."""
+    permitidas, proprios, _, _ = _escopo_inad(current_user)
+    if permitidas is None:
+        return permitidas, proprios
+    if norm(cliente) in {norm(c) for c in proprios}:
+        return permitidas, proprios
+    if not permitidas or (uf and uf.upper() not in {p.upper() for p in permitidas}):
+        raise HTTPException(status_code=404, detail="Cliente fora do seu setor.")
+    return permitidas, proprios
+
+
 def _chaves_inad_do_setor(backend, current_user):
     """Conjunto (cod_sap, titulo) da inadimplência visível ao usuário."""
-    ufs_list = get_user_ufs(current_user)
-    df, _, _ = backend.carregar_inadimplencia(ufs=ufs_list, permitidas=ufs_list)
+    permitidas, proprios, outros, _ = _escopo_inad(current_user)
+    df, _, _ = backend.titulos.carregar_inadimplencia(
+        permitidas=permitidas, clientes_permitidos=proprios, clientes_outros=outros)
     if df is None or df.empty:
         return set()
     c_cod = next((c for c in df.columns if "cod" in c.lower() and "sap" in c.lower()), None)
@@ -428,13 +467,12 @@ def listar_inadimplencia(
 ):
     try:
         ufs_list = [u.strip().upper() for u in uf.split(";")] if uf else None
-        # Setor do usuário limita o que ele pode pedir. Se ele filtrar por UFs
-        # fora do setor, a interseção esvazia — e não devolve o país inteiro.
-        permitidas = get_user_ufs(current_user)
-        if permitidas is not None:
-            ufs_list = ([u for u in ufs_list if u in permitidas] or ["__NENHUMA__"]) \
-                if ufs_list else list(permitidas)
-        df, totais, meses_perda = backend.carregar_inadimplencia(
+        # CORRIGIDO em 04/12/2026: o teto do usuário (UFs do setor, clientes
+        # do consultor do TOKEN) vai para o SQL do serviço; a UF pedida na
+        # tela é só filtro por cima. Antes a interseção com `permitidas` e o
+        # `?consultor=` da URL faziam o consultor sem UF ([]) ver o país todo.
+        permitidas, proprios, outros, consultor = _escopo_inad(current_user, consultor)
+        df, totais, meses_perda = backend.titulos.carregar_inadimplencia(
             busca=busca,
             cliente=cliente,
             ufs=ufs_list,
@@ -447,6 +485,8 @@ def listar_inadimplencia(
             data_mes=data_mes,
             data_ano=data_ano,
             permitidas=permitidas,
+            clientes_permitidos=proprios,
+            clientes_outros=outros,
         )
         if df is None or df.empty:
             return {"total": 0, "dados": [], "totais": totais, "meses_perda": meses_perda}
@@ -505,14 +545,13 @@ def painel_risco(
     """
     try:
         ufs_list = [u.strip().upper() for u in uf.split(";")] if uf else None
-        permitidas = get_user_ufs(current_user)
-        if permitidas is not None:
-            ufs_list = ([u for u in ufs_list if u in permitidas] or ["__NENHUMA__"]) \
-                if ufs_list else list(permitidas)
+        # Regra única de escopo (04/12/2026) — ver `_escopo_inad`.
+        permitidas, proprios, outros, consultor = _escopo_inad(current_user, consultor)
 
-        df, resumo = backend.carregar_painel_risco(
+        df, resumo = backend.titulos.carregar_painel_risco(
             busca=busca, ufs=ufs_list, cliente=cliente,
             zona=zona, permitidas=permitidas,
+            clientes_permitidos=proprios, clientes_outros=outros,
         )
         if df is None or df.empty:
             return {"total": 0, "dados": [], "resumo": resumo}
@@ -563,8 +602,9 @@ def clientes_risco(
     grafia da planilha de inadimplência.
     """
     try:
-        permitidas = get_user_ufs(current_user)
-        df, _ = backend.carregar_painel_risco(permitidas=permitidas)
+        permitidas, proprios, outros, _ = _escopo_inad(current_user)
+        df, _ = backend.titulos.carregar_painel_risco(
+            permitidas=permitidas, clientes_permitidos=proprios, clientes_outros=outros)
         if df is None or df.empty:
             return {"clientes": [], "total": 0}
 
@@ -767,9 +807,7 @@ def notificacao_extrajudicial_preview(
         if str(r.get("cliente", "")).strip() != cliente:
             raise HTTPException(status_code=400, detail="Selecione títulos de um único cliente por notificação.")
 
-    permitidas = get_user_ufs(current_user)
-    if permitidas is not None and uf and uf.upper() not in {p.upper() for p in permitidas}:
-        raise HTTPException(status_code=404, detail="Cliente fora do seu setor.")
+    permitidas, proprios = _exigir_cliente_no_setor(current_user, cliente, uf)
 
     titulos = []
     valor_total = 0.0
@@ -777,7 +815,8 @@ def notificacao_extrajudicial_preview(
         empenho = str(r.get("empenho", "")).strip()
         valor_f = _to_float_notif(r.get("valor"))
         valor_total += valor_f
-        resolvido = resolver_processo(backend.contratos.db, cliente, empenho, ufs_permitidas=permitidas)
+        resolvido = resolver_processo(backend.contratos.db, cliente, empenho, ufs_permitidas=permitidas,
+                                      clientes_permitidos=proprios)
         titulos.append({
             "titulo": str(r.get("titulo", "")).strip(),
             "emissao": str(r.get("emissao", "")).strip(),
@@ -814,9 +853,7 @@ def notificacao_extrajudicial_gerar(
       - "inadimplemento": fundamentação + jurisprudência, prazo em dias úteis.
       - "suspensao": ofício direto, prazo em horas, lista de empenhos retidos.
     """
-    permitidas = get_user_ufs(current_user)
-    if permitidas is not None and body.uf and body.uf.upper() not in {p.upper() for p in permitidas}:
-        raise HTTPException(status_code=404, detail="Cliente fora do seu setor.")
+    _exigir_cliente_no_setor(current_user, body.cliente, body.uf)
     if not body.titulos:
         raise HTTPException(status_code=400, detail="Nenhum título informado.")
     tipo = (body.tipo or "inadimplemento").strip().lower()

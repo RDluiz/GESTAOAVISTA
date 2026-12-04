@@ -35,6 +35,7 @@ import pandas as pd
 
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, _formatar_cnpj,
+    escopo_sql, registrar_norm_escopo,
     classificar_fornecedor, tokens_nossos, raizes_nossas, link_por_controle,
     pa_ignorado, vocab_ignorado, grupos_de_termos, grupos_de_uma_molecula,
     bate_algum_grupo,
@@ -1041,7 +1042,8 @@ def _sql_estagio(hoje: str) -> str:
 
 def _where_prospeccao(principio_ativo=None, uf=None, ufs=None, tipo=None,
                       apenas_novos=False, excluir_carteira=False,
-                      ufs_permitidas=None, estagio=None, hoje=None, esferas=None):
+                      ufs_permitidas=None, estagio=None, hoje=None, esferas=None,
+                      clientes_permitidos=None):
     """Monta (where_list, params) COMUM à listagem, ao resumo e ao `contar`.
 
     `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
@@ -1076,9 +1078,14 @@ def _where_prospeccao(principio_ativo=None, uf=None, ufs=None, tipo=None,
         where.append("visto = 0")
     if excluir_carteira:
         where.append("ja_fornecemos = 0")
-    if ufs_permitidas:
-        where.append(f"uf IN ({','.join('?' * len(ufs_permitidas))})")
-        params += [_norm(u) for u in ufs_permitidas]
+    # Regra única de escopo (CORRIGIDO em 04/12/2026): `if ufs_permitidas:`
+    # deixava o consultor sem UF ([]) ver o país inteiro. Quem executa precisa
+    # de `registrar_norm_escopo(conn)` (o cliente casa pelo nome normalizado).
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf", col_cliente="orgao")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
     if estagio:
         hoje = hoje or date.today().isoformat()
         # O CASE de `_sql_estagio` tem 3 placeholders (fim_vigencia < ?, < ?,
@@ -1099,14 +1106,16 @@ def _where_prospeccao(principio_ativo=None, uf=None, ufs=None, tipo=None,
 
 def contar(db, principio_ativo=None, uf=None, ufs=None, tipo=None,
            apenas_novos=False, excluir_carteira=False,
-           ufs_permitidas=None, estagio=None, hoje=None, esferas=None) -> int:
+           ufs_permitidas=None, estagio=None, hoje=None, esferas=None,
+           clientes_permitidos=None) -> int:
     """Total REAL de linhas que os filtros alcançam (sem LIMIT)."""
     where, params = _where_prospeccao(
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
         ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
-        esferas=esferas)
+        esferas=esferas, clientes_permitidos=clientes_permitidos)
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         r = conn.execute(f"SELECT COUNT(*) FROM pncp_prospeccao "
                          f"WHERE {' AND '.join(where)}", params).fetchone()
@@ -1117,15 +1126,18 @@ def contar(db, principio_ativo=None, uf=None, ufs=None, tipo=None,
 
 def contar_esferas(db, principio_ativo=None, uf=None, ufs=None, tipo=None,
                    apenas_novos=False, excluir_carteira=False,
-                   ufs_permitidas=None, estagio=None, hoje=None) -> dict:
+                   ufs_permitidas=None, estagio=None, hoje=None,
+                   clientes_permitidos=None) -> dict:
     """Linhas por esfera (M/E/F/X) com os MESMOS filtros da listagem, menos o
     de esfera — o número ao lado de cada caixa da tela (30/10/2026)."""
     from services import esfera_orgao
     where, params = _where_prospeccao(
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
-        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje)
+        ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
+        clientes_permitidos=clientes_permitidos)
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         return esfera_orgao.contar(conn, "pncp_prospeccao", "cnpj_orgao",
                                    " AND ".join(where), params)
@@ -1140,7 +1152,8 @@ def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
              ufs_permitidas: list[str] | None = None,
              limite: int = 5000, anexar_capag: bool = False,
              estagio: str | None = None, hoje: str | None = None,
-             esferas: list[str] | None = None
+             esferas: list[str] | None = None,
+             clientes_permitidos: list[str] | None = None
              ) -> tuple[pd.DataFrame, int]:
     """Achados de prospecção, do mais recente para o mais antigo.
 
@@ -1169,11 +1182,12 @@ def carregar(db, principio_ativo: str | None = None, uf: str | None = None,
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
         ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
-        esferas=esferas)
+        esferas=esferas, clientes_permitidos=clientes_permitidos)
     clausula = " AND ".join(where)
     dia = (hoje or date.today().isoformat())
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.execute(f"SELECT COUNT(*) FROM pncp_prospeccao "
                            f"WHERE {clausula}", params)
@@ -1198,7 +1212,8 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
            apenas_novos: bool = False, excluir_carteira: bool = False,
            ufs_permitidas: list[str] | None = None,
            estagio: str | None = None, hoje: str | None = None,
-           esferas: list[str] | None = None) -> dict:
+           esferas: list[str] | None = None,
+           clientes_permitidos: list[str] | None = None) -> dict:
     """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
 
     `resumo()` aceita os mesmos filtros de `carregar()` e usa o mesmo
@@ -1211,11 +1226,12 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
         principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
         apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
         ufs_permitidas=ufs_permitidas, estagio=estagio, hoje=hoje,
-        esferas=esferas)
+        esferas=esferas, clientes_permitidos=clientes_permitidos)
     clausula = " AND ".join(where)
     dia = (hoje or date.today().isoformat())
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         # O `por_estagio` SEM o filtro de estágio (para os chips continuarem
         # mostrando a contagem de TODOS os estágios do recorte quando um está
@@ -1224,7 +1240,7 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
             principio_ativo=principio_ativo, uf=uf, ufs=ufs, tipo=tipo,
             apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
             ufs_permitidas=ufs_permitidas, estagio=None, hoje=dia,
-            esferas=esferas)
+            esferas=esferas, clientes_permitidos=clientes_permitidos)
         clausula_sem = " AND ".join(where_sem_estagio)
         # O SELECT do CASE tem 3 placeholders (`hoje`) mesmo sem o filtro de
         # estágio ativo. No texto SQL eles vêm ANTES dos `?` do WHERE — a
@@ -1268,7 +1284,8 @@ def resumo(db, principio_ativo: str | None = None, uf: str | None = None,
 def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
               ufs: list[str] | None = None, limite: int = 500,
               estagio: str | None = None, esferas: list[str] | None = None,
-              hoje: str | None = None) -> tuple[pd.DataFrame, int]:
+              hoje: str | None = None,
+              clientes_permitidos: list[str] | None = None) -> tuple[pd.DataFrame, int]:
     """Um resumo por órgão: é a leitura que responde 'quem compra isto'.
 
     O estágio mostrado é o do documento MAIS ADIANTADO daquele órgão — se já
@@ -1288,7 +1305,8 @@ def por_orgao(db, principio_ativo: str, ufs_permitidas: list[str] | None = None,
     df, total_docs = carregar(db, principio_ativo=principio_ativo, ufs=ufs,
                               ufs_permitidas=ufs_permitidas, limite=20000,
                               esferas=esferas,
-                              anexar_capag=True, hoje=hoje)
+                              anexar_capag=True, hoje=hoje,
+                              clientes_permitidos=clientes_permitidos)
     # Endurecimento (F1-BUG, baixa prioridade): a agregação roda sobre até
     # 20.000 documentos; se a molécula passar disso, estaríamos agregando dado
     # truncado sem sinalizar. Inalcançável hoje (17.737 linhas na base toda),
@@ -1347,6 +1365,12 @@ def limpar(db, principio_ativo: str | None = None, uf: str | None = None,
     Os filtros existem para o caso comum de refazer uma busca: limpar só
     RITUXIMABE em PB evita jogar fora o que foi levantado das outras moléculas.
     `ufs_permitidas` garante que um consultor não apague achado de outro setor.
+
+    CORRIGIDO em 04/12/2026: era `if ufs_permitidas:` — com a lista vazia do
+    consultor sem UF ([]) o recorte sumia e o DELETE virava `WHERE 1=1`,
+    apagando a prospecção do país inteiro. Agora qualquer lista (inclusive
+    vazia) restringe; sem UF, nada é apagado. A rota também passou a ser só
+    de admin/supervisor (None = sem recorte de UF).
     """
     where, params = ["1=1"], []
     if principio_ativo:
@@ -1355,9 +1379,10 @@ def limpar(db, principio_ativo: str | None = None, uf: str | None = None,
     if uf:
         where.append("uf = ?")
         params.append(_norm(uf))
-    if ufs_permitidas:
-        where.append(f"uf IN ({','.join('?' * len(ufs_permitidas))})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, col_uf="uf", col_cliente="orgao")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
 
     conn = db.get_connection()
     try:
@@ -1378,17 +1403,23 @@ def limpar(db, principio_ativo: str | None = None, uf: str | None = None,
 
 
 def marcar_lidos(db, ids: list | None = None,
-                 ufs_permitidas: list[str] | None = None) -> int:
+                 ufs_permitidas: list[str] | None = None,
+                 clientes_permitidos: list[str] | None = None) -> int:
     """Marca achados como lidos. Com ufs_permitidas, só marca os das UFs
-    permitidas (isolamento por setor — o id de outra UF é ignorado)."""
+    permitidas (isolamento por setor — o id de outra UF é ignorado).
+    Regra única de escopo (04/12/2026): [] restringe aos clientes do
+    consultor — antes `if ufs_permitidas:` liberava marcar qualquer achado."""
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.cursor()
         restricao_uf = ""
         params: list = []
-        if ufs_permitidas:
-            restricao_uf = f" AND uf IN ({','.join('?' * len(ufs_permitidas))})"
-            params.extend(ufs_permitidas)
+        frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                     col_uf="uf", col_cliente="orgao")
+        if frag_esc:
+            restricao_uf = f" AND {frag_esc}"
+            params.extend(p_esc)
         if ids:
             marcas = ",".join("?" * len(ids))
             params = [int(i) for i in ids] + params

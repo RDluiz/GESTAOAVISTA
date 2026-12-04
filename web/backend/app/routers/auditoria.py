@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from typing import Optional
 from fastapi.responses import StreamingResponse
 
-from app.deps import get_current_user, get_backend, require_admin_ou_supervisor
+from app.deps import get_current_user, get_backend, require_admin_ou_supervisor, escopo_usuario
 
 router = APIRouter(prefix="/api/auditoria", tags=["auditoria"])
 logger = logging.getLogger("oncoprod.auditoria")
@@ -123,8 +123,23 @@ def ultimo_resultado_auditoria(
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
-    """Retorna o último resultado de auditoria salvo no banco."""
+    """Retorna o último resultado de auditoria salvo no banco.
+
+    CORRIGIDO em 04/12/2026: devolvia as linhas de TODAS as UFs a qualquer
+    usuário — remetente, empenho, assunto e o EntryID do e-mail —, enquanto o
+    contador do menu já era filtrado. Agora a lista passa pelo MESMO filtro do
+    contador (`badges.auditoria_no_escopo`); admin/supervisor seguem vendo tudo.
+    """
     payload = backend.carregar_resultado_auditoria()
+    setor, ufs = escopo_usuario(current_user)
+    dados = payload.get("dados") or []
+    if dados and (setor or ufs is not None):
+        import pandas as pd
+        from app.routers.badges import auditoria_no_escopo
+        visiveis, _ = auditoria_no_escopo(backend, pd.DataFrame(dados), setor, ufs)
+        # As linhas originais, pelo índice — sem a coluna UF calculada.
+        payload["dados"] = [dados[i] for i in visiveis.index]
+        payload["total"] = len(payload["dados"])
     payload["salvo"] = True
     return payload
 

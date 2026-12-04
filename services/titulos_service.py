@@ -842,6 +842,8 @@ class TitulosService:
         data_mes: str = None,
         data_ano: str = None,
         permitidas: list = None,
+        clientes_permitidos: list = None,
+        clientes_outros: list = None,
     ) -> tuple:
         """Carrega inadimplencia com JOIN no titulos para trazer o N° Doc (ndoc).
 
@@ -932,10 +934,20 @@ class TitulosService:
                     "OR LOWER(COALESCE(i.titulo,'')) LIKE ?)"
                 )
                 params += [f"%{empenho_doc.lower()}%", f"%{empenho_doc.lower()}%"]
-            if permitidas:
-                placeholders = ",".join("?" * len(permitidas))
-                conditions.append(f"UPPER(COALESCE(i.uf,'')) IN ({placeholders})")
-                params += [p.upper() for p in permitidas]
+            # Regra única de escopo (CORRIGIDO em 04/12/2026): `if permitidas:`
+            # deixava o consultor sem UF ([]) ver a inadimplência do país
+            # inteiro. Agora: UFs do setor (sem os clientes de outro
+            # consultor) OU os clientes do próprio consultor — a regra de
+            # app/filtros.py, no SQL, para lista e totais baterem.
+            from services.pncp_service import escopo_sql, registrar_norm_escopo
+            registrar_norm_escopo(conn)
+            frag_esc, p_esc = escopo_sql(permitidas, clientes_permitidos,
+                                         col_uf="UPPER(COALESCE(i.uf,''))",
+                                         col_cliente="i.cliente",
+                                         clientes_outros=clientes_outros)
+            if frag_esc:
+                conditions.append(frag_esc)
+                params += p_esc
 
             # WHERE dos totais = filtros SEM o tipo de exibição; a lista aplica
             # o tipo por cima. Guarda a base (conditions/params) para os totais.
@@ -1144,8 +1156,9 @@ class TitulosService:
                             p["empenho"].astype(str).str.lower().str.contains(e, na=False)
                             | p["titulo"].astype(str).str.lower().str.contains(e, na=False)
                         ]
-                    if permitidas:
-                        p = p[p["uf"].astype(str).str.upper().str.strip().isin([x.upper() for x in permitidas])]
+                    from services.pncp_service import escopo_df
+                    p = escopo_df(p, permitidas, clientes_permitidos, col_uf="uf",
+                                  col_cliente="cliente", clientes_outros=clientes_outros)
                     p = aplicar_pos_filtros(p)
                     totais["pagos"] = float(pd.to_numeric(p.get("valor", pd.Series([0])), errors="coerce").fillna(0).sum())
                 # Quando o filtro é 'pagos', a lista mostra as linhas pagas
@@ -1224,6 +1237,8 @@ class TitulosService:
         cliente: str = None,
         zona: str = None,
         permitidas: list = None,
+        clientes_permitidos: list = None,
+        clientes_outros: list = None,
     ) -> tuple:
         """Painel de risco: quanto falta para cada título virar PERDA.
 
@@ -1266,10 +1281,17 @@ class TitulosService:
             if cliente:
                 conditions.append("LOWER(COALESCE(i.cliente,'')) LIKE ?")
                 params.append(f"%{cliente.lower()}%")
-            if permitidas:
-                ph = ",".join("?" * len(permitidas))
-                conditions.append(f"UPPER(COALESCE(i.uf,'')) IN ({ph})")
-                params += [p.upper() for p in permitidas]
+            # Regra única de escopo (CORRIGIDO em 04/12/2026): `if permitidas:`
+            # deixava o consultor sem UF ([]) ver o painel do país inteiro.
+            from services.pncp_service import escopo_sql, registrar_norm_escopo
+            registrar_norm_escopo(conn)
+            frag_esc, p_esc = escopo_sql(permitidas, clientes_permitidos,
+                                         col_uf="UPPER(COALESCE(i.uf,''))",
+                                         col_cliente="i.cliente",
+                                         clientes_outros=clientes_outros)
+            if frag_esc:
+                conditions.append(frag_esc)
+                params += p_esc
 
             where = "WHERE " + " AND ".join(conditions)
             df = pd.read_sql_query(

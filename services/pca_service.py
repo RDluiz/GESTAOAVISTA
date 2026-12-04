@@ -34,6 +34,7 @@ from .apresentacao import analisar as analisar_apresentacao
 from .oportunidades_service import GENERICOS
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, pa_ignorado, grupos_de_termos,
+    escopo_sql, registrar_norm_escopo,
 )
 
 logger = logging.getLogger("oncoprod.pca")
@@ -351,7 +352,8 @@ def importar_orgao(db, cnpj: str, ano: int | None = None,
 
 def carregar(db, cnpj: str | None = None, principio_ativo: str | None = None,
              ano: int | None = None, ufs_permitidas: list[str] | None = None,
-             limite: int = 5000) -> pd.DataFrame:
+             limite: int = 5000,
+             clientes_permitidos: list[str] | None = None) -> pd.DataFrame:
     where, params = ["1=1"], []
     if cnpj:
         d = _so_digitos(cnpj)
@@ -376,13 +378,17 @@ def carregar(db, cnpj: str | None = None, principio_ativo: str | None = None,
     if ano:
         where.append("ano = ?")
         params.append(int(ano))
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    # Regra única de escopo (CORRIGIDO em 04/12/2026): `if ufs_permitidas:`
+    # deixava o consultor sem UF ([]) ver o PCA do país inteiro.
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf", col_cliente="orgao")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
     params.append(int(limite))
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         return pd.read_sql_query(f"""
             SELECT * FROM pncp_pca WHERE {' AND '.join(where)}
@@ -394,15 +400,18 @@ def carregar(db, cnpj: str | None = None, principio_ativo: str | None = None,
         conn.close()
 
 
-def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
+def resumo(db, ufs_permitidas: list[str] | None = None,
+           clientes_permitidos: list[str] | None = None) -> dict:
     where, params = [], []
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf", col_cliente="orgao")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
     clausula = f"WHERE {' AND '.join(where)}" if where else ""
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.execute(f"""
             SELECT COUNT(*), COUNT(DISTINCT cnpj_orgao), COUNT(DISTINCT principio_ativo),

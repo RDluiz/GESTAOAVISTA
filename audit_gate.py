@@ -194,7 +194,11 @@ def auditar_rotas():
 
     for route in rotas:
         methods = getattr(route, "methods", None)
-        if not methods or "GET" not in methods and "POST" not in methods:
+        # CORRIGIDO em 04/12/2026: era `if not methods or "GET" not in methods
+        # and "POST" not in methods` — pela precedência do and/or, rota só PUT
+        # ou só DELETE caía no `continue` e nunca era checada (nem login, nem
+        # admin na destrutiva). Agora só pula o que não tem método de API.
+        if not methods or not (set(methods) & {"GET", "POST", "PUT", "DELETE"}):
             continue
         path = route.path
         if not path.startswith("/api/"):

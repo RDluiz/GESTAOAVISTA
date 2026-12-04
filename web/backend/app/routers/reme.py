@@ -7,9 +7,16 @@ import tempfile
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
-                      require_admin_ou_supervisor)
+from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
+                      require_admin, require_admin_ou_supervisor)
 from app.erro_seguro import mensagem_erro_segura
+from app.mapa import get_consultor_clientes
+
+
+def _clientes(current_user) -> list[str]:
+    """Clientes exclusivos do consultor do TOKEN (vazio para admin/supervisor)
+    — regra única de escopo (04/12/2026): o consultor sem UF vê os dele."""
+    return get_consultor_clientes().get((get_user_setor(current_user) or "").upper(), [])
 
 logger = logging.getLogger("oncoprod.reme")
 
@@ -214,7 +221,7 @@ def _pca():
 
 @pca_router.get("/resumo")
 def resumo_pca(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    return _pca().resumo(backend.db, get_user_ufs(current_user))
+    return _pca().resumo(backend.db, get_user_ufs(current_user), _clientes(current_user))
 
 
 @pca_router.get("/")
@@ -230,7 +237,7 @@ def listar_pca(
     try:
         df = _pca().carregar(backend.db, cnpj=cnpj, principio_ativo=principio_ativo,
                              ano=ano, ufs_permitidas=get_user_ufs(current_user),
-                             limite=limite)
+                             limite=limite, clientes_permitidos=_clientes(current_user))
         if df.empty:
             return {"total": 0, "itens": []}
         return {"total": len(df), "itens": df.fillna("").to_dict(orient="records")}
@@ -250,12 +257,15 @@ class ImportarPcaRequest(BaseModel):
 @pca_router.post("/importar")
 def importar_pca(
     req: ImportarPcaRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_admin_ou_supervisor),
     backend=Depends(get_backend),
 ):
     """Baixa o PCA de um órgão (ou de todos os vigiados).
 
     Síncrono: são poucas requisições por órgão, e o usuário escolhe o alvo.
+    CORRIGIDO em 04/12/2026: era aberto a qualquer usuário, com CNPJ livre —
+    um consultor disparava consultas ao PNCP e gravava no banco o PCA de
+    órgão de qualquer UF. Agora só admin/supervisor.
     """
     svc, pca = _svc(), _pca()
     if not pca.PNCP_DISPONIVEL:

@@ -5,7 +5,7 @@ G14 (chips de consultores/UFs) e Dashboard Comparativo.
 import logging
 import pandas as pd
 from fastapi import APIRouter, Depends, Query, HTTPException
-from app.deps import get_current_user, require_admin, get_backend, get_user_ufs
+from app.deps import get_current_user, require_admin, get_backend, get_user_ufs, get_user_setor
 from app.erro_seguro import mensagem_erro_segura
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
@@ -37,12 +37,18 @@ def dashboard_vendas(
     backend=Depends(get_backend),
 ):
     """Dashboard comparativo de vendas — usando agg_vendas_mensal (100x mais rápido)."""
+    # Escopo PRIMEIRO, cache depois (CORRIGIDO em 04/12/2026). A chave era
+    # `hash(frozenset(user_ufs or []))`: admin (None) e consultor sem UF ([])
+    # caíam na MESMA chave, e a leitura vinha antes do filtro de setor — quem
+    # abria depois do admin recebia o dashboard nacional. Agora a chave separa
+    # None de [] e leva o setor do TOKEN (o recorte por cliente depende dele).
     user_ufs = get_user_ufs(current_user)
+    setor_tok = get_user_setor(current_user)  # None para admin/supervisor
+    escopo = ("TODOS",) if user_ufs is None else (str(setor_tok).upper(), tuple(sorted(user_ufs)))
     from app.cache import cache as ttl_cache
-    # Chave do cache: apenas parâmetros de consulta (hasháveis)
     params_tuple = (ano_base, ano_comp, mes_ref, modo_mes, modo_comp, mes_base, mes_comp,
                     uf, consultor, lab, produto, cliente)
-    cache_key = f"dashboard:{hash(params_tuple)}:{hash(frozenset(user_ufs or []))}"
+    cache_key = f"dashboard:{hash(params_tuple)}:{escopo!r}"
     cached = ttl_cache.get(cache_key)
     if cached:
         return cached
@@ -126,10 +132,13 @@ def dashboard_vendas(
         from app.utils.normalize import norm, norm_series
 
         # ─── Filtro automático de setor (restrição de sessão do consultor logado) ───
+        # Regra única de escopo (04/12/2026): a do resto do sistema
+        # (app/filtros.py) com o setor do TOKEN — UFs do setor menos os
+        # clientes de outro consultor, mais os clientes dele. Antes era só
+        # `isin(UFs)`: o consultor sem UF ([]) ficava sem os próprios clientes.
         if user_ufs is not None:
-            ufs_permitidas = {u.upper() for u in user_ufs}
-            df = df[df["uf"].astype(str).str.upper().str.strip().isin(ufs_permitidas)]
-            if df.empty:
+            df = aplicar_filtro_consultor(df, setor_tok, col_uf='uf', col_cliente='cliente')
+            if df is None or df.empty:
                 return {"dados": None, "erro": "Sem dados no setor do usuário"}
 
         # ─── Consultor selecionado no filtro ───

@@ -26,7 +26,12 @@ def _ex(df, cols, n=10):
     return d.astype(object).where(pd.notna(d), None).to_dict(orient="records")
 
 
-def relatorio(db) -> dict:
+def relatorio(db, filtrar=None) -> dict:
+    """`filtrar` (04/12/2026): o filtro de setor do KPI (routers/kpi.py::_filtro).
+    Sem ele, qualquer usuário recebia exemplos — cliente, UF, valor,
+    concorrente — da planilha inteira. Com ele, o checklist passa pelo setor;
+    proposta e mudança, que não têm UF, só entram ligadas a checklist visível
+    (na dúvida, o consultor não vê)."""
     conn = db.get_connection()
     try:
         cl = _q(conn, """SELECT chave, codigo, seq_norm, cliente, uf, produto, status_checklist, qtde_caixa,
@@ -43,6 +48,14 @@ def relatorio(db) -> dict:
         pend = _q(conn, "SELECT produto, itens FROM kpi_produto_molecula WHERE origem='pendente' ORDER BY itens DESC")
     finally:
         conn.close()
+    if filtrar is not None and not cl.empty:
+        cl = filtrar(cl, "uf", "cliente")
+        codigos = set(cl["codigo"].astype(str))
+        if not pr.empty:
+            pr = pr[pr["checklist_origem"].astype(str).isin(codigos)]
+        if not mud.empty:
+            mud = mud[mud["chave"].astype(str).isin(set(cl["chave"].astype(str))
+                                                    | set(pr["chave"].astype(str)))]
     itens = []
 
     def add(id_, titulo, n, explicacao, tom="alerta", tratado=False, exemplos=None, total=None):

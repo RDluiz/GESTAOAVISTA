@@ -12,9 +12,10 @@ from datetime import datetime
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
-from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
-                      require_admin_ou_supervisor)
+from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
+                      require_admin, require_admin_ou_supervisor)
 from app.erro_seguro import mensagem_erro_segura
+from app.mapa import get_consultor_clientes
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.pncp")
@@ -46,6 +47,22 @@ _lock = threading.Lock()
 def _svc():
     from services import pncp_service
     return pncp_service
+
+
+def _clientes(current_user) -> list[str]:
+    """Clientes exclusivos do consultor do TOKEN — o que o consultor sem UF
+    (ex.: ROBERTA) enxerga (regra única de escopo, 04/12/2026). Vazio para
+    admin/supervisor, cujo escopo (None) já é irrestrito."""
+    return get_consultor_clientes().get((get_user_setor(current_user) or "").upper(), [])
+
+
+def _pode_cancelar(current_user, estado: dict) -> bool:
+    """ADICIONADO em 04/12/2026: qualquer usuário parava a varredura de outro
+    (inclusive a automática). Agora só quem iniciou, ou admin/supervisor."""
+    if (current_user or {}).get("role") in ("admin", "supervisor"):
+        return True
+    quem = str((current_user or {}).get("username") or (current_user or {}).get("nome") or "")
+    return bool(quem) and quem == str(estado.get("iniciado_por") or "")
 
 
 class ParAlvo(BaseModel):
@@ -91,7 +108,7 @@ class VarrerRequest(BaseModel):
 def resumo_pncp(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     """Contadores de alvos por status + data da última varredura."""
     try:
-        return _svc().resumo(backend.db, get_user_ufs(current_user))
+        return _svc().resumo(backend.db, get_user_ufs(current_user), _clientes(current_user))
     except Exception as e:
         logger.exception("Erro em resumo_pncp")
         return {"erro": str(e), "concorrente": 0, "nosso": 0, "indefinido": 0,
@@ -108,7 +125,8 @@ def flags_pncp(current_user: dict = Depends(get_current_user), backend=Depends(g
     para 4.1 MB raw / ~500 KB comprimido via GZipMiddleware.
     O detalhe completo de uma flag vem sob demanda de `/flags/detalhe`."""
     try:
-        corpo = _svc().flags_leves_json(backend.db, get_user_ufs(current_user))
+        corpo = _svc().flags_leves_json(backend.db, get_user_ufs(current_user),
+                                        _clientes(current_user))
         return Response(content=corpo, media_type="application/json")
     except Exception as e:
         logger.exception("Erro em flags_pncp")
@@ -122,7 +140,8 @@ def flag_detalhe_pncp(chave: str = Query(..., min_length=3, max_length=600),
     """Itens e histórico de UMA flag (o cartão do contrato pede ao abrir).
     O escopo de UF é o do usuário: chave de fora devolve listas vazias."""
     try:
-        return _svc().detalhe_da_flag(backend.db, get_user_ufs(current_user), chave)
+        return _svc().detalhe_da_flag(backend.db, get_user_ufs(current_user), chave,
+                                      clientes_permitidos=_clientes(current_user))
     except Exception as e:
         logger.exception("Erro em flag_detalhe_pncp")
         return {"itens": [], "historico": [], "historico_total": 0, "erro": str(e)}
@@ -154,9 +173,10 @@ def listar_alvos(
                 av = av[[(c, p) not in ja for c, p in
                          zip(av["cnpj_orgao"], av["principio_ativo"])]]
                 df = _pd.concat([df, av], ignore_index=True) if not df.empty else av
-        ufs = get_user_ufs(current_user)
-        if ufs is not None and not df.empty:
-            df = df[df["uf_cliente"].astype(str).str.upper().str.strip().isin(ufs)]
+        # Regra única de escopo (04/12/2026): o consultor sem UF vê os alvos
+        # dos clientes dele — antes `isin([])` zerava a lista.
+        df = svc.escopo_df(df, get_user_ufs(current_user), _clientes(current_user),
+                           col_uf="uf_cliente", col_cliente="orgao")
         if df.empty:
             return {"total": 0, "alvos": []}
         return {"total": len(df), "alvos": df.fillna("").to_dict(orient="records")}
@@ -186,7 +206,7 @@ def listar_cruzamentos(
             backend.db, uf=uf, status=status, principio_ativo=principio_ativo,
             cliente=cliente, tipo=tipo, empresa=empresa, faixa=faixa,
             ufs_permitidas=get_user_ufs(current_user), limite=limite,
-            esferas=_ler_esferas(esferas),
+            esferas=_ler_esferas(esferas), clientes_permitidos=_clientes(current_user),
         )
         cont = df.attrs.get("contagem_esfera", {})
         # ADICIONADO em 10/11/2026: avisa a tela quando a lista foi cortada pelo
@@ -306,7 +326,7 @@ def _pediu_cancelar() -> bool:
         return bool(_estado.get("cancelar"))
 
 
-def _executar_varredura(req: VarrerRequest, ufs_permitidas):
+def _executar_varredura(req: VarrerRequest, ufs_permitidas, clientes_permitidos=None):
     svc = _svc()
     from app.deps import get_backend as _gb
     backend = _gb()
@@ -375,8 +395,11 @@ def _executar_varredura(req: VarrerRequest, ufs_permitidas):
         if ufs_permitidas is not None and not alvos.empty:
             # Alvos de vigilância não têm UF (não vêm de contrato nosso), então
             # ficam de fora do recorte de setor — o que é correto: quem não tem
-            # UF definida não pertence ao setor de ninguém.
-            alvos = alvos[alvos["uf_cliente"].astype(str).str.upper().str.strip().isin(ufs_permitidas)]
+            # UF definida não pertence ao setor de ninguém. Regra única de
+            # escopo (04/12/2026): os clientes do consultor entram mesmo fora
+            # das UFs dele (o consultor sem UF varre só os clientes dele).
+            alvos = svc.escopo_df(alvos, ufs_permitidas, clientes_permitidos,
+                                  col_uf="uf_cliente", col_cliente="orgao")
 
         with _lock:
             _estado["total"] = len(alvos)
@@ -456,10 +479,11 @@ def varrer_pncp(
         })
 
     ufs = get_user_ufs(current_user)
+    clientes = _clientes(current_user)
 
     def _rodar_e_soltar():
         try:
-            _executar_varredura(req, ufs)
+            _executar_varredura(req, ufs, clientes)
         finally:
             trava_rotina.liberar(backend.db, "pncp")
 
@@ -513,7 +537,8 @@ def contar_novidades(
 ):
     """Número do sino: achados novos ainda não lidos."""
     try:
-        return {"total": _svc().contar_novidades(backend.db, get_user_ufs(current_user))}
+        return {"total": _svc().contar_novidades(backend.db, get_user_ufs(current_user),
+                                                 _clientes(current_user))}
     except Exception as e:
         logger.exception("Erro em contar_novidades")
         return {"total": 0, "erro": str(e)}
@@ -534,7 +559,8 @@ def listar_novidades(
         df = _svc().listar_novidades(
             backend.db, ufs_permitidas=get_user_ufs(current_user),
             cliente=cliente, apenas_nao_lidas=apenas_nao_lidas,
-            dias=dias, limite=limite, esferas=_ler_esferas(esferas))
+            dias=dias, limite=limite, esferas=_ler_esferas(esferas),
+            clientes_permitidos=_clientes(current_user))
         cont = df.attrs.get("contagem_esfera", {})
         if df.empty:
             return {"total": 0, "novidades": [], "contagem_esfera": cont}
@@ -558,7 +584,8 @@ def marcar_lidas(
     """Marca novidades como lidas. Sem ids, marca todas as visíveis ao usuário."""
     try:
         n = _svc().marcar_novidades_lidas(
-            backend.db, ids=req.ids, ufs_permitidas=get_user_ufs(current_user))
+            backend.db, ids=req.ids, ufs_permitidas=get_user_ufs(current_user),
+            clientes_permitidos=_clientes(current_user))
         return {"ok": True, "marcadas": n}
     except Exception as e:
         logger.exception("Erro em marcar_lidas")
@@ -576,7 +603,7 @@ def monitor_orgaos(
     try:
         return {"orgaos": _svc().monitor_por_orgao(
             backend.db, ufs_permitidas=get_user_ufs(current_user),
-            cliente=cliente, limite=limite)}
+            cliente=cliente, limite=limite, clientes_permitidos=_clientes(current_user))}
     except Exception as e:
         logger.exception("Erro em monitor_orgaos")
         return {"orgaos": [], "erro": str(e)}
@@ -637,6 +664,9 @@ def cancelar(current_user: dict = Depends(get_current_user)):
     with _lock:
         if not _estado["rodando"]:
             return {"ok": False, "mensagem": "Nenhuma varredura em andamento."}
+        if not _pode_cancelar(current_user, _estado):
+            raise HTTPException(status_code=403,
+                                detail="Só quem iniciou a varredura (ou admin/supervisor) pode cancelá-la.")
         _estado["cancelar"] = True
         _estado["mensagem"] = "Cancelando… aguardando o item atual terminar."
     return {"ok": True, "mensagem": "Cancelamento solicitado."}

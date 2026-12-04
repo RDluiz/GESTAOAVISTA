@@ -10,8 +10,10 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.deps import get_backend, get_current_user, get_user_ufs
+from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
+                      require_admin_ou_supervisor)
 from app.erro_seguro import mensagem_erro_segura
+from app.mapa import get_consultor_clientes
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.prospeccao")
@@ -31,11 +33,36 @@ def _svc():
 
 
 def _ufs_do_pedido(pedidas, permitidas):
-    """UFs efetivas: o consultor nunca varre fora do próprio setor."""
+    """UFs efetivas: o consultor nunca varre fora do próprio setor.
+
+    ATENÇÃO (04/12/2026): com `permitidas == []` (consultor sem UF) devolve
+    [] — e lista de UFs vazia, na varredura, é a busca NACIONAL. Quem chama
+    tem de recusar esse caso antes (ver `_sem_uf_para_varrer`)."""
     pedidas = [str(u).strip().upper() for u in (pedidas or []) if str(u).strip()]
     if permitidas is None:
         return pedidas
     return [u for u in pedidas if u in permitidas] or list(permitidas)
+
+
+def _sem_uf_para_varrer(permitidas) -> bool:
+    """Consultor sem UF (só clientes, ex.: ROBERTA). A busca no PNCP é por UF;
+    sem UF ela seria nacional — a regra única de escopo (04/12/2026) não deixa.
+    Os achados dos clientes dele chegam pela coleta nacional do agendador."""
+    return permitidas is not None and not permitidas
+
+
+def _clientes(current_user) -> list[str]:
+    """Clientes exclusivos do consultor do TOKEN (vazio para admin/supervisor)."""
+    return get_consultor_clientes().get((get_user_setor(current_user) or "").upper(), [])
+
+
+def _pode_cancelar(current_user, estado: dict) -> bool:
+    """ADICIONADO em 04/12/2026: qualquer usuário parava a varredura de outro.
+    Agora só quem iniciou, ou admin/supervisor."""
+    if (current_user or {}).get("role") in ("admin", "supervisor"):
+        return True
+    quem = str((current_user or {}).get("username") or (current_user or {}).get("nome") or "")
+    return bool(quem) and quem == str(estado.get("iniciado_por") or "")
 
 
 @router.get("/resumo")
@@ -62,7 +89,8 @@ def resumo(
                          ufs=ufs_lista, tipo=tipo, apenas_novos=apenas_novos,
                          excluir_carteira=excluir_carteira,
                          ufs_permitidas=ufs_permitidas,
-                         estagio=estagio, esferas=_ler_esferas(esferas))
+                         estagio=estagio, esferas=_ler_esferas(esferas),
+                         clientes_permitidos=_clientes(current_user))
 
 
 @router.get("/")
@@ -86,11 +114,13 @@ def listar(
             backend.db, principio_ativo=principio_ativo, uf=uf, ufs=ufs_lista, tipo=tipo,
             apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
             ufs_permitidas=get_user_ufs(current_user), limite=limite,
-            anexar_capag=True, estagio=estagio, esferas=_ler_esferas(esferas))
+            anexar_capag=True, estagio=estagio, esferas=_ler_esferas(esferas),
+            clientes_permitidos=_clientes(current_user))
         cont = _svc().contar_esferas(
             backend.db, principio_ativo=principio_ativo, uf=uf, ufs=ufs_lista, tipo=tipo,
             apenas_novos=apenas_novos, excluir_carteira=excluir_carteira,
-            ufs_permitidas=get_user_ufs(current_user), estagio=estagio)
+            ufs_permitidas=get_user_ufs(current_user), estagio=estagio,
+            clientes_permitidos=_clientes(current_user))
         registros = df.fillna("").to_dict(orient="records")
         if df.empty:
             return {"total": 0, "exibidos": 0, "truncado": False,
@@ -150,7 +180,8 @@ def por_orgao(
                                           ufs_permitidas=get_user_ufs(current_user),
                                           ufs=ufs_lista, limite=limite,
                                           estagio=estagio, hoje=hoje,
-                                          esferas=_ler_esferas(esferas))
+                                          esferas=_ler_esferas(esferas),
+                                          clientes_permitidos=_clientes(current_user))
         registros = df.fillna("").to_dict(orient="records")
         if df.empty:
             # Zero linhas é resposta VÁLIDA (não existe órgão nesse estágio),
@@ -341,6 +372,13 @@ def varrer(
         raise HTTPException(
             status_code=400,
             detail="Informe um princípio ativo ou escolha uma origem (contratos, prioritários, REME).")
+    ufs_permitidas = get_user_ufs(current_user)
+    if _sem_uf_para_varrer(ufs_permitidas):
+        # CORRIGIDO em 04/12/2026: a lista vazia virava varredura NACIONAL.
+        raise HTTPException(
+            status_code=403,
+            detail="A busca no PNCP é por UF e o seu setor não tem UF. Os achados dos "
+                   "seus clientes chegam pela coleta nacional automática.")
     with _lock:
         if _estado["rodando"]:
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
@@ -352,7 +390,7 @@ def varrer(
                         # "Concluída PARCIALMENTE" da anterior.
                         "lista_truncada": False, "moleculas_cortadas": 0,
                         "moleculas_pedidas": 0})
-    threading.Thread(target=_executar, args=(req, get_user_ufs(current_user)),
+    threading.Thread(target=_executar, args=(req, ufs_permitidas),
                      daemon=True).start()
     return {"ok": True, "mensagem": "Varredura iniciada."}
 
@@ -370,6 +408,9 @@ def cancelar(current_user: dict = Depends(get_current_user)):
     with _lock:
         if not _estado["rodando"]:
             return {"ok": False, "mensagem": "Nenhuma varredura em andamento."}
+        if not _pode_cancelar(current_user, _estado):
+            raise HTTPException(status_code=403,
+                                detail="Só quem iniciou a varredura (ou admin/supervisor) pode cancelá-la.")
         _estado["cancelar"] = True
         _estado["mensagem"] = "Cancelando… aguardando o item atual terminar."
     return {"ok": True, "mensagem": "Cancelamento solicitado."}
@@ -380,14 +421,15 @@ def cancelar(current_user: dict = Depends(get_current_user)):
 def limpar(
     principio_ativo: str = Query(None, description="Limpa só esta molécula"),
     uf: str = Query(None, description="Limpa só esta UF"),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_admin_ou_supervisor),
     backend=Depends(get_backend),
 ):
     """Apaga os achados de prospecção — tudo, ou só o recorte informado.
 
-    Sem `require_admin` de propósito: a tabela é resultado de busca e se
-    reconstrói rodando a varredura de novo. O consultor fica limitado às UFs do
-    próprio setor, que é o que impede apagar o levantamento de outro.
+    CORRIGIDO em 04/12/2026: era aberto a qualquer usuário ("a tabela se
+    reconstrói"), confiando no recorte de UF do consultor — e o consultor sem
+    UF ([]) caía em `WHERE 1=1` e apagava a prospecção do país inteiro (com o
+    `visto` e o `primeira_vez_em` de todos). Agora só admin/supervisor.
     """
     with _lock:
         if _estado["rodando"]:
@@ -415,7 +457,8 @@ def marcar_lidos(
     # Isolamento (10/08/2026): consultor só marca os achados das suas UFs —
     # id de outra UF é ignorado silenciosamente.
     return {"ok": True, "marcados": _svc().marcar_lidos(
-        backend.db, req.ids, ufs_permitidas=get_user_ufs(current_user))}
+        backend.db, req.ids, ufs_permitidas=get_user_ufs(current_user),
+        clientes_permitidos=_clientes(current_user))}
 
 
 @router.get("/fontes")
@@ -427,7 +470,12 @@ def fontes(
     """Quantas moléculas cada origem ofereceria — a tela mostra antes de varrer."""
     try:
         pedidas = [u.strip().upper() for u in (ufs or "").split(",") if u.strip()]
-        efetivas = _ufs_do_pedido(pedidas, get_user_ufs(current_user))
+        permitidas = get_user_ufs(current_user)
+        if _sem_uf_para_varrer(permitidas):
+            # Sem UF não há varredura (ver `varrer`); contar o país inteiro
+            # mostraria o volume dos outros setores.
+            return {"contagens": {}, "ufs": []}
+        efetivas = _ufs_do_pedido(pedidas, permitidas)
         return {"contagens": _svc().contar_moleculas(backend.db, efetivas),
                 "ufs": efetivas}
     except Exception as e:
@@ -440,7 +488,9 @@ def ufs_disponiveis(current_user: dict = Depends(get_current_user),
                     backend=Depends(get_backend)):
     """UFs que o usuário pode varrer — alimenta o seletor múltiplo da tela."""
     permitidas = get_user_ufs(current_user)
-    if permitidas:
+    # CORRIGIDO em 04/12/2026: era `if permitidas:` — o consultor sem UF ([])
+    # recebia todas as UFs com `restrito: False`.
+    if permitidas is not None:
         return {"ufs": sorted(permitidas), "restrito": True}
     conn = backend.db.get_connection()
     try:

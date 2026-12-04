@@ -45,7 +45,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.deps import get_backend, get_current_user, get_user_ufs, require_admin
+from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
+                      require_admin_ou_supervisor)
 from pydantic import BaseModel
 
 from services import kpi_ligacao as L
@@ -621,8 +622,13 @@ class MotivoIn(BaseModel):
     texto: str | None = None
 
 
+# CORRIGIDO em 04/12/2026: gravar/apagar motivo e trocar o de-para
+# produto→molécula aceitavam qualquer usuário — um consultor mexia no motivo
+# da DL de outra UF pela chave, e o de-para (global) recalcula as bases.
+# Agora só admin/supervisor.
 @router.post("/motivo")
-def kpi_motivo(body: MotivoIn, current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+def kpi_motivo(body: MotivoIn, current_user: dict = Depends(require_admin_ou_supervisor),
+               backend=Depends(get_backend)):
     try:
         return P.registrar_motivo(backend.db, body.chave, body.motivo, body.texto,
                                   current_user.get("username") or "")
@@ -631,7 +637,8 @@ def kpi_motivo(body: MotivoIn, current_user: dict = Depends(get_current_user), b
 
 
 @router.delete("/motivo/{chave:path}")
-def kpi_motivo_apagar(chave: str, current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
+def kpi_motivo_apagar(chave: str, current_user: dict = Depends(require_admin_ou_supervisor),
+                      backend=Depends(get_backend)):
     P.apagar_motivo(backend.db, chave)
     return {"ok": True}
 
@@ -690,7 +697,8 @@ class ProdutoMoleculaIn(BaseModel):
 
 
 @router.post("/produto_molecula")
-async def kpi_produto_molecula(body: ProdutoMoleculaIn, current_user: dict = Depends(get_current_user),
+async def kpi_produto_molecula(body: ProdutoMoleculaIn,
+                               current_user: dict = Depends(require_admin_ou_supervisor),
                                backend=Depends(get_backend)):
     r = KP.salvar(backend.db, body.chave, body.produto or "", body.principio_ativo,
                   current_user.get("username") or "")
@@ -789,4 +797,8 @@ def kpi_linha_do_tempo(aba: str | None = Query(None, pattern="^(cl|pr)$"), chave
 
 @router.get("/qualidade")
 def kpi_qualidade(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
-    return QL.relatorio(backend.db)
+    """CORRIGIDO em 04/12/2026: devolvia exemplos (cliente, UF, produto, valor,
+    concorrente) da planilha inteira a qualquer usuário. Agora passa pelo mesmo
+    filtro de setor das outras telas do KPI (`_filtro`)."""
+    db, _v, f = _base(backend, current_user, None, None, None, None)
+    return QL.relatorio(db, filtrar=f)

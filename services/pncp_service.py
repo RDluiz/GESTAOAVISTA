@@ -266,6 +266,84 @@ def _norm(texto) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c)).upper()
 
 
+# ── Escopo do usuário: a regra única (04/12/2026) ───────────────────────────
+# CORRIGIDO em 04/12/2026: os serviços faziam `if ufs_permitidas:` — e a lista
+# vazia ([]) de quem só tem clientes específicos (ex.: ROBERTA) é falsa em
+# Python: o filtro sumia e o consultor via o país inteiro (no DELETE da
+# prospecção, apagava o país inteiro). A regra é a mesma de
+# app/filtros.py::aplicar_filtro_consultor:
+#   None    → admin/supervisor: sem filtro;
+#   [UFs]   → linhas dessas UFs OU dos clientes do próprio consultor;
+#   []      → só os clientes do consultor do TOKEN — nunca "sem filtro";
+#   sem UF e sem cliente → nada (o consultor não tem escopo: fail-closed).
+# Prospecção, Oportunidades e PCA usam daqui, como já usavam `_norm`.
+
+def registrar_norm_escopo(conn) -> None:
+    """`norm_escopo(texto)` no SQL desta conexão — a régua de `_norm` (sem
+    acento, maiúsculas, sem espaço nas pontas) que `escopo_sql` usa para casar
+    o órgão/cliente da linha com os clientes do consultor."""
+    conn.create_function("norm_escopo", 1, _norm, deterministic=True)
+
+
+def escopo_sql(ufs_permitidas, clientes_permitidos=None, *, col_uf: str = "uf",
+               col_cliente: str = "orgao", clientes_outros=None) -> tuple[str, list]:
+    """Teto do que o usuário pode ver, como fragmento de WHERE + parâmetros.
+
+    ("", []) = sem restrição. Com clientes, a conexão precisa de
+    `registrar_norm_escopo(conn)` antes de executar. `clientes_outros`
+    (opcional) tira do recorte por UF os clientes alocados a OUTRO consultor —
+    a exclusividade de app/filtros.py; quem não passa fica só com UF/cliente."""
+    if ufs_permitidas is None:
+        return "", []
+    partes, params = [], []
+    ufs = [u for u in (_norm(x) for x in ufs_permitidas) if u]
+    clientes = sorted({c for c in (_norm(x) for x in (clientes_permitidos or [])) if c})
+    outros = sorted({c for c in (_norm(x) for x in (clientes_outros or [])) if c} - set(clientes))
+    if ufs:
+        frag = f"{col_uf} IN ({','.join('?' * len(ufs))})"
+        params += ufs
+        if outros:
+            frag = (f"({frag} AND norm_escopo({col_cliente}) NOT IN "
+                    f"({','.join('?' * len(outros))}))")
+            params += outros
+        partes.append(frag)
+    if clientes:
+        partes.append(f"norm_escopo({col_cliente}) IN ({','.join('?' * len(clientes))})")
+        params += clientes
+    if not partes:
+        return "0", []
+    return "(" + " OR ".join(partes) + ")", params
+
+
+def escopo_df(df, ufs_permitidas, clientes_permitidos=None, *, col_uf: str = "uf",
+              col_cliente: str = "orgao", clientes_outros=None):
+    """O mesmo recorte de `escopo_sql`, sobre um DataFrame já lido."""
+    if ufs_permitidas is None or df is None or df.empty:
+        return df
+    ufs = {u for u in (_norm(x) for x in ufs_permitidas) if u}
+    clientes = {c for c in (_norm(x) for x in (clientes_permitidos or [])) if c}
+    outros = {c for c in (_norm(x) for x in (clientes_outros or [])) if c} - clientes
+    manter = pd.Series(False, index=df.index)
+    if ufs and col_uf in df.columns:
+        por_uf = df[col_uf].map(_norm).isin(ufs)
+        if outros and col_cliente in df.columns:
+            por_uf &= ~df[col_cliente].map(_norm).isin(outros)
+        manter |= por_uf
+    if clientes and col_cliente in df.columns:
+        manter |= df[col_cliente].map(_norm).isin(clientes)
+    return df[manter]
+
+
+def _chave_escopo(ufs_permitidas, clientes_permitidos=None) -> tuple:
+    """Chave dos caches por escopo. CORRIGIDO em 04/12/2026: era
+    `tuple(sorted(ufs)) if ufs else None` — o [] do consultor só de clientes
+    caía na chave do admin e recebia as flags do país inteiro."""
+    if ufs_permitidas is None:
+        return (None,)
+    return (tuple(sorted(_norm(u) for u in ufs_permitidas)),
+            tuple(sorted({_norm(c) for c in (clientes_permitidos or [])})))
+
+
 #: Stopwords que NÃO podem virar token obrigatório num grupo de casamento
 #  (09/09/2026): "DE" de "CLORIDRATO DE OLODATEROL" virava exigência e a
 #  conferência descartava o item que o PNCP escreve sem o DE. Conectivos não
@@ -3176,6 +3254,7 @@ def carregar_cruzamentos(
     empresa: str | None = None,
     faixa: str | None = None,
     esferas: list[str] | None = None,
+    clientes_permitidos: list[str] | None = None,
 ) -> pd.DataFrame:
     """Achados gravados, prontos para a tabela da aba PNCP.
 
@@ -3228,10 +3307,11 @@ def carregar_cruzamentos(
         frag, ps = _clausula_cliente(db, cliente)
         where.append(frag)
         params += ps
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf_cliente IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf_cliente", col_cliente="orgao_contrato")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
 
     # Esfera do órgão PUBLICADOR (Município/Estado/União) — 30/10/2026. O
     # CNPJ dele são os 14 primeiros dígitos do nº de controle do PNCP. A
@@ -3265,6 +3345,7 @@ def carregar_cruzamentos(
         params.append(int(limite))
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         if not tem_empresa:
             total_sem_limite = int(conn.execute(
@@ -3378,9 +3459,10 @@ def invalidar_cache_flags() -> None:
         _cache_flags_gzip.clear()
 
 
-def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None) -> dict:
+def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None,
+                         clientes_permitidos: list[str] | None = None) -> dict:
     """`carregar_flags` com memória entre requisições."""
-    chave = (tuple(sorted(ufs_permitidas)) if ufs_permitidas else None,)
+    chave = _chave_escopo(ufs_permitidas, clientes_permitidos)
     versao = _versao_dados(db)
     with _lock_flags:
         guardado = _cache_flags.get(chave)
@@ -3391,7 +3473,7 @@ def carregar_flags_cache(db, ufs_permitidas: list[str] | None = None) -> dict:
             guardado = _cache_flags.get(chave)
             if guardado and guardado[0] == versao:
                 return guardado[1]
-        flags = carregar_flags(db, ufs_permitidas)
+        flags = carregar_flags(db, ufs_permitidas, clientes_permitidos)
         with _lock_flags:
             _cache_flags[chave] = (versao, flags)
     return flags
@@ -3442,10 +3524,11 @@ def _json_padrao(o):
     return str(o)
 
 
-def flags_leves_json(db, ufs_permitidas: list[str] | None = None) -> bytes:
+def flags_leves_json(db, ufs_permitidas: list[str] | None = None,
+                     clientes_permitidos: list[str] | None = None) -> bytes:
     """Corpo JSON `{"flags": {...leves...}}` já pronto, com memória entre
     requisições (mesma chave e mesma validade de `carregar_flags_cache`)."""
-    chave = (tuple(sorted(ufs_permitidas)) if ufs_permitidas else None,)
+    chave = _chave_escopo(ufs_permitidas, clientes_permitidos)
     versao = _versao_dados(db)
     with _lock_flags:
         guardado = _cache_flags_json.get(chave)
@@ -3456,7 +3539,7 @@ def flags_leves_json(db, ufs_permitidas: list[str] | None = None) -> bytes:
             guardado = _cache_flags_json.get(chave)
             if guardado and guardado[0] == versao:
                 return guardado[1]
-        flags = carregar_flags_cache(db, ufs_permitidas)
+        flags = carregar_flags_cache(db, ufs_permitidas, clientes_permitidos)
         corpo = json.dumps({"flags": flags_leves(flags)}, ensure_ascii=False, allow_nan=False,
                            separators=(",", ":"), default=_json_padrao).encode("utf-8")
         with _lock_flags:
@@ -3475,7 +3558,7 @@ def aquecer_flags(db, escopos: list) -> int:
     `ufs_permitidas` (None = admin/supervisor). Devolve quantos montou de fato."""
     montados = 0
     for ufs in escopos:
-        chave = (tuple(sorted(ufs)) if ufs else None,)
+        chave = _chave_escopo(ufs)
         versao = _versao_dados(db)
         with _lock_flags:
             guardado = _cache_flags_json.get(chave)
@@ -3486,26 +3569,28 @@ def aquecer_flags(db, escopos: list) -> int:
     return montados
 
 
-def flags_leves_gzip(db, ufs_permitidas: list[str] | None = None) -> bytes:
+def flags_leves_gzip(db, ufs_permitidas: list[str] | None = None,
+                     clientes_permitidos: list[str] | None = None) -> bytes:
     """Versão já comprimida em gzip das flags leves para transferência ultra-rápida."""
-    chave = (tuple(sorted(ufs_permitidas)) if ufs_permitidas else None,)
+    chave = _chave_escopo(ufs_permitidas, clientes_permitidos)
     versao = _versao_dados(db)
     with _lock_flags:
         guardado = _cache_flags_gzip.get(chave)
         if guardado and guardado[0] == versao:
             return guardado[1]
-    corpo = flags_leves_json(db, ufs_permitidas)
+    corpo = flags_leves_json(db, ufs_permitidas, clientes_permitidos)
     corpo_gz = gzip.compress(corpo, compresslevel=6)
     with _lock_flags:
         _cache_flags_gzip[chave] = (versao, corpo_gz)
     return corpo_gz
 
 
-def detalhe_da_flag(db, ufs_permitidas: list[str] | None, chave: str) -> dict:
+def detalhe_da_flag(db, ufs_permitidas: list[str] | None, chave: str,
+                    clientes_permitidos: list[str] | None = None) -> dict:
     """As listas e dados completos de UMA flag — o que o cartão do contrato mostra.
     Sai do mesmo cache, já no escopo de UF de quem pede: chave de fora do
     escopo (ou inexistente) devolve listas vazias."""
-    f = carregar_flags_cache(db, ufs_permitidas).get(str(chave or ""))
+    f = carregar_flags_cache(db, ufs_permitidas, clientes_permitidos).get(str(chave or ""))
     if not f:
         return {"itens": [], "historico": [], "historico_total": 0}
     historico = f.get("historico") or []
@@ -3558,7 +3643,8 @@ def _anexar_vencedores_e_precos(db, por_alvo: dict, nossos, ufs_permitidas) -> N
         logger.exception("Vencedores e preços no olho dos contratos — seguindo só com o PNCP")
 
 
-def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
+def carregar_flags(db, ufs_permitidas: list[str] | None = None,
+                   clientes_permitidos: list[str] | None = None) -> dict:
     """Mapa por APRESENTAÇÃO, para o olho de cada linha de contrato.
 
     Duas chaves são devolvidas para o mesmo achado:
@@ -3581,10 +3667,11 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
       · sem casamento seguro de apresentação, o status é amarelo.
     """
     where, params = [], []
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf_cliente IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf_cliente", col_cliente="orgao_contrato")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
     clausula = f"WHERE {' AND '.join(where)}" if where else ""
 
     ordem = ("""
@@ -3596,6 +3683,7 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
     """)
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         achados = pd.read_sql_query(
             f"SELECT * FROM pncp_cruzamentos {clausula} {ordem}", conn, params=params)
@@ -3633,7 +3721,17 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
     # Vencedores e preços (decisão do Luiz, 08/11/2026): compras do MESMO
     # cliente vindas dos portais estaduais e do Compras.gov.br entram como
     # achados — o PNCP deixa amarelo mais da metade dos pares do Nordeste.
-    _anexar_vencedores_e_precos(db, por_alvo, nossos, ufs_permitidas)
+    # CORRIGIDO em 04/12/2026: `nossos` era o país inteiro e o mercado era
+    # lido com `if ufs:` — para o consultor só de clientes ([]), as compras de
+    # todas as UFs viravam flag. Agora os contratos entram já no escopo, e o
+    # mercado é lido só nas UFs deles.
+    ufs_mercado = ufs_permitidas
+    if ufs_permitidas is not None:
+        nossos = escopo_df(nossos, ufs_permitidas, clientes_permitidos,
+                           col_uf="uf", col_cliente="orgao")
+        ufs_mercado = sorted({_norm(u) for u in ufs_permitidas}
+                             | {_norm(u) for u in nossos["uf"] if _norm(u)})
+    _anexar_vencedores_e_precos(db, por_alvo, nossos, ufs_mercado)
 
     if not por_alvo:
         return {}
@@ -3886,17 +3984,18 @@ def carregar_flags(db, ufs_permitidas: list[str] | None = None) -> dict:
 # 5. MONITOR DE NOVIDADES
 # ═════════════════════════════════════════════════════════════════════════════
 
-def _filtro_setor(ufs_permitidas):
-    if not ufs_permitidas:
-        return "", []
-    marcas = ",".join("?" * len(ufs_permitidas))
-    return f" AND uf_cliente IN ({marcas})", [_norm(u) for u in ufs_permitidas]
+def _filtro_setor(ufs_permitidas, clientes_permitidos=None):
+    frag, params = escopo_sql(ufs_permitidas, clientes_permitidos,
+                              col_uf="uf_cliente", col_cliente="orgao_contrato")
+    return (f" AND {frag}", params) if frag else ("", [])
 
 
-def contar_novidades(db, ufs_permitidas: list[str] | None = None) -> int:
+def contar_novidades(db, ufs_permitidas: list[str] | None = None,
+                     clientes_permitidos: list[str] | None = None) -> int:
     """Quantos achados novos ainda não lidos — o número do sino."""
-    extra, params = _filtro_setor(ufs_permitidas)
+    extra, params = _filtro_setor(ufs_permitidas, clientes_permitidos)
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.execute(
             f"SELECT COUNT(*) FROM pncp_cruzamentos "
@@ -3935,7 +4034,8 @@ def _contagem_esfera(conn, where: list, params: list, empresa: str | None = None
 def listar_novidades(db, ufs_permitidas: list[str] | None = None,
                      cliente: str | None = None, apenas_nao_lidas: bool = True,
                      dias: int = 30, limite: int = 500,
-                     esferas: list[str] | None = None) -> pd.DataFrame:
+                     esferas: list[str] | None = None,
+                     clientes_permitidos: list[str] | None = None) -> pd.DataFrame:
     """Achados que surgiram depois de o alvo já ter sido varrido antes.
 
     É a resposta a "ontem não estava, hoje está": um alvo varrido ontem sem
@@ -3955,10 +4055,11 @@ def listar_novidades(db, ufs_permitidas: list[str] | None = None,
         where.append(frag)
         params += ps
 
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf_cliente IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf_cliente", col_cliente="orgao_contrato")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
 
     # Esfera do órgão PUBLICADOR (Município/Estado/União) — 30/10/2026. O
     # CNPJ dele são os 14 primeiros dígitos do nº de controle do PNCP. A
@@ -3974,6 +4075,7 @@ def listar_novidades(db, ufs_permitidas: list[str] | None = None,
 
     params.append(int(limite))
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         df = pd.read_sql_query(f"""
             SELECT * FROM pncp_cruzamentos
@@ -3988,17 +4090,22 @@ def listar_novidades(db, ufs_permitidas: list[str] | None = None,
 
 
 def marcar_novidades_lidas(db, ids: list | None = None,
-                           ufs_permitidas: list[str] | None = None) -> int:
-    """Marca novidades como lidas. Sem `ids`, marca todas as visíveis."""
+                           ufs_permitidas: list[str] | None = None,
+                           clientes_permitidos: list[str] | None = None) -> int:
+    """Marca novidades como lidas. Sem `ids`, marca todas as visíveis.
+
+    CORRIGIDO em 04/12/2026: com `ids`, o UPDATE não olhava o escopo — um
+    consultor marcava como lida a novidade de outro setor pelo id."""
+    extra, params = _filtro_setor(ufs_permitidas, clientes_permitidos)
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.cursor()
         if ids:
             marcas = ",".join("?" * len(ids))
-            cur.execute(f"UPDATE pncp_cruzamentos SET visto=1 WHERE id IN ({marcas})",
-                        [int(i) for i in ids])
+            cur.execute(f"UPDATE pncp_cruzamentos SET visto=1 WHERE id IN ({marcas}){extra}",
+                        [int(i) for i in ids] + params)
         else:
-            extra, params = _filtro_setor(ufs_permitidas)
             cur.execute(f"UPDATE pncp_cruzamentos SET visto=1 WHERE visto=0{extra}", params)
         conn.commit()
         invalidar_cache_flags()
@@ -4008,7 +4115,8 @@ def marcar_novidades_lidas(db, ids: list | None = None,
 
 
 def monitor_por_orgao(db, ufs_permitidas: list[str] | None = None,
-                      cliente: str | None = None, limite: int = 300) -> list[dict]:
+                      cliente: str | None = None, limite: int = 300,
+                      clientes_permitidos: list[str] | None = None) -> list[dict]:
     """Um resumo por órgão: quantos itens monitorados e como estão.
 
     É a visão "o que estou vigiando neste CNPJ" — conta alvos por status e
@@ -4020,12 +4128,14 @@ def monitor_por_orgao(db, ufs_permitidas: list[str] | None = None,
         frag, ps = _clausula_cliente(db, cliente)
         where.append(frag)
         params += ps
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf_cliente IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf_cliente", col_cliente="orgao_contrato")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         df = pd.read_sql_query(f"""
             SELECT cnpj_orgao,
@@ -4154,7 +4264,8 @@ def limpar_dados(db, uf: str | None = None, incluir_uasg: bool = False,
     }
 
 
-def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
+def resumo(db, ufs_permitidas: list[str] | None = None,
+           clientes_permitidos: list[str] | None = None) -> dict:
     """Contadores do cabeçalho da aba.
 
     Conta pelo status EFETIVO do olho (o de `carregar_flags`, já com a regra de
@@ -4169,13 +4280,15 @@ def resumo(db, ufs_permitidas: list[str] | None = None) -> dict:
     # grave entre os achados posteriores ao nosso contrato, que é o mesmo
     # critério do olho quando a apresentação não casa.
     where, params = [], []
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf_cliente IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf_cliente", col_cliente="orgao_contrato")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
     clausula = f"WHERE {' AND '.join(where)}" if where else ""
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.execute(f"SELECT MAX(data_varredura) FROM pncp_cruzamentos {clausula}", params)
         ultima = cur.fetchone()[0] or ""

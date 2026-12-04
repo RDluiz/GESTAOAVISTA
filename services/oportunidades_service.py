@@ -32,7 +32,7 @@ import pandas as pd
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, link_por_controle,
     pa_ignorado, verificar_saude_busca, _RE_PALAVRA, _RE_PALAVRA_HIFEN,
-    grupos_de_termos,
+    grupos_de_termos, escopo_sql, registrar_norm_escopo,
 )
 
 logger = logging.getLogger("oncoprod.oportunidades")
@@ -843,7 +843,8 @@ def _clausula_em_blocos(coluna: str, valores: list[str]) -> tuple[str, list]:
 def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
                          dias_max=None, ufs_permitidas=None,
                          hoje: str | None = None,
-                         moleculas_da_fonte=None, esferas=None):
+                         moleculas_da_fonte=None, esferas=None,
+                         clientes_permitidos=None):
     """Monta (where_list, params) COMUM à listagem e ao resumo.
 
     `principio_ativo` usa `grupos_de_termos` (","=moléculas/OU, ";"ou"+"=
@@ -879,10 +880,14 @@ def _where_oportunidades(uf=None, principio_ativo=None, apenas_clientes=False,
     if dias_max:
         where.append("encerramento_proposta <= date(?, ?)")
         params += [hoje, f"+{int(dias_max)} days"]
-    if ufs_permitidas:
-        marcas = ",".join("?" * len(ufs_permitidas))
-        where.append(f"uf IN ({marcas})")
-        params += [_norm(u) for u in ufs_permitidas]
+    # Regra única de escopo (CORRIGIDO em 04/12/2026): `if ufs_permitidas:`
+    # deixava o consultor sem UF ([]) ver o país inteiro. Quem executa precisa
+    # de `registrar_norm_escopo(conn)` (o cliente casa pelo nome normalizado).
+    frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                 col_uf="uf", col_cliente="orgao")
+    if frag_esc:
+        where.append(frag_esc)
+        params += p_esc
     # Filtro de ORIGEM na LISTAGEM (pedido do Luiz, 11/09/2026: "o filtro para
     # ver os lançamentos pode seguir também"). Restringe as disputas às
     # moléculas daquela origem — "o que está aberto, das moléculas que eu já
@@ -925,7 +930,7 @@ def moleculas_da_fonte(db, fonte: str | None, ufs=None) -> list[str] | None:
 
 def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
            dias_max=None, ufs_permitidas=None, hoje: str | None = None,
-           fonte: str | None = None, esferas=None) -> int:
+           fonte: str | None = None, esferas=None, clientes_permitidos=None) -> int:
     """Total REAL de linhas que os filtros alcançam (sem LIMIT).
 
     A listagem corta no `limite`; o total que a API reporta não pode ser
@@ -935,8 +940,9 @@ def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
         moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
-        esferas=esferas)
+        esferas=esferas, clientes_permitidos=clientes_permitidos)
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         r = conn.execute(
             f"SELECT COUNT(*) FROM pncp_oportunidades "
@@ -948,15 +954,17 @@ def contar(db, uf=None, principio_ativo=None, apenas_clientes=False,
 
 def contar_esferas(db, uf=None, principio_ativo=None, apenas_clientes=False,
                    dias_max=None, ufs_permitidas=None, hoje: str | None = None,
-                   fonte: str | None = None) -> dict:
+                   fonte: str | None = None, clientes_permitidos=None) -> dict:
     """Linhas por esfera (M/E/F/X) com os MESMOS filtros da listagem, menos o
     de esfera — o número ao lado de cada caixa da tela (30/10/2026)."""
     from services import esfera_orgao
     where, params = _where_oportunidades(
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
-        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None))
+        moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
+        clientes_permitidos=clientes_permitidos)
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         return esfera_orgao.contar(conn, "pncp_oportunidades", "cnpj_orgao",
                                    " AND ".join(where), params)
@@ -968,7 +976,8 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
              apenas_clientes: bool = False, dias_max: int | None = None,
              ufs_permitidas: list[str] | None = None, fonte: str | None = None,
              limite: int = 2000, hoje: str | None = None,
-             esferas: list[str] | None = None
+             esferas: list[str] | None = None,
+             clientes_permitidos: list[str] | None = None
              ) -> tuple[pd.DataFrame, int]:
     """Disputas abertas, das mais urgentes para as mais distantes.
 
@@ -990,10 +999,11 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
         moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
-        esferas=esferas)
+        esferas=esferas, clientes_permitidos=clientes_permitidos)
     clausula = " AND ".join(where)
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.execute(f"SELECT COUNT(*) FROM pncp_oportunidades "
                            f"WHERE {clausula}", params)
@@ -1015,7 +1025,8 @@ def carregar(db, uf: str | None = None, principio_ativo: str | None = None,
 def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
            apenas_clientes: bool = False, dias_max: int | None = None,
            ufs_permitidas: list[str] | None = None, fonte: str | None = None,
-           hoje: str | None = None, esferas: list[str] | None = None) -> dict:
+           hoje: str | None = None, esferas: list[str] | None = None,
+           clientes_permitidos: list[str] | None = None) -> dict:
     """Cartões da aba — sobre o MESMO recorte da listagem (Defeito 3).
 
     `resumo()` aceita os mesmos filtros de `carregar()` e usa o mesmo
@@ -1030,10 +1041,11 @@ def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
         uf=uf, principio_ativo=principio_ativo, apenas_clientes=apenas_clientes,
         dias_max=dias_max, ufs_permitidas=ufs_permitidas, hoje=hoje,
         moleculas_da_fonte=moleculas_da_fonte(db, fonte, _ufs_do_filtro(uf) or None),
-        esferas=esferas)
+        esferas=esferas, clientes_permitidos=clientes_permitidos)
     clausula = " AND ".join(where)
 
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.execute(f"""
             SELECT COUNT(*), SUM(ja_cliente), SUM(ja_fornecemos),
@@ -1058,17 +1070,23 @@ def resumo(db, uf: str | None = None, principio_ativo: str | None = None,
 
 
 def marcar_lidas(db, ids: list | None = None,
-                 ufs_permitidas: list[str] | None = None) -> int:
+                 ufs_permitidas: list[str] | None = None,
+                 clientes_permitidos: list[str] | None = None) -> int:
     """Marca oportunidades como lidas. Com ufs_permitidas, só marca as das
-    UFs permitidas (isolamento por setor — o id de outra UF é ignorado)."""
+    UFs permitidas (isolamento por setor — o id de outra UF é ignorado).
+    Regra única de escopo (04/12/2026): [] restringe aos clientes do
+    consultor — antes `if ufs_permitidas:` liberava marcar qualquer uma."""
     conn = db.get_connection()
+    registrar_norm_escopo(conn)
     try:
         cur = conn.cursor()
         restricao_uf = ""
         params: list = []
-        if ufs_permitidas:
-            restricao_uf = f" AND uf IN ({','.join('?' * len(ufs_permitidas))})"
-            params.extend(ufs_permitidas)
+        frag_esc, p_esc = escopo_sql(ufs_permitidas, clientes_permitidos,
+                                     col_uf="uf", col_cliente="orgao")
+        if frag_esc:
+            restricao_uf = f" AND {frag_esc}"
+            params.extend(p_esc)
         if ids:
             marcas = ",".join("?" * len(ids))
             params = [int(i) for i in ids] + params

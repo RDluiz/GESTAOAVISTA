@@ -13,8 +13,10 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from app.deps import get_backend, get_current_user, get_user_ufs, require_admin_ou_supervisor
+from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
+                      require_admin_ou_supervisor)
 from app.erro_seguro import mensagem_erro_segura
+from app.mapa import get_consultor_clientes
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.oportunidades")
@@ -31,6 +33,26 @@ _lock = threading.Lock()
 def _svc():
     from services import oportunidades_service
     return oportunidades_service
+
+
+def _clientes(current_user) -> list[str]:
+    """Clientes exclusivos do consultor do TOKEN (vazio para admin/supervisor)."""
+    return get_consultor_clientes().get((get_user_setor(current_user) or "").upper(), [])
+
+
+def _sem_uf_para_varrer(permitidas) -> bool:
+    """Consultor sem UF (só clientes, ex.: ROBERTA): a varredura sem UF seria
+    NACIONAL — a regra única de escopo (04/12/2026) não deixa."""
+    return permitidas is not None and not permitidas
+
+
+def _pode_cancelar(current_user, estado: dict) -> bool:
+    """ADICIONADO em 04/12/2026: qualquer usuário parava a varredura de outro
+    (inclusive a automática). Agora só quem iniciou, ou admin/supervisor."""
+    if (current_user or {}).get("role") in ("admin", "supervisor"):
+        return True
+    quem = str((current_user or {}).get("username") or (current_user or {}).get("nome") or "")
+    return bool(quem) and quem == str(estado.get("iniciado_por") or "")
 
 
 @router.get("/resumo")
@@ -50,7 +72,8 @@ def resumo(
     ufs = get_user_ufs(current_user)
     return _svc().resumo(backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
                          apenas_clientes=apenas_clientes, dias_max=dias_max,
-                         ufs_permitidas=ufs, esferas=_ler_esferas(esferas))
+                         ufs_permitidas=ufs, esferas=_ler_esferas(esferas),
+                         clientes_permitidos=_clientes(current_user))
 
 
 @router.get("/")
@@ -72,11 +95,12 @@ def listar(
             backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
             apenas_clientes=apenas_clientes, dias_max=dias_max,
             ufs_permitidas=get_user_ufs(current_user), limite=limite,
-            esferas=_ler_esferas(esferas))
+            esferas=_ler_esferas(esferas), clientes_permitidos=_clientes(current_user))
         cont = _svc().contar_esferas(
             backend.db, uf=uf, principio_ativo=principio_ativo, fonte=fonte,
             apenas_clientes=apenas_clientes, dias_max=dias_max,
-            ufs_permitidas=get_user_ufs(current_user))
+            ufs_permitidas=get_user_ufs(current_user),
+            clientes_permitidos=_clientes(current_user))
         registros = df.fillna("").to_dict(orient="records")
         if df.empty:
             return {"total": 0, "exibidos": 0, "truncado": False,
@@ -207,6 +231,14 @@ def varrer(
     svc = _svc()
     if not svc.PNCP_DISPONIVEL:
         raise HTTPException(status_code=503, detail="Cliente PNCP indisponível.")
+    ufs = get_user_ufs(current_user)
+    if _sem_uf_para_varrer(ufs):
+        # CORRIGIDO em 04/12/2026: a lista vazia virava varredura NACIONAL.
+        # Antes da trava: recusar depois a deixaria presa.
+        raise HTTPException(
+            status_code=403,
+            detail="A busca no PNCP é por UF e o seu setor não tem UF. As oportunidades "
+                   "dos seus clientes chegam pela coleta nacional automática.")
     # Trava entre processos (PLANO_ESCALA_100, etapa 2) — ver pncp.varrer_pncp.
     from app import trava_rotina
     if not trava_rotina.reivindicar(backend.db, "oportunidades", 6 * 3600, origem="manual"):
@@ -217,7 +249,6 @@ def varrer(
             raise HTTPException(status_code=409, detail="Já existe uma varredura em andamento.")
         _estado.update({"rodando": True, "iniciado_por": str((current_user or {}).get("username") or (current_user or {}).get("nome") or ""), "mensagem": "Montando lista…", "atual": 0,
                         "total": 0, "resultado": None, "erro": "", "cancelar": False})
-    ufs = get_user_ufs(current_user)
 
     def _rodar_e_soltar():
         try:
@@ -242,6 +273,9 @@ def cancelar(current_user: dict = Depends(get_current_user)):
     with _lock:
         if not _estado["rodando"]:
             return {"ok": False, "mensagem": "Nenhuma varredura em andamento."}
+        if not _pode_cancelar(current_user, _estado):
+            raise HTTPException(status_code=403,
+                                detail="Só quem iniciou a varredura (ou admin/supervisor) pode cancelá-la.")
         _estado["cancelar"] = True
         _estado["mensagem"] = "Cancelando… aguardando o item atual terminar."
     return {"ok": True, "mensagem": "Cancelamento solicitado."}
@@ -336,6 +370,10 @@ def fontes(
         from services.oportunidades_service import _ufs_do_filtro
         lista = _ufs_do_filtro(ufs)
         permitidas = get_user_ufs(current_user)
+        if _sem_uf_para_varrer(permitidas):
+            # Sem UF não há varredura (ver `varrer`); contar o país inteiro
+            # mostraria o volume dos outros setores (04/12/2026).
+            return {"contagens": {}, "ufs": []}
         if permitidas is not None:
             lista = [u for u in (lista or permitidas) if u in permitidas] or permitidas
         return {"contagens": _svc().contagens_por_fonte(backend.db, ufs=lista or None),
@@ -358,7 +396,8 @@ def marcar_lidas(
     # Isolamento (10/08/2026): consultor só marca as oportunidades das suas
     # UFs — id de outra UF é ignorado silenciosamente.
     return {"ok": True, "marcadas": _svc().marcar_lidas(
-        backend.db, req.ids, ufs_permitidas=get_user_ufs(current_user))}
+        backend.db, req.ids, ufs_permitidas=get_user_ufs(current_user),
+        clientes_permitidos=_clientes(current_user))}
 
 
 # ═════════════════════════════════════════════════════════════════════════════

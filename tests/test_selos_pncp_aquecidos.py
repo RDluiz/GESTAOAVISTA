@@ -18,7 +18,9 @@ def _preparar(monkeypatch, versao=("v1",)):
     p.invalidar_cache_flags()
     chamadas = {"n": 0}
 
-    def _carregar(db, ufs=None):
+    # `clientes` (04/12/2026): carregar_flags passou a receber os clientes do
+    # consultor — regra única de escopo, o [] do consultor sem UF.
+    def _carregar(db, ufs=None, clientes=None):
         chamadas["n"] += 1
         time.sleep(0.2)
         return {}
