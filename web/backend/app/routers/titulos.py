@@ -63,34 +63,44 @@ def _exigir_titulo_no_setor(ndoc, backend, current_user):
 
 
 def _escopo_inad(current_user, consultor_param=None):
-    """Escopo da inadimplência — regra única (04/12/2026).
+    """Escopo da inadimplência: lista, totais, risco, clientes-risco e as
+    checagens de notificação e de baixa que dependem dela.
 
-    Devolve (permitidas, proprios, outros, consultor_filtro):
-      admin/supervisor → (None, [], [], consultor da tela): o filtro de
-        consultor escolhido na tela continua valendo, como antes;
-      consultor → (UFs do setor, clientes dele, clientes dos outros, None):
-        o `?consultor=` da URL é IGNORADO — o recorte vem do TOKEN e vai para
-        o SQL (lista, totais e "pagos" batem). O consultor sem UF ([]) vê os
-        clientes dele; antes `if permitidas:` mostrava o país inteiro.
+    Devolve (permitidas, proprios, consultor_filtro):
+      admin/supervisor → (None, [], consultor da tela): o filtro de consultor
+        escolhido na tela continua valendo, como antes;
+      consultor COM UF → (UFs do setor, [], None): TODOS os títulos das UFs
+        dele, inclusive de cliente alocado a outro consultor da mesma UF;
+      consultor SEM UF ([]) → ([], clientes dele, None): só os clientes dele
+        (antes `if permitidas:` mostrava o país inteiro).
+    Para quem não é admin/supervisor, o `?consultor=` da URL é IGNORADO: o
+    recorte vem só do TOKEN e vai para o SQL (lista, totais e "pagos" batem).
+
+    DECISÃO do Luiz em 04/12/2026: a inadimplência do consultor com UF é a UF
+    inteira. A primeira versão desta regra (mesmo dia) aplicava a
+    exclusividade de app/filtros.py e tirava da lista o cliente alocado a
+    outro consultor da mesma UF, como fazia antes o filtro de consultor que a
+    tela manda com o nome do próprio usuário. Nas outras telas a
+    exclusividade continua valendo.
     """
     setor = get_user_setor(current_user)
     if not setor:
-        return None, [], [], (consultor_param or None)
+        return None, [], (consultor_param or None)
+    permitidas = get_user_ufs(current_user)
+    if permitidas:
+        return permitidas, [], None
     chave = str(setor).strip().upper()
-    mapa_cli = get_consultor_clientes()
-    proprios = list(mapa_cli.get(chave, []))
-    outros = [c for nome, lst in mapa_cli.items() if nome != chave for c in lst]
-    return get_user_ufs(current_user), proprios, outros, None
+    return permitidas, list(get_consultor_clientes().get(chave, [])), None
 
 
 def _exigir_cliente_no_setor(current_user, cliente, uf):
     """404 se o cliente da notificação estiver fora do escopo do usuário.
 
-    Regra única (04/12/2026): o cliente do próprio consultor passa mesmo fora
-    das UFs dele; o consultor sem UF ([]) só passa com cliente dele. Antes a
-    checagem era só por UF — bloqueava a ROBERTA nos próprios clientes e
-    deixava o resolvedor sem recorte nenhum para ela."""
-    permitidas, proprios, _, _ = _escopo_inad(current_user)
+    Mesma regra da lista (`_escopo_inad`): o consultor com UF passa com
+    qualquer cliente das UFs dele; o consultor sem UF ([]) só com cliente
+    dele. A checagem original, só por UF, bloqueava a ROBERTA nos próprios
+    clientes e deixava o resolvedor sem recorte nenhum para ela."""
+    permitidas, proprios, _ = _escopo_inad(current_user)
     if permitidas is None:
         return permitidas, proprios
     if norm(cliente) in {norm(c) for c in proprios}:
@@ -102,9 +112,9 @@ def _exigir_cliente_no_setor(current_user, cliente, uf):
 
 def _chaves_inad_do_setor(backend, current_user):
     """Conjunto (cod_sap, titulo) da inadimplência visível ao usuário."""
-    permitidas, proprios, outros, _ = _escopo_inad(current_user)
+    permitidas, proprios, _ = _escopo_inad(current_user)
     df, _, _ = backend.titulos.carregar_inadimplencia(
-        permitidas=permitidas, clientes_permitidos=proprios, clientes_outros=outros)
+        permitidas=permitidas, clientes_permitidos=proprios)
     if df is None or df.empty:
         return set()
     c_cod = next((c for c in df.columns if "cod" in c.lower() and "sap" in c.lower()), None)
@@ -471,7 +481,7 @@ def listar_inadimplencia(
         # do consultor do TOKEN) vai para o SQL do serviço; a UF pedida na
         # tela é só filtro por cima. Antes a interseção com `permitidas` e o
         # `?consultor=` da URL faziam o consultor sem UF ([]) ver o país todo.
-        permitidas, proprios, outros, consultor = _escopo_inad(current_user, consultor)
+        permitidas, proprios, consultor = _escopo_inad(current_user, consultor)
         df, totais, meses_perda = backend.titulos.carregar_inadimplencia(
             busca=busca,
             cliente=cliente,
@@ -486,7 +496,6 @@ def listar_inadimplencia(
             data_ano=data_ano,
             permitidas=permitidas,
             clientes_permitidos=proprios,
-            clientes_outros=outros,
         )
         if df is None or df.empty:
             return {"total": 0, "dados": [], "totais": totais, "meses_perda": meses_perda}
@@ -546,12 +555,12 @@ def painel_risco(
     try:
         ufs_list = [u.strip().upper() for u in uf.split(";")] if uf else None
         # Regra única de escopo (04/12/2026) — ver `_escopo_inad`.
-        permitidas, proprios, outros, consultor = _escopo_inad(current_user, consultor)
+        permitidas, proprios, consultor = _escopo_inad(current_user, consultor)
 
         df, resumo = backend.titulos.carregar_painel_risco(
             busca=busca, ufs=ufs_list, cliente=cliente,
             zona=zona, permitidas=permitidas,
-            clientes_permitidos=proprios, clientes_outros=outros,
+            clientes_permitidos=proprios,
         )
         if df is None or df.empty:
             return {"total": 0, "dados": [], "resumo": resumo}
@@ -602,9 +611,9 @@ def clientes_risco(
     grafia da planilha de inadimplência.
     """
     try:
-        permitidas, proprios, outros, _ = _escopo_inad(current_user)
+        permitidas, proprios, _ = _escopo_inad(current_user)
         df, _ = backend.titulos.carregar_painel_risco(
-            permitidas=permitidas, clientes_permitidos=proprios, clientes_outros=outros)
+            permitidas=permitidas, clientes_permitidos=proprios)
         if df is None or df.empty:
             return {"clientes": [], "total": 0}
 

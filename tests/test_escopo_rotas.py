@@ -4,7 +4,9 @@ Banco temporário com três clientes-marcadores, um por linha de cada tabela:
 
   VISPB  — cliente na UF PB, o setor do LUIZ;
   ROBCLI — cliente exclusivo da ROBERTA, consultora SEM UF (só clientes), em SP;
-  SPSECR — cliente da UF SP, setor da ANA.
+  SPSECR — cliente da UF SP, setor da ANA;
+  PBEXCL — cliente da UF PB alocado ao MARCOS (também PB), só na
+           inadimplência: o LUIZ vê esse título (decisão de 04/12/2026).
 
 Cada rota GET de /api é chamada como LUIZ (consultor de outra UF) e como
 ROBERTA (lista de UFs vazia, `[]`). Nenhuma resposta pode trazer marcador de
@@ -40,6 +42,7 @@ except Exception:  # pragma: no cover — sem SECRET_KEY o app não importa
 pytestmark = pytest.mark.skipif(not _APP_OK, reason="app indisponível (SECRET_KEY/.env)")
 
 PB, ROB, SP = "VISPB", "ROBCLI", "SPSECR"
+PBX, CLIENTE_PBX = "PBEXCL", "PBEXCL HOSPITAL"
 CLIENTE = {PB: "VISPB HOSPITAL", ROB: "ROBCLI HOSPITAL", SP: "SPSECR HOSPITAL"}
 UF_DO = {PB: "PB", ROB: "SP", SP: "SP"}
 NUM = {PB: 1, ROB: 2, SP: 3}
@@ -60,7 +63,8 @@ def _rastros(m):
 
 
 #: o que cada perfil NÃO pode receber: nome, CNPJ e contrato de fora do escopo
-PROIBIDOS = {"LUIZ": _rastros(ROB) + _rastros(SP), "ROBERTA": _rastros(PB) + _rastros(SP)}
+PROIBIDOS = {"LUIZ": _rastros(ROB) + _rastros(SP),
+             "ROBERTA": _rastros(PB) + _rastros(SP) + (PBX,)}
 
 #: GET que não devolvem dado de UF/cliente, ou que tocam sistema externo
 #: (Outlook via COM, MobileLink via Playwright) — chamá-las num teste abriria
@@ -137,7 +141,19 @@ def _semear(b) -> None:
     db.criar_consultor("LUIZ", ufs=["PB"], clientes=[])
     db.criar_consultor("ANA", ufs=["SP"], clientes=[])
     db.criar_consultor("ROBERTA", ufs=[], clientes=[CLIENTE[ROB]])
+    db.criar_consultor("MARCOS", ufs=["PB"], clientes=[CLIENTE_PBX])
     kpi_processos.garantir_tabelas(db)
+
+    conn = db.get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO inadimplencia (cod_sap, titulo, cliente, uf, consultor, vencimento, valor, "
+            "perda, recuperacao, empenho, mes, dias_atraso) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("SAP-4", "T-4", CLIENTE_PBX, "PB", "MARCOS X", "2026-01-10", 100.0, 25.0, 0.0,
+             "2026NE000004", "Janeiro", 30))
+        conn.commit()
+    finally:
+        conn.close()
 
     conn = db.get_connection()
     try:
@@ -333,6 +349,38 @@ def test_consultor_sem_uf_continua_vendo_os_proprios_clientes(cenario, url):
 def test_consultor_com_uf_continua_vendo_a_propria_uf(cenario, url):
     _limpar_caches()
     assert PB in _texto(_get("LUIZ", url))
+
+
+#: as três rotas da inadimplência: lista (com os totais), risco e clientes-risco
+ROTAS_INAD = ROTAS_CORRIGIDAS[:3]
+
+
+def test_inadimplencia_do_consultor_com_uf_e_a_uf_inteira(cenario):
+    """DECISÃO do Luiz (04/12/2026): o consultor COM UF vê todos os títulos
+    das UFs dele, inclusive de cliente alocado a outro consultor da mesma UF
+    (o PBEXCL é do MARCOS, também PB). A primeira versão da regra aplicava a
+    exclusividade e tirava esse título da lista, dos totais, do risco e dos
+    clientes-risco. O `?consultor=` da URL segue ignorado: vale o token."""
+    for url in ROTAS_INAD + [ROTAS_INAD[0] + "?consultor=ANA", ROTAS_INAD[1] + "?consultor=ANA"]:
+        _limpar_caches()
+        texto = _texto(_get("LUIZ", url))
+        assert PB in texto and PBX in texto, url
+        vazou = [m for m in PROIBIDOS["LUIZ"] if m in texto]
+        assert not vazou, f"LUIZ recebeu {vazou} em GET {url}"
+    lista = _get("LUIZ", ROTAS_INAD[0]).json()
+    assert (lista["total"], lista["totais"]["perda"]) == (2, 75.0)
+    assert _get("LUIZ", ROTAS_INAD[1]).json()["total"] == 2
+
+
+def test_inadimplencia_do_consultor_sem_uf_continua_so_com_os_clientes_dele(cenario):
+    for url in ROTAS_INAD:
+        _limpar_caches()
+        texto = _texto(_get("ROBERTA", url))
+        assert ROB in texto, url
+        vazou = [m for m in PROIBIDOS["ROBERTA"] if m in texto]
+        assert not vazou, f"ROBERTA recebeu {vazou} em GET {url}"
+    lista = _get("ROBERTA", ROTAS_INAD[0] + "?consultor=LUIZ").json()
+    assert (lista["total"], lista["totais"]["perda"]) == (1, 50.0)
 
 
 def test_dashboard_nao_serve_ao_consultor_o_cache_do_admin(cenario):
