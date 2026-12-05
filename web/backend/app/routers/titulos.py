@@ -218,6 +218,9 @@ def resumo_titulos(
 @router.post("/importar")
 async def importar_titulos(
     file: UploadFile = File(...),
+    forcar: bool = Query(False, description=(
+        "Confirma a baixa quando mais da metade dos títulos abertos não está no "
+        "arquivo (a trava segura e a resposta volta com forcavel=true).")),
     _admin: dict = Depends(require_admin_ou_supervisor),
     backend=Depends(get_backend),
 ):
@@ -230,7 +233,7 @@ async def importar_titulos(
         tmp_path = tmp.name
 
     try:
-        res = backend.importar_titulos_csv(tmp_path)
+        res = backend.importar_titulos_csv(tmp_path, forcar=forcar)
         if "erro" in res:
             raise HTTPException(status_code=422, detail=res["erro"])
         set_import_date(backend, "titulos_ultima_importacao_csv")

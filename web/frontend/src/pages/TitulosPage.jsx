@@ -682,13 +682,23 @@ function VisaoTitulosAbertos({ mostrarMsg }) {
   async function importarCSV(e) {
     const file = e.target.files?.[0]
     if (!file) return
-    const fd = new FormData()
-    fd.append('file', file)
+    // 04/12/2026 (item 2 dos riscos): o servidor não dá título como pago
+    // quando o arquivo parece incompleto e explica em `avisos`. Se só a trava
+    // da metade segurou (`forcavel`), quem importa confirma e reenvia.
+    const enviar = async (forcar) => {
+      const fd = new FormData()
+      fd.append('file', file)
+      const r = await api.post(`/titulos/importar${forcar ? '?forcar=true' : ''}`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+      return r.data
+    }
     setLoading(true)
     try {
-      const r = await api.post('/titulos/importar', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
-      const d = r.data
-      mostrarMsg(`✓ Importado! Novos: ${d.novos} | Atualizados: ${d.atualizados} | Pagos: ${d.pagos}`, 5000)
+      let d = await enviar(false)
+      if (d.forcavel && confirm(`${d.avisos.join('\n\n')}\n\nOK = o arquivo está completo e esses títulos foram pagos: marcar como PAGO.\nCancelar = deixar todos em aberto.`)) {
+        d = await enviar(true)
+      }
+      const avisos = d.avisos?.length ? ` | ⚠ ${d.avisos.join(' ')}` : ''
+      mostrarMsg(`✓ Importado! Novos: ${d.novos} | Atualizados: ${d.atualizados} | Reabertos: ${d.reabertos ?? 0} | Pagos: ${d.pagos}${avisos}`, avisos ? 15000 : 5000)
       refreshCSVDate()
       carregar()
     } catch (e) { mostrarMsg(e.response?.data?.detail || 'Erro ao importar.') }

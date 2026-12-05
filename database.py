@@ -834,6 +834,11 @@ class DatabaseManager:
             ("dias_atraso",   "INTEGER"),
             ("perda",         "REAL"),
             ("inad_mes",      "TEXT"),
+            # 04/12/2026: por que o título está PAGO — csv_diario (sumiu do CSV
+            # diário), inadimplencia (saiu da planilha mensal) ou manual (botão
+            # da tela). Só o manual resiste à volta do título ao CSV; os
+            # automáticos são reabertos. Linhas antigas ficam NULL (= automático).
+            ("pago_origem",   "TEXT"),
         ]:
             try:
                 cursor.execute(f"ALTER TABLE titulos ADD COLUMN {_col} {_def}")

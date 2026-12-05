@@ -227,6 +227,17 @@ COL_MAP = {
     "Tp.Devol.":        "tp_devol",
 }
 
+#: Trava da baixa pelo CSV diário (04/12/2026, item 2 dos riscos). Mais que
+#: esta fração dos títulos ABERTOS sumindo de uma vez = arquivo suspeito
+#: (vazio, cortado, filtrado ou trocado), e nenhum deles é dado como PAGO
+#: nessa carga. Medido nos logs de 09/11 a 04/12/2026: a maior baixa legítima
+#: num arquivo foi 17 de 73 abertos (23%); o normal é 0 a 7 por dia. Mesma
+#: ideia da trava dos 50% do KPI de processos.
+FRACAO_MAXIMA_AUSENTES = 0.5
+#: Um título sumindo sozinho nunca trava: numa base com 1 título aberto, a
+#: baixa dele já seria 100% dos abertos.
+MINIMO_AUSENTES_TRAVA = 2
+
 
 class TitulosService:
     """Serviço de gestão de títulos em aberto."""
@@ -238,15 +249,55 @@ class TitulosService:
     # IMPORTAÇÃO
     # ------------------------------------------------------------------
 
-    def importar_csv(self, caminho_csv: str, data_arquivo: str = None) -> dict:
+    def importar_csv(self, caminho_csv: str, data_arquivo: str = None,
+                     forcar: bool = False) -> dict:
         """
         Lê titulos_vencidos.csv, detecta pagamentos (títulos que sumiram)
         e upsert dos títulos abertos.
 
-        Retorna dict com contagens: novos, atualizados, pagos, total_abertos.
+        CORRIGIDO em 04/12/2026 (item 2 dos riscos): antes, todo título ABERTO
+        fora do CSV virava PAGO, sem trava e sem volta. CSV vazio, cortado,
+        com linha ilegível ou mais antigo que o último aplicado dava como
+        pagos títulos em aberto; e o título PAGO que reaparecia caía no
+        INSERT OR IGNORE e ficava PAGO para sempre. Agora:
+          · arquivo mais antigo que o último aplicado é ignorado inteiro;
+          · só carga íntegra dá título como pago. Se o leitor descartou alguma
+            linha, ou se mais da metade dos abertos sumiu de uma vez
+            (FRACAO_MAXIMA_AUSENTES), ninguém é marcado e o motivo vai em
+            `avisos`. `forcar=True` (confirmação de quem importa) libera só o
+            caso da metade; linha ilegível não tem como ser conferida;
+          · título PAGO que volta ao CSV é reaberto, e a baixa que ele tinha
+            propagado para a inadimplência é desfeita. O PAGO manual (botão
+            da tela) não é reaberto.
+
+        Retorna dict com contagens: novos, atualizados, reabertos, pagos (os
+        efetivamente marcados nesta carga), baixas_suspensas (fora do arquivo
+        e não marcados pela trava), forcavel e avisos.
         """
         if not os.path.exists(caminho_csv):
             return {"erro": f"Arquivo não encontrado: {caminho_csv}"}
+
+        hoje = datetime.today().strftime("%Y-%m-%d")
+        # data_arquivo: data do email/CSV de origem (passada pelo caller); cai para hoje se não informada
+        data_arq = data_arquivo if data_arquivo else hoje
+
+        # Retrato mais antigo que o último aplicado não entra: o título que
+        # surgiu depois dele não está lá e viraria PAGO. Mesma data passa (a
+        # importação do Outlook relê o último e-mail aplicado).
+        ultimo = self._ultimo_arquivo_aplicado()
+        if ultimo and data_arq < ultimo:
+            aviso = (
+                f"Arquivo de {_fmt_date(data_arq)} é mais antigo que o último já "
+                f"aplicado ({_fmt_date(ultimo)}) e foi ignorado."
+            )
+            logger.warning(aviso)
+            return {
+                "ignorado": True, "avisos": [aviso], "total_csv": 0,
+                "novos": 0, "atualizados": 0, "reabertos": 0, "pagos": 0,
+                "baixas_inad": 0, "baixas_conferir": 0, "baixas_ignoradas": 0,
+                "baixas_suspensas": 0, "forcavel": False,
+                "data": hoje, "data_arquivo": data_arq,
+            }
 
         # --- Detecta encoding + linha do cabeçalho + separador ---
         ENCODINGS_BASE    = ["latin-1", "cp1252", "utf-8-sig", "utf-8"]
@@ -322,7 +373,17 @@ class TitulosService:
                 )
             }
 
-        # Lê o CSV com a estrutura detectada
+        # Lê o CSV com a estrutura detectada.
+        # CORRIGIDO em 04/12/2026: a linha com campos a mais (separador dentro
+        # do texto) era pulada em silêncio ("skip") e o título dela virava
+        # PAGO. Continua descartada, mas contada: carga com linha ilegível não
+        # dá ninguém como pago.
+        linhas_ilegiveis = []
+
+        def _linha_ilegivel(campos):
+            linhas_ilegiveis.append(campos)
+            return None
+
         try:
             df = pd.read_csv(
                 caminho_csv,
@@ -330,7 +391,7 @@ class TitulosService:
                 skiprows=skiprows,
                 dtype=str,
                 encoding=enc,
-                on_bad_lines="skip",
+                on_bad_lines=_linha_ilegivel,
                 engine="python",
             )
         except TypeError:
@@ -392,33 +453,69 @@ class TitulosService:
                 )
                 df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
 
-        hoje = datetime.today().strftime("%Y-%m-%d")
-        # data_arquivo: data do email/CSV de origem (passada pelo caller); cai para hoje se não informada
-        data_arq = data_arquivo if data_arquivo else hoje
         ndocs_novos = set(df["ndoc"].tolist())
 
-        # Busca títulos ABERTOS no banco para detectar pagamentos
-        # Normaliza os ndocs do banco da mesma forma que os do CSV
-        df_banco = self._carregar_abertos()
-        if not df_banco.empty:
-            df_banco["ndoc"] = df_banco["ndoc"].astype(str).apply(_normalizar_ndoc)
-            df_banco = df_banco[df_banco["ndoc"] != ""]
-        ndocs_banco = set(df_banco["ndoc"].tolist()) if not df_banco.empty else set()
+        # Estado de TODOS os títulos do banco, não só dos abertos: o PAGO que
+        # volta ao CSV precisa ser reconhecido para ser reaberto. Os ndocs do
+        # banco são normalizados da mesma forma que os do CSV.
+        # Antes, falha na leitura virava "banco vazio"; agora é erro.
+        try:
+            estado = self._estado_titulos()
+        except Exception as e:
+            logger.error(f"Erro ao ler os títulos do banco: {e}")
+            return {"erro": f"Não consegui ler os títulos do banco: {e}"}
+        estado = {_normalizar_ndoc(nd): v for nd, v in estado.items()}
+        estado.pop("", None)
+        abertos = {nd for nd, (st, _) in estado.items() if st == "ABERTO"}
+        # PAGO automático (CSV diário, planilha da inadimplência ou antigo, sem
+        # origem) que reaparece no CSV não estava pago. O manual fica.
+        pagos_auto = {nd for nd, (st, orig) in estado.items()
+                      if st == "PAGO" and orig != "manual"}
 
-        # Títulos que saíram da lista → marcar como PAGO
-        pagos = ndocs_banco - ndocs_novos
-        novos = ndocs_novos - ndocs_banco
-        atualizados = ndocs_novos & ndocs_banco
+        ausentes = abertos - ndocs_novos
+        novos = ndocs_novos - set(estado)
+        atualizados = ndocs_novos & abertos
+        reabertos = ndocs_novos & pagos_auto
+        manuais = {nd for nd in ndocs_novos - pagos_auto
+                   if estado.get(nd, ("",))[0] == "PAGO"}
+
+        # ── Trava: só carga íntegra dá título como pago ──
+        suspeita = (len(ausentes) >= MINIMO_AUSENTES_TRAVA
+                    and len(ausentes) > FRACAO_MAXIMA_AUSENTES * len(abertos))
+        marcar_ausentes = not linhas_ilegiveis and (forcar or not suspeita)
+        avisos = []
+        if linhas_ilegiveis:
+            aviso = (f"{len(linhas_ilegiveis)} linha(s) do arquivo ilegível(is) "
+                     f"(campos a mais que o cabeçalho).")
+            if ausentes:
+                aviso += (f" Sem saber de quais títulos eram, nenhum dos "
+                          f"{len(ausentes)} título(s) fora do arquivo foi dado como pago.")
+            avisos.append(aviso)
+        if suspeita and not forcar:
+            avisos.append(
+                f"{len(ausentes)} dos {len(abertos)} títulos em aberto não estão no "
+                f"arquivo. Mais da metade sumindo de uma vez costuma ser arquivo "
+                f"vazio, cortado ou trocado, e nenhum foi dado como pago."
+            )
+        for aviso in avisos:
+            logger.warning(f"CSV de títulos (arquivo {data_arq}): {aviso}")
 
         logger.info(
             f"Comparação (arquivo {data_arq}): "
-            f"{len(ndocs_banco)} ABERTOs no banco | "
+            f"{len(abertos)} ABERTOs no banco | "
             f"{len(ndocs_novos)} no CSV | "
-            f"novos={len(novos)} | atualizados={len(atualizados)} | pagos={len(pagos)}"
+            f"novos={len(novos)} | atualizados={len(atualizados)} | "
+            f"reabertos={len(reabertos)} | ausentes={len(ausentes)}"
         )
-        if pagos:
-            logger.info(f"NDOCs marcados PAGO: {sorted(pagos)}")
+        if ausentes:
+            situacao = "marcados PAGO" if marcar_ausentes else "baixa suspensa"
+            logger.info(f"NDOCs fora do arquivo ({situacao}): {sorted(ausentes)}")
+        if reabertos:
+            logger.info(f"NDOCs PAGO de volta ao arquivo (reabertos): {sorted(reabertos)}")
+        if manuais:
+            logger.info(f"NDOCs PAGO manual que seguem no arquivo (mantidos): {sorted(manuais)}")
 
+        marcados = 0
         conn = self.db.get_connection()
         try:
             cur = conn.cursor()
@@ -435,7 +532,7 @@ class TitulosService:
             # abaixo, que usa critérios bem mais estritos (match único, valor
             # exato, nenhum outro documento aberto) e consegue liberar os
             # casos legítimos — tipicamente recuperações realizadas.
-            for ndoc in pagos:
+            for ndoc in (ausentes if marcar_ausentes else ()):
                 if self._inadimplencia_ativa_com_perda(ndoc):
                     logger.info(
                         f"Título {ndoc} não marcado PAGO direto: inadimplência "
@@ -446,12 +543,37 @@ class TitulosService:
                 cur.execute(
                     """UPDATE titulos
                           SET status='PAGO',
-                              data_pagamento=?
+                              data_pagamento=?,
+                              pago_origem='csv_diario'
                         WHERE ndoc=? AND status='ABERTO'""",
                     (data_arq, ndoc),
                 )
+                marcados += cur.rowcount
 
-            # Upsert: novos e atualizados
+            # Volta: está no CSV, então não estava pago. Reabre o título e
+            # desfaz a baixa que ele tinha propagado para a inadimplência; sem
+            # isso, o cruzamento do fim da importação do Outlook (baixado=1)
+            # o fecharia de novo. O rastro fica em baixa_revertida_*, como na
+            # reversão pela planilha mensal. Os campos vêm no upsert abaixo.
+            for ndoc in reabertos:
+                cur.execute(
+                    "UPDATE titulos SET status='ABERTO', data_pagamento=NULL, "
+                    "pago_origem=NULL WHERE ndoc=? AND status='PAGO'",
+                    (ndoc,),
+                )
+                cur.execute(
+                    """UPDATE inadimplencia
+                          SET baixado=0, data_baixa=NULL, baixa_conferir=0,
+                              baixa_revertida=1, baixa_revertida_em=?,
+                              baixa_revertida_ndoc=baixa_ndoc,
+                              baixa_revertida_origem=baixa_origem,
+                              baixa_origem=NULL, baixa_ndoc=NULL
+                        WHERE baixado=1 AND baixa_origem='csv_diario'
+                          AND baixa_ndoc=?""",
+                    (hoje, ndoc),
+                )
+
+            # Upsert: novos, atualizados e reabertos
             cols_insert = [
                 "ndoc", "cliente", "nome", "supervisor", "representante",
                 "texto", "referencia", "atribuicao", "tipo",
@@ -493,16 +615,25 @@ class TitulosService:
         # Propaga a baixa para a inadimplência — só nos vínculos inequívocos.
         # Roda depois do commit para enxergar os títulos já com status PAGO
         # (o critério "nenhum outro título ABERTO na mesma linha" depende disso).
-        baixa = self._propagar_baixa_inadimplencia(sorted(pagos), data_baixa=data_arq)
+        # Com a trava acionada não há baixa nenhuma a propagar.
+        baixa = (self._propagar_baixa_inadimplencia(sorted(ausentes), data_baixa=data_arq)
+                 if marcar_ausentes else {})
 
         return {
             "total_csv": len(df),
             "novos": len(novos),
             "atualizados": len(atualizados),
-            "pagos": len(pagos),
+            "reabertos": len(reabertos),
+            # Antes era o nº de títulos fora do arquivo, mesmo os que a
+            # proteção da inadimplência segurava; agora é o que virou PAGO.
+            "pagos": marcados + baixa.get("titulos_fechados", 0),
             "baixas_inad": baixa.get("baixados", 0),
             "baixas_conferir": baixa.get("conferir", 0),
             "baixas_ignoradas": baixa.get("ignorados", 0),
+            "baixas_suspensas": 0 if marcar_ausentes else len(ausentes),
+            # Só a trava da metade pode ser liberada por quem importa.
+            "forcavel": bool(suspeita and not forcar and not linhas_ilegiveis),
+            "avisos": avisos,
             "data": hoje,
             "data_arquivo": data_arq,
         }
@@ -511,14 +642,25 @@ class TitulosService:
     # CONSULTAS
     # ------------------------------------------------------------------
 
-    def _carregar_abertos(self) -> pd.DataFrame:
+    def _estado_titulos(self) -> dict:
+        """{ndoc: (status, pago_origem)} de todos os títulos do banco.
+        Erro de leitura sobe para quem chamou (não vira "banco vazio")."""
         conn = self.db.get_connection()
         try:
-            return pd.read_sql_query(
-                "SELECT ndoc FROM titulos WHERE status='ABERTO'", conn
-            )
+            return {str(nd): (st, orig) for nd, st, orig in conn.execute(
+                "SELECT ndoc, status, pago_origem FROM titulos")}
+        finally:
+            conn.close()
+
+    def _ultimo_arquivo_aplicado(self):
+        """Data (AAAA-MM-DD) do CSV mais recente já aplicado: o maior
+        data_arquivo dos títulos. None se não houver nenhum."""
+        conn = self.db.get_connection()
+        try:
+            row = conn.execute("SELECT MAX(data_arquivo) FROM titulos").fetchone()
+            return row[0] if row and row[0] else None
         except Exception:
-            return pd.DataFrame()
+            return None
         finally:
             conn.close()
 
@@ -552,6 +694,7 @@ class TitulosService:
                    "outro_titulo_aberto": 0, "ja_baixado": 0}
         baixados = 0
         conferir = 0
+        fechados = 0  # títulos que esta propagação passou de ABERTO a PAGO
 
         conn = self.db.get_connection()
         try:
@@ -677,10 +820,12 @@ class TitulosService:
                 # supera a proteção genérica do importar_csv.
                 cur.execute(
                     "UPDATE titulos SET status='PAGO', "
-                    "data_pagamento=COALESCE(data_pagamento, ?) "
+                    "data_pagamento=COALESCE(data_pagamento, ?), "
+                    "pago_origem='csv_diario' "
                     "WHERE ndoc=? AND status='ABERTO'",
                     (dt_baixa, str(ndoc)),
                 )
+                fechados += cur.rowcount
                 baixados += 1
                 conferir += precisa_conferir
                 alvo["baixado"] = 1  # evita rebaixar na mesma rodada
@@ -703,7 +848,8 @@ class TitulosService:
                 f"({conferir} p/ conferir), {ignorados} ignorado(s) {motivos}"
             )
         return {"baixados": baixados, "conferir": conferir,
-                "ignorados": ignorados, "motivos": motivos}
+                "ignorados": ignorados, "motivos": motivos,
+                "titulos_fechados": fechados}
 
     def _inadimplencia_ativa_com_perda(self, ndoc: str) -> bool:
         """True se o título está vinculado a uma inadimplência ATIVA com
@@ -1433,8 +1579,10 @@ class TitulosService:
         try:
             with self.db._write_lock:
                 conn = self.db.get_connection()
+                # pago_origem='manual': o CSV diário não reabre (04/12/2026).
                 conn.execute(
-                    "UPDATE titulos SET status='PAGO', data_pagamento=? WHERE ndoc=?",
+                    "UPDATE titulos SET status='PAGO', data_pagamento=?, "
+                    "pago_origem='manual' WHERE ndoc=?",
                     (hoje, ndoc),
                 )
                 conn.commit()
@@ -1860,7 +2008,8 @@ class TitulosService:
             cur.execute("DELETE FROM inadimplencia_pagos")
             if ndocs_pagos:
                 cur.executemany(
-                    "UPDATE titulos SET status='PAGO', data_pagamento=? "
+                    "UPDATE titulos SET status='PAGO', data_pagamento=?, "
+                    "pago_origem='inadimplencia' "
                     "WHERE ndoc=? AND status='ABERTO'",
                     [(hoje, nd) for nd in ndocs_pagos],
                 )

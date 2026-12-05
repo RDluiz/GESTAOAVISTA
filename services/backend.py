@@ -241,8 +241,8 @@ class BackendLogica:
         return self.relatorio.processar_relatorio_final(df_res_override, df_con_override)
 
     # ---- Títulos em Aberto ----
-    def importar_titulos_csv(self, caminho_csv: str) -> dict:
-        return self.titulos.importar_csv(caminho_csv)
+    def importar_titulos_csv(self, caminho_csv: str, forcar: bool = False) -> dict:
+        return self.titulos.importar_csv(caminho_csv, forcar=forcar)
 
     def carregar_titulos(self, status=None, cliente=None, nome=None, local=None):
         return self.titulos.carregar_titulos(status, cliente, nome, local)
@@ -409,14 +409,18 @@ class BackendLogica:
         # Cada rodada detecta títulos que sumiram desde a rodada anterior → PAGO.
         total_novos       = 0
         total_atualizados = 0
+        total_reabertos   = 0
         total_pagos       = 0
+        total_suspensas   = 0
         total_csv         = 0
+        avisos            = []
         dt_mais_recente   = None
         import os as _os
 
         for i, (caminho, dt_email) in enumerate(lista_emails, 1):
             data_arq = dt_email.strftime("%Y-%m-%d") if dt_email else None
-            _cb(f"Processando {i}/{len(lista_emails)}: {dt_email.strftime('%d/%m/%Y') if dt_email else '?'}...")
+            data_br = dt_email.strftime('%d/%m/%Y') if dt_email else '?'
+            _cb(f"Processando {i}/{len(lista_emails)}: {data_br}...")
             try:
                 resultado = self.titulos.importar_csv(caminho, data_arquivo=data_arq)
             except Exception as e:
@@ -427,15 +431,27 @@ class BackendLogica:
                 except Exception:
                     pass
 
-            if "erro" not in resultado:
-                total_novos       += resultado.get("novos", 0)
-                total_atualizados += resultado.get("atualizados", 0)
-                total_pagos       += resultado.get("pagos", 0)
-                total_csv          = resultado.get("total_csv", 0)
-                dt_mais_recente    = dt_email
+            if "erro" in resultado:
+                continue
+            # 04/12/2026 (item 2 dos riscos): a trava da baixa explica em
+            # `avisos` o que deixou de fazer (arquivo antigo ignorado, baixa
+            # suspensa). Vai para a tela na hora e no resultado final.
+            for aviso in resultado.get("avisos", []):
+                aviso = f"{data_br}: {aviso}"
+                avisos.append(aviso)
+                _cb(f"⚠ {aviso}")
+            if resultado.get("ignorado"):
+                continue
+            total_novos       += resultado.get("novos", 0)
+            total_atualizados += resultado.get("atualizados", 0)
+            total_reabertos   += resultado.get("reabertos", 0)
+            total_pagos       += resultado.get("pagos", 0)
+            total_suspensas   += resultado.get("baixas_suspensas", 0)
+            total_csv          = resultado.get("total_csv", 0)
+            dt_mais_recente    = dt_email
 
         if dt_mais_recente is None:
-            return {"erro": "Nenhum arquivo CSV processado com sucesso."}
+            return {"erro": " ".join(["Nenhum arquivo CSV processado com sucesso."] + avisos)}
 
         # Salva data do email mais recente para importação incremental futura
         try:
@@ -455,7 +471,10 @@ class BackendLogica:
             "total_csv":          total_csv,
             "novos":              total_novos,
             "atualizados":        total_atualizados,
+            "reabertos":          total_reabertos,
             "pagos":              total_pagos,
+            "baixas_suspensas":   total_suspensas,
+            "avisos":             avisos,
             "data":               dt_mais_recente.strftime("%Y-%m-%d"),
             "data_arquivo":       dt_mais_recente.strftime("%Y-%m-%d"),
             "emails_processados": len(lista_emails),
