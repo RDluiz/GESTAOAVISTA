@@ -148,7 +148,7 @@ def cliente(db, tmp_path):
         app.dependency_overrides.pop(get_current_user, None)
 
 
-def test_rota_linha_do_tempo_e_setor(cliente):
+def test_rota_linha_do_tempo_e_setor(cliente, mapa_isolado):
     tc, usuario = cliente
     assert tc.get("/api/kpi/linha_do_tempo").status_code == 422
     r = tc.get("/api/kpi/linha_do_tempo", params={"aba": "pr", "chave": "7995|1|1287"}).json()

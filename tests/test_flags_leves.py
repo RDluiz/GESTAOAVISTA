@@ -73,7 +73,7 @@ def test_detalhe_respeita_o_escopo_de_uf(db_vazio):
     assert len(svc.detalhe_da_flag(db_vazio, ["CE"], CHAVE_APRES)["itens"]) == 2
 
 
-def test_rota_flags_devolve_flag_leve(db_vazio):
+def test_rota_flags_devolve_flag_leve(db_vazio, mapa_isolado):
     _popular(db_vazio)
     from app.routers.pncp import flags_pncp
     user = {"username": "admin", "role": "admin"}
@@ -85,7 +85,7 @@ def test_rota_flags_devolve_flag_leve(db_vazio):
     assert "itens" not in f and "historico" not in f and f["itens_total"] == 2
 
 
-def test_rota_detalhe_devolve_as_listas(db_vazio):
+def test_rota_detalhe_devolve_as_listas(db_vazio, mapa_isolado):
     _popular(db_vazio)
     from app.routers.pncp import flag_detalhe_pncp
     user = {"username": "admin", "role": "admin"}

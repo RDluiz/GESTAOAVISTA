@@ -43,14 +43,14 @@ pytestmark = pytest.mark.skipif(
 # 1. Fail-closed dos filtros
 # ──────────────────────────────────────────────────────────────────────────
 
-def test_filtro_consultor_df_sem_colunas_devolve_vazio():
+def test_filtro_consultor_df_sem_colunas_devolve_vazio(mapa_isolado):
     """Consultor com escopo mas DataFrame sem as colunas → VAZIO (não tudo)."""
     df = pd.DataFrame({"produto": ["A", "B"], "valor": [1, 2]})
     out = app_filtros.aplicar_filtro_consultor(df, "LUIZ")
     assert out.empty
 
 
-def test_filtro_consultor_uf_ok_filtra():
+def test_filtro_consultor_uf_ok_filtra(mapa_isolado):
     """Sanidade: com coluna de UF presente, filtra direitinho."""
     df = pd.DataFrame({"UF": ["PB", "SP", "RN", "CE"], "ORGAO": ["H1", "H2", "H3", "H4"]})
     out = app_filtros.aplicar_filtro_consultor(df, "LUIZ")  # LUIZ: PB/RN/CE/PI/MA
@@ -58,7 +58,7 @@ def test_filtro_consultor_uf_ok_filtra():
     assert not out.empty
 
 
-def test_filtro_consultor_sem_escopo_devolve_vazio():
+def test_filtro_consultor_sem_escopo_devolve_vazio(mapa_isolado):
     """Consultor sem UFs nem clientes no mapa → vazio (não o país inteiro)."""
     df = pd.DataFrame({"UF": ["PB", "SP"]})
     out = app_filtros.aplicar_filtro_consultor(df, "CONSULTOR_QUE_NAO_EXISTE")
@@ -141,7 +141,7 @@ def test_get_user_ufs_admin_supervisor_irrestrito(monkeypatch):
 # 2. Escopo derivado do token
 # ──────────────────────────────────────────────────────────────────────────
 
-def test_escopo_usuario_consultor_ignora_param_forjado():
+def test_escopo_usuario_consultor_ignora_param_forjado(mapa_isolado):
     """LUIZ (consultor) pedindo ?consultor=ANA → continua LUIZ."""
     user = {"role": "consultor", "setor": "LUIZ"}
     setor, _ = app_deps.escopo_usuario(user, "ANA")

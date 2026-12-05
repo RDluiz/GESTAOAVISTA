@@ -58,6 +58,64 @@ _BACKEND = RAIZ / "web" / "backend"
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
+# Trava do banco de produção (04/12/2026). `app/mapa.py` pega o backend por
+# `get_backend_unsafe()`, por fora do `dependency_overrides`: o teste que
+# chegava ao mapa de consultores com o cache frio criava o BackendLogica em
+# RAIZ/dados.db — o banco REAL — e a inicialização do esquema rodava nele
+# (DDL, DROP TABLE IF EXISTS, UPDATE e DELETE de manutenção). Aconteceu na
+# suíte de 04/12/2026 às 22:00 (test_escopo_antes_da_copia e
+# test_flags_leves). Agora todo `sqlite3.connect` em escrita nos bancos de
+# produção é recusado na hora e o teste sai com erro, mesmo quando o código
+# engole a exceção (o mapa cai no config.json). Leitura `file:...?mode=ro`
+# continua valendo (test_ficha_lab). Não cobre subprocesso: outro
+# interpretador não herda o gancho.
+_BANCOS_DE_PRODUCAO = {os.path.normcase(str(RAIZ / nome)) for nome in ("dados.db", "web_users.db")}
+_ABERTURAS_BARRADAS: list = []
+
+
+def _alvo_do_connect(database) -> tuple:
+    """(caminho normalizado, só leitura?) do 1º argumento de sqlite3.connect."""
+    from urllib.parse import unquote
+    s = database.decode() if isinstance(database, bytes) else os.fspath(database)
+    if not s.startswith("file:"):
+        return os.path.normcase(os.path.abspath(s)), False
+    caminho, _, consulta = s[5:].partition("?")
+    caminho = unquote(caminho)
+    if caminho.startswith("//"):
+        caminho = caminho[2:].split("/", 1)[1] if caminho.count("/") > 2 else ""
+        caminho = "/" + caminho  # file:///C:/x ou file://localhost/C:/x
+    if caminho.startswith("/") and len(caminho) > 2 and caminho[2] == ":":
+        caminho = caminho[1:]  # /C:/x → C:/x
+    return os.path.normcase(os.path.abspath(caminho)), "mode=ro" in consulta.split("&")
+
+
+def _guarda_banco_de_producao(evento, args):
+    if evento != "sqlite3.connect":
+        return
+    try:
+        caminho, so_leitura = _alvo_do_connect(args[0])
+    except Exception:
+        return
+    if caminho in _BANCOS_DE_PRODUCAO and not so_leitura:
+        _ABERTURAS_BARRADAS.append((os.environ.get("PYTEST_CURRENT_TEST", "(fora de teste)"), caminho))
+        raise PermissionError(f"teste abriu o banco de PRODUÇÃO em escrita: {caminho}")
+
+
+sys.addaudithook(_guarda_banco_de_producao)
+
+
+@pytest.fixture(autouse=True)
+def _sem_escrita_no_banco_de_producao():
+    """Reprova o teste em que a trava barrou uma abertura do banco de produção."""
+    antes = len(_ABERTURAS_BARRADAS)
+    yield
+    barradas = _ABERTURAS_BARRADAS[antes:]
+    if barradas:
+        pytest.fail(f"abriu o banco de PRODUÇÃO em escrita (barrado pela trava do conftest): "
+                    f"{barradas}. Isole o backend do teste — ver a fixture mapa_isolado.",
+                    pytrace=False)
+
+
 warnings.filterwarnings("ignore")
 
 
@@ -80,6 +138,20 @@ def db_vazio(tmp_path, monkeypatch):
     monkeypatch.delenv("ONCOPROD_DB", raising=False)
     import database
     return database.DatabaseManager(str(tmp_path / "teste.db"))
+
+
+@pytest.fixture
+def mapa_isolado(db_vazio, monkeypatch):
+    """O banco temporário também para `get_backend_unsafe()`, com o cache do
+    mapa de consultores zerado. `app/mapa.py` não passa pelo
+    `dependency_overrides`: sem isto, o teste que lê o mapa com o cache frio
+    abre o dados.db de produção (ver a trava no topo deste arquivo)."""
+    from types import SimpleNamespace
+    from app import deps, mapa
+    monkeypatch.setattr(deps, "_backend", SimpleNamespace(db=db_vazio))
+    monkeypatch.setattr(mapa, "_consultores_full_cache", None)
+    monkeypatch.setattr(mapa, "_consultor_clientes_cache", None)
+    return db_vazio
 
 
 @pytest.fixture

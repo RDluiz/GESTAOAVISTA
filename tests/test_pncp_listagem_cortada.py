@@ -53,7 +53,7 @@ def test_carregar_cruzamentos_total_sem_limite_caminho_empresa(db_vazio):
     assert df_emp_exato.attrs["total_sem_limite"] == 4
 
 
-def test_rota_cruzamentos_devolve_truncado_e_total_sem_limite(db_vazio):
+def test_rota_cruzamentos_devolve_truncado_e_total_sem_limite(db_vazio, mapa_isolado):
     _popular_sete(db_vazio)
 
     class _FakeBackend:

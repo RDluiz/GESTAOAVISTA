@@ -343,7 +343,7 @@ def test_consultor_de_clientes_exclusivos_chega_ao_pncp(db, monkeypatch):
     assert sorted(luiz(PNCP_DF, "uf", "orgao", None, col_cnpj="cnpj_orgao", col_uasg="uasg").uasg) == ["250110", "925001", "999999"]
 
 
-def test_opcoes_lista_clientes_por_cnpj(db, monkeypatch):
+def test_opcoes_lista_clientes_por_cnpj(db, monkeypatch, mapa_isolado):
     R = _rotas_kpi(monkeypatch, {}, {})
     monkeypatch.setattr(R, "_vinculos", lambda _db: pd.concat([V_CNPJ, V_CNPJ.iloc[[0]]], ignore_index=True))
     class B: pass

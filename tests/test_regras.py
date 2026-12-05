@@ -72,7 +72,7 @@ def test_laboratorio_salva_e_desativa_sem_apagar(db_vazio):
     assert svc.desativar(db_vazio, "regras_laboratorio", rid, "luiz") is False   # já estava
 
 
-def test_rotas_leitura_para_todos_escrita_so_admin_e_supervisor(db_vazio):
+def test_rotas_leitura_para_todos_escrita_so_admin_e_supervisor(db_vazio, mapa_isolado):
     fastapi = pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from app.main import app

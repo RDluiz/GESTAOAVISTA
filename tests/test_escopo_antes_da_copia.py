@@ -32,6 +32,13 @@ except Exception:  # pragma: no cover
 pytestmark = pytest.mark.skipif(not _APP_OK, reason="app indisponível (SECRET_KEY/.env)")
 
 
+@pytest.fixture(autouse=True)
+def _mapa_sem_producao(mapa_isolado):
+    """CORRIGIDO em 04/12/2026: o filtro de UF consulta o mapa de consultores
+    (nome de consultor vira as UFs dele) e o mapa, com o cache frio, abria
+    o dados.db de produção via get_backend_unsafe()."""
+
+
 def _contratos():
     linhas = []
     for i, (uf, lab, orgao) in enumerate(itertools.product(
