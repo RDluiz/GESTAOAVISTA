@@ -13,8 +13,9 @@ manutenção do banco). Dois problemas para crescer:
    (`web/backend/agendador.py`) roda num horário fixo, todo dia.
 
 Modos:
-- padrão (sem variável): a API dispara as rotinas no boot, como antes, agora
-  com trava;
+- padrão (sem variável): a API dispara as rotinas no boot, com trava, e
+  refaz a rodada do agendador a cada 10 min enquanto viver (vigia diária,
+  05/12/2026; antes, depois do boot só o KPI se repetia);
 - `AGENDADOR_EXTERNO=1` no .env: a API não dispara nada; quem roda é o
   processo `agendador.py`.
 """
@@ -304,12 +305,36 @@ def _em_espera(b, nome) -> bool:
     return time.time() < ate
 
 
+#: Rotinas rodando AGORA neste processo (05/12/2026, item 5 dos riscos). A
+#: trava do banco é por processo e reentra (`trava_rotina.dono_atual`): sem
+#: este registro, a vigia diária rodaria junto uma rotina que o boot ainda
+#: está rodando e, ao terminar, soltaria a trava dele.
+_rodando_aqui: set[str] = set()
+_rodando_lock = threading.Lock()
+
+
 def executar_com_trava(nome, fn, b, ttl_s, origem="", **kw):
     """Roda `fn(b)` se conseguir a trava. Devolve 'ocupada', 'espera',
     'pulada', 'ok' ou 'falhou'. Em falha, a rotina automática entra em espera
-    de `ESPERA_APOS_FALHA_S` antes da próxima tentativa."""
+    de `ESPERA_APOS_FALHA_S` antes da próxima tentativa.
+
+    'ocupada' também quando a rotina já está rodando neste mesmo processo
+    (05/12/2026); nesse caso a trava de quem está rodando fica intocada."""
     if _em_espera(b, nome):
         return "espera"
+    with _rodando_lock:
+        if nome in _rodando_aqui:
+            logger.debug("Rotina '%s': já está rodando neste processo — pulada.", nome)
+            return "ocupada"
+        _rodando_aqui.add(nome)
+    try:
+        return _rodar_com_trava(nome, fn, b, ttl_s, origem, **kw)
+    finally:
+        with _rodando_lock:
+            _rodando_aqui.discard(nome)
+
+
+def _rodar_com_trava(nome, fn, b, ttl_s, origem, **kw):
     if not trava_rotina.reivindicar(b.db, nome, ttl_s, origem=origem):
         logger.info("Rotina '%s': outro processo está rodando — pulada aqui.", nome)
         return "ocupada"
@@ -351,10 +376,40 @@ def _vigia(nome, fn, b, ttl, intervalo, _dormir=time.sleep, _voltas=None):
         _dormir(intervalo)
 
 
+#: Intervalo da vigia diária da API, em s: o mesmo do agendador externo.
+INTERVALO_VIGIA_S = 600
+
+
+def _vigia_diaria(b, intervalo: int = INTERVALO_VIGIA_S, _dormir=time.sleep, _voltas=None):
+    """Modo padrão (sem agendador): refaz a rodada do agendador
+    (`rodar_rotinas_do_dia`) a cada `intervalo` s, enquanto a API viver.
+
+    05/12/2026 (item 5 dos riscos): as rotinas só rodavam quando a API subia.
+    De pé desde 03/12 17:34, a API não rodou rotina, backup nem VACUUM em
+    04/12, e o "nova tentativa em 60 min" da falha não tinha laço que o
+    cumprisse. Cada rotina se pula sozinha se já rodou no dia; a rodada
+    respeita HORA_ROTINAS e a espera após falha. Dorme antes da 1ª volta,
+    porque o boot acabou de disparar tudo; o que o boot ainda estiver rodando
+    volta 'ocupada' (registro em `executar_com_trava`). As de
+    `REPETIR_NO_BOOT` ficam de fora: já têm vigia própria."""
+    n = 0
+    while _voltas is None or n < _voltas:
+        _dormir(intervalo)
+        try:
+            r = rodar_rotinas_do_dia(b, excluir=set(REPETIR_NO_BOOT), origem="api-vigia-diaria")
+            feitas = {k: v for k, v in r.items() if v in ("ok", "falhou")}
+            if feitas:
+                logger.info("Vigia diária: %s", ", ".join(f"{k}={v}" for k, v in feitas.items()))
+        except Exception:  # noqa: BLE001 — a vigia não pode morrer
+            logger.exception("Vigia diária falhou; tenta de novo no próximo intervalo.")
+        n += 1
+
+
 def iniciar_no_boot(b) -> list[str]:
     """Modo padrão (sem agendador): cada rotina na sua thread, como antes.
-    As de `REPETIR_NO_BOOT` ficam numa vigia que repete ao longo do dia.
-    Devolve os nomes disparados (para o log do boot)."""
+    As de `REPETIR_NO_BOOT` ficam numa vigia que repete ao longo do dia; as
+    demais voltam pela vigia diária (05/12/2026), que refaz a rodada do
+    agendador a cada 10 min. Devolve os nomes disparados (para o log do boot)."""
     disparadas = []
     for nome, fn, ttl, modulo in ROTINAS:
         if modulo and not modulo_ativo(modulo):
@@ -365,26 +420,34 @@ def iniciar_no_boot(b) -> list[str]:
             alvo, args = executar_com_trava, (nome, fn, b, ttl, "api-boot")
         threading.Thread(target=alvo, args=args, daemon=True, name=f"rotina-{nome}").start()
         disparadas.append(nome)
+    threading.Thread(target=_vigia_diaria, args=(b,), daemon=True,
+                     name="rotinas-vigia-diaria").start()
+    logger.info("Vigia diária: a rodada das rotinas se repete a cada %s min enquanto a API viver.",
+                INTERVALO_VIGIA_S // 60)
     return disparadas
 
 
-def rodar_rotinas_do_dia(b, agora: datetime | None = None) -> dict:
+def rodar_rotinas_do_dia(b, agora: datetime | None = None, excluir=(),
+                         origem: str = "agendador") -> dict:
     """Uma rodada do agendador: antes da hora marcada, nada; depois, a
     manutenção primeiro (VACUUM antes das varreduras) e as demais em paralelo,
     como no boot da API — a varredura do PNCP leva horas e não pode atrasar
     as outras. Cada rotina se pula sozinha se já rodou hoje. Volta quando
-    todas terminam."""
+    todas terminam. `excluir`: rotinas que quem chama já repete por conta
+    própria (a vigia diária da API deixa de fora as de REPETIR_NO_BOOT).
+    `origem` vai para a trava: é o que outro processo vê como dono."""
     agora = agora or datetime.now()
     if agora.hour < hora_rotinas():
         return {}
     resultado = {}
-    ativas = [(n, f, t) for n, f, t, mod in ROTINAS if not mod or modulo_ativo(mod)]
+    ativas = [(n, f, t) for n, f, t, mod in ROTINAS
+              if (not mod or modulo_ativo(mod)) and n not in excluir]
     for nome, fn, ttl in ativas:
         if fn is manutencao:
-            resultado[nome] = executar_com_trava(nome, fn, b, ttl, origem="agendador", diaria=True)
+            resultado[nome] = executar_com_trava(nome, fn, b, ttl, origem=origem, diaria=True)
 
     def _uma(nome, fn, ttl):
-        resultado[nome] = executar_com_trava(nome, fn, b, ttl, origem="agendador")
+        resultado[nome] = executar_com_trava(nome, fn, b, ttl, origem=origem)
 
     threads = [threading.Thread(target=_uma, args=(n, f, t), name=f"rotina-{n}", daemon=True)
                for n, f, t in ativas if f is not manutencao]
