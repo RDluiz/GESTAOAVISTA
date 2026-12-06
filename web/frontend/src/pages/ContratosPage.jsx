@@ -874,6 +874,13 @@ function BarraVarreduraTela({ rows, recarregarFlags }) {
                   verdade; rode de novo para eles.
                 </span>
               )}
+              {/* 05/12/2026: lido só em parte não é erro de busca. */}
+              {r.incompletos?.length > 0 && (
+                <span className="block mt-0.5 text-amber-700">
+                  ⚠ {r.incompletos.length} alvo(s) lido(s) só em parte — o PNCP não respondeu
+                  para algumas compras ou vencedores; o que já estava gravado foi mantido.
+                </span>
+              )}
               {r.alvos_com_concorrente > 0 && (
                 <span className="block mt-0.5">
                   <strong>{r.alvos_com_concorrente} contrato(s) com concorrente depois do seu</strong>

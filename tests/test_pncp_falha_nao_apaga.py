@@ -431,8 +431,9 @@ def test_varredura_com_itens_nao_lidos_mantem_o_achado(db_vazio, monkeypatch, pr
     assert r["sem_registro"] == 0
     assert _linhas(db_vazio) == {
         (_CTRL, "4"): ("FARMASA", "99999999000199", svc.STATUS_CONCORRENTE, 0.0, "")}
-    # A tela avisa: "Concluída com 1 alvo(s) com erro de busca".
-    assert len(r["erros"]) == 1 and "itens de 1 compra(s)" in r["erros"][0]
+    # Lido só em parte não é erro de busca: vai para `incompletos` (05/12/2026).
+    assert r["erros"] == []
+    assert len(r["incompletos"]) == 1 and "itens de 1 compra(s)" in r["incompletos"][0]
 
 
 def test_varredura_com_uma_compra_nao_lida_e_outra_lida(db_vazio, monkeypatch):
@@ -463,7 +464,8 @@ def test_varredura_com_vencedor_nao_lido_mantem_o_vencedor(db_vazio, monkeypatch
     assert _linhas(db_vazio)[(_CTRL, "4")] == (
         "FARMASA", "99999999000199", svc.STATUS_CONCORRENTE, 200.0, "")
     assert r["concorrentes"] == 1          # a contagem bate com o gravado
-    assert len(r["erros"]) == 1 and "vencedor de 1 item(ns)" in r["erros"][0]
+    assert r["erros"] == []
+    assert len(r["incompletos"]) == 1 and "vencedor de 1 item(ns)" in r["incompletos"][0]
 
 
 def test_varredura_com_resposta_valida_atualiza_o_vencedor(db_vazio, monkeypatch):
@@ -474,3 +476,82 @@ def test_varredura_com_resposta_valida_atualiza_o_vencedor(db_vazio, monkeypatch
     fornecedor, cnpj, status, valor, _ = _linhas(db_vazio)[(_CTRL, "4")]
     assert (fornecedor, status, valor) == ("FARMASA", svc.STATUS_CONCORRENTE, 200.0)
     assert r["erros"] == []
+
+
+# ── Mensagem do fim da varredura (ajuste pedido pelo Luiz em 05/12/2026) ────
+# "esses não foram consultados de verdade" vale para erro de busca; o par lido
+# só em parte ganha texto próprio na mensagem e nas duas telas.
+
+def _mensagem(**resultado):
+    from app.routers import pncp as router_pncp
+    return router_pncp._mensagem_final({"resultado": {"ok": True, **resultado}})
+
+
+def test_mensagem_so_com_erro_de_busca_fica_igual():
+    assert _mensagem(erros=["a", "b"]) == (
+        "Concluída com 2 alvo(s) com erro de busca "
+        "— esses não foram consultados de verdade.")
+
+
+def test_mensagem_com_alvo_lido_so_em_parte():
+    msg = _mensagem(erros=[], incompletos=["x"])
+    assert "1 alvo(s) lido(s) só em parte" in msg
+    assert "o que já estava gravado" in msg
+    assert "não foram consultados" not in msg
+
+
+def test_mensagem_com_os_dois_casos():
+    assert _mensagem(erros=["a"], incompletos=["x", "y"]) == (
+        "Concluída com 1 alvo(s) com erro de busca — esses não foram consultados "
+        "de verdade; 2 alvo(s) lido(s) só em parte — o PNCP não respondeu para "
+        "algumas compras ou vencedores, e o que já estava gravado nesses foi mantido.")
+
+
+def test_rota_entrega_o_aviso_de_lido_so_em_parte(monkeypatch):
+    # Ligação: `_executar_varredura` usa `_mensagem_final` e repassa a lista
+    # `incompletos` no resultado que a tela lê pelo /varredura/status.
+    from types import SimpleNamespace
+
+    from app.routers import pncp as rota
+
+    class _Svc:
+        def alvos_por_pares(self, db, pares, limite=None):
+            return pd.DataFrame([{"cnpj_orgao": p["cnpj"], "principio_ativo": p["principio_ativo"]}
+                                 for p in pares])
+
+        def varrer(self, db, alvos, **kw):
+            return {"ok": True, "erros": [], "cancelado": False,
+                    "incompletos": ["RITUXIMABE @ 00394544000851: PNCP sem resposta"]}
+
+    monkeypatch.setattr(rota, "_svc", lambda: _Svc())
+    monkeypatch.setattr("app.deps.get_backend", lambda: SimpleNamespace(db=None))
+    monkeypatch.setattr(rota, "_estado", {"rodando": True, "mensagem": "", "erro": "",
+                                          "resultado": None, "cancelar": False})
+    req = rota.VarrerRequest(pares=[{"cnpj": "00394544000851", "principio_ativo": "RITUXIMABE"}])
+    rota._executar_varredura(req, None)
+    assert rota._estado["mensagem"] == (
+        "Concluída com 1 alvo(s) lido(s) só em parte — o PNCP não respondeu para "
+        "algumas compras ou vencedores, e o que já estava gravado nesses foi mantido.")
+    assert rota._estado["resultado"]["incompletos"] == [
+        "RITUXIMABE @ 00394544000851: PNCP sem resposta"]
+
+
+def test_mensagem_sem_pendencia():
+    assert _mensagem(erros=[], incompletos=[]) == "Concluída."
+
+
+def test_mensagem_de_falha_e_de_cancelamento_nao_mudam():
+    from app.routers import pncp as router_pncp
+    assert router_pncp._mensagem_final({"erro": "canário"}) == "Falhou: canário"
+    assert router_pncp._mensagem_final(
+        {"resultado": {"cancelado": True, "incompletos": ["x"]}}) == (
+        "Cancelada — o que já foi achado foi gravado.")
+
+
+@pytest.mark.parametrize("tela", ["components/PncpTab.jsx", "pages/ContratosPage.jsx"])
+def test_telas_mostram_alvo_lido_so_em_parte(tela):
+    from pathlib import Path
+    jsx = (Path(__file__).resolve().parents[1] / "web" / "frontend" / "src" / tela
+           ).read_text(encoding="utf-8")
+    assert "incompletos?.length > 0" in jsx
+    assert "lido(s) só em parte" in jsx

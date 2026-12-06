@@ -95,12 +95,32 @@ def test_rota_oportunidades_marca_incompleta_com_falha():
 
 
 def test_rota_pncp_nao_diz_concluida_quando_falhou(monkeypatch):
+    # 05/12/2026: o texto do fim saiu do `finally` para `_mensagem_final`.
+    # Antes este teste procurava o f-string no fonte; agora roda a rota com
+    # um serviço que falha e confere a mensagem que a tela recebe.
+    from types import SimpleNamespace
+
+    import pandas as pd
     from app.routers import pncp as rota
-    src = (RAIZ / "web" / "backend" / "app" / "routers" / "pncp.py").read_text(encoding="utf-8")
-    assert 'f"Falhou: {_estado[\'erro\']}"' in src
+
+    class _SvcQueFalha:
+        def alvos_por_pares(self, db, pares, limite=None):
+            return pd.DataFrame([{"cnpj_orgao": p["cnpj"], "principio_ativo": p["principio_ativo"]}
+                                 for p in pares])
+
+        def varrer(self, db, alvos, **kw):
+            raise RuntimeError("cliente PNCP indisponível")
+
+    monkeypatch.setattr(rota, "_svc", lambda: _SvcQueFalha())
+    monkeypatch.setattr("app.deps.get_backend", lambda: SimpleNamespace(db=None))
+    monkeypatch.setattr(rota, "_estado", {"rodando": True, "mensagem": "", "erro": "",
+                                          "resultado": None, "cancelar": False})
+    req = rota.VarrerRequest(pares=[{"cnpj": "00394544000851", "principio_ativo": "RITUXIMABE"}])
+    rota._executar_varredura(req, None)
+    assert rota._estado["mensagem"] == "Falhou: cliente PNCP indisponível"
+    assert rota._estado["rodando"] is False
     jsx = (RAIZ / "web" / "frontend" / "src" / "pages" / "ContratosPage.jsx").read_text(encoding="utf-8")
     assert "varredura.resultado && !varredura.erro" in jsx
-    assert rota is not None
 
 
 def test_varrer_oportunidades_conta_molecula_que_falhou(db_vazio, monkeypatch):

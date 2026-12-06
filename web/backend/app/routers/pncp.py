@@ -432,17 +432,33 @@ def _executar_varredura(req: VarrerRequest, ufs_permitidas, clientes_permitidos=
             _estado["rodando"] = False
             # 13/11/2026: era "Concluída." até quando a rodada falhou (canário,
             # cliente indisponível) ou alvos deram erro de busca.
-            res = _estado.get("resultado") or {}
-            n_erros = len(res.get("erros") or [])
-            if _estado.get("erro"):
-                _estado["mensagem"] = f"Falhou: {_estado['erro']}"
-            elif res.get("cancelado"):
-                _estado["mensagem"] = "Cancelada — o que já foi achado foi gravado."
-            elif n_erros:
-                _estado["mensagem"] = (f"Concluída com {n_erros} alvo(s) com erro de busca "
-                                       f"— esses não foram consultados de verdade.")
-            else:
-                _estado["mensagem"] = "Concluída."
+            _estado["mensagem"] = _mensagem_final(_estado)
+
+
+def _mensagem_final(estado: dict) -> str:
+    """Texto do fim da varredura.
+
+    05/12/2026 (pedido do Luiz): o par lido só em parte (`incompletos` — o
+    PNCP não respondeu para algumas compras ou vencedores e o que já estava
+    gravado foi mantido) ganhou texto próprio; antes caía em "esses não
+    foram consultados de verdade", que só vale para erro de busca.
+    """
+    res = estado.get("resultado") or {}
+    if estado.get("erro"):
+        return f"Falhou: {estado['erro']}"
+    if res.get("cancelado"):
+        return "Cancelada — o que já foi achado foi gravado."
+    partes = []
+    n_erros = len(res.get("erros") or [])
+    if n_erros:
+        partes.append(f"{n_erros} alvo(s) com erro de busca "
+                      f"— esses não foram consultados de verdade")
+    n_incompletos = len(res.get("incompletos") or [])
+    if n_incompletos:
+        partes.append(f"{n_incompletos} alvo(s) lido(s) só em parte — o PNCP não "
+                      f"respondeu para algumas compras ou vencedores, e o que já "
+                      f"estava gravado nesses foi mantido")
+    return "Concluída com " + "; ".join(partes) + "." if partes else "Concluída."
 
 
 @router.post("/varrer")

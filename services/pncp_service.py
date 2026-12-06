@@ -2864,7 +2864,7 @@ def varrer(
     lida (rede, 5xx, 403, 429...) não cai em nenhum dos dois — antes caía, e
     as linhas já gravadas da compra eram apagadas. Agora a compra vai para
     `nao_lidas`, as linhas dela ficam como estão, o par não ganha sentinela
-    SEM_REGISTRO e o par entra em `erros` (a tela avisa). Vencedor não lido
+    SEM_REGISTRO e o par entra em `incompletos` (a tela avisa). Vencedor não lido
     mantém o já gravado (`_persistir`).
 
     `somente_adicao` (revarredura em massa da Onda 2.6): a varredura só
@@ -2901,6 +2901,9 @@ def varrer(
     # PNCP não deixou ler nesta rodada (05/12/2026, item 9).
     nao_lidas: dict[tuple, set] = {}
     erros: list[str] = []
+    # Pares lidos só em parte (05/12/2026): não é erro de busca — o que não
+    # respondeu ficou como estava. Lista inteira, sem corte: a tela conta.
+    incompletos: list[str] = []
     total = len(alvos)
     # Cancelamento cooperativo: conferido entre alvos, nunca no meio de uma
     # requisição. O que já foi achado é gravado normalmente ao final.
@@ -3029,8 +3032,8 @@ def varrer(
                     partes.append(f"itens de {compras_nao_lidas} compra(s)")
                 if vencedores_nao_lidos:
                     partes.append(f"vencedor de {vencedores_nao_lidos} item(ns)")
-                erros.append(f"{pa} @ {cnpj}: PNCP sem resposta para "
-                             f"{' e '.join(partes)} — mantido o que já estava gravado")
+                incompletos.append(f"{pa} @ {cnpj}: PNCP sem resposta para "
+                                   f"{' e '.join(partes)} — mantido o que já estava gravado")
 
             if not achou:
                 alvos_sem_registro.append({
@@ -3103,6 +3106,7 @@ def varrer(
         "nossos": sum(1 for l in linhas if l["status"] == STATUS_NOSSO),
         "sem_registro": len(alvos_sem_registro),
         "erros": erros[:20],
+        "incompletos": incompletos,
         "cancelado": interrompido,
         # Métrica da T2.1: requisições de itens economizadas pelo cache.
         # `rede_imutaveis` (V3) conta só o que baixou da REDE para documento

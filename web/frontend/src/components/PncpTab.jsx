@@ -603,6 +603,13 @@ export default function PncpTab({ onCruzamentosAtualizados }) {
             {varredura.resultado.erros?.length > 0 && (
               <span className="block mt-1 text-amber-700">{varredura.resultado.erros.length} alvo(s) com erro.</span>
             )}
+            {/* 05/12/2026: lido só em parte não é erro de busca. */}
+            {varredura.resultado.incompletos?.length > 0 && (
+              <span className="block mt-1 text-amber-700">
+                {varredura.resultado.incompletos.length} alvo(s) lido(s) só em parte — o PNCP não
+                respondeu para algumas compras ou vencedores; o que já estava gravado foi mantido.
+              </span>
+            )}
           </div>
         )}
         {varredura && !varredura.rodando && varredura.erro && (
