@@ -63,6 +63,7 @@ try:
     from concurrent.futures import ThreadPoolExecutor
     from pncp_api import (  # type: ignore
         ITENS_PAGE_SIZE,
+        FalhaLeituraPNCP,
         MatchMode,
         OrgIdentifier,
         PNCPClient,
@@ -1534,6 +1535,16 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
 
     Retorna {posição_na_lista: [item, ...]}, onde cada item já traz o seu
     próprio fornecedor, quantidade e preço homologado.
+
+    CORRIGIDO em 05/12/2026 (item 9 dos riscos): o que o PNCP não deixou ler
+    vai marcado, em vez de virar vazio:
+      · itens da compra não lidos → `{pos: None}` (nos dois modos); a
+        varredura mantém as linhas já conhecidas da compra;
+      · vencedor não lido (ou não pedido: `incluir_vencedor=False`) → o
+        item leva `vencedor_nao_lido=1`; `_persistir` mantém o vencedor já
+        conhecido em vez de gravar fornecedor vazio por cima.
+    Antes, as duas falhas viravam "sem itens"/"sem vencedor" e apagavam o
+    que já estava conferido.
     """
     if not contratacoes:
         return {}
@@ -1557,8 +1568,14 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
         # Contrato e empenho têm um fornecedor só, no próprio detalhe —
         # não há lista de itens para percorrer.
         if categoria_do_item(c) in ("Contrato", "Empenho"):
-            detalhe = client.detalhar_contrato(cnpj, ano, seq) if incluir_vencedor else {}
-            return pos, [{
+            detalhe, nao_lido = {}, not incluir_vencedor
+            if incluir_vencedor:
+                try:
+                    detalhe = client.detalhar_contrato(cnpj, ano, seq, levantar=True)
+                except FalhaLeituraPNCP as e:
+                    logger.warning("Detalhe do contrato não lido (%s): %s", cnpj, e)
+                    nao_lido = True
+            registro = {
                 "numero_item": "", "descricao": "", "quantidade": 0.0,
                 "preco_estimado": 0.0,
                 "fornecedor": (detalhe or {}).get("nomeRazaoSocialFornecedor") or "",
@@ -1568,7 +1585,10 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                                          or (detalhe or {}).get("valorInicial")),
                 "contratacao_origem": (detalhe or {}).get("numeroControlePncpCompra") or "",
                 "abertura_proposta": "", "encerramento_proposta": "",
-            }]
+            }
+            if nao_lido:
+                registro["vencedor_nao_lido"] = 1
+            return pos, [registro]
 
         # T2.6.0b: passa o número de controle da contratação no contexto do
         # `listar_itens` — é o que preenche `pncp_itens_cache.numero_controle_pncp`
@@ -1600,7 +1620,13 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
             abertura = encerramento = ""
 
         try:
-            produtos = client.listar_itens(cnpj, ano, seq, contexto=contexto)
+            produtos = client.listar_itens(cnpj, ano, seq, contexto=contexto,
+                                           levantar=True)
+        except FalhaLeituraPNCP as e:
+            # 05/12/2026 (item 9): não li ≠ não tem itens. Sem lista, não
+            # dá para confirmar nem negar nada — a compra fica como estava.
+            logger.warning("Itens não lidos (%s %s/%s): %s", cnpj, ano, seq, e)
+            return pos, None
         except Exception:
             produtos = []
 
@@ -1632,12 +1658,13 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
         if not casados:
             # A conferência item a item é SEMPRE feita (o filtro `casados`
             # acima roda nos dois modos). A ÚNICA diferença que `estrito`
-            # decide é o destino da contratação cujos itens NÃO PUDERAM ser
-            # lidos (listar_itens devolveu []):
+            # decide é o destino da contratação cuja lista de itens veio
+            # VAZIA (o PNCP respondeu, mas sem itens — 204 ou lista vazia):
             #   · estrito (precisao="itens") → descarta (return pos, []);
             #   · amplo → mantém como registro solto, com STATUS_SEM_ITENS
             #     (`sem_itens=1` marca o registro; `_linha_cruzamento` o grava
             #     com STATUS_SEM_ITENS, que a tela separa de achado real).
+            # Lista que NÃO PÔDE ser lida já saiu acima como None (05/12/2026).
             if produtos:
                 return pos, []
             if estrito:
@@ -1654,18 +1681,23 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
         saida = []
         for p in casados:                      # TODOS os itens, sem corte
             venc = {}
+            vencedor_nao_lido = not incluir_vencedor
             if incluir_vencedor:
                 try:
                     resultados = client.listar_resultados_item(
-                        cnpj, ano, seq, p.get("numeroItem"))
+                        cnpj, ano, seq, p.get("numeroItem"), levantar=True)
                     if resultados:
                         venc = resultados[0]
+                except FalhaLeituraPNCP as e:
+                    logger.warning("Vencedor não lido (%s %s/%s item %s): %s",
+                                   cnpj, ano, seq, p.get("numeroItem"), e)
+                    vencedor_nao_lido = True
                 except Exception:
                     venc = {}
             # T4.2: a faixa da §2.5 ('nova'/'relacionada') quando o item veio
             # do matcher; 'atual' quando veio do estrito (ou sem matcher).
             faixa = faixas_25.get(id(p), "atual")
-            saida.append({
+            item = {
                 "abertura_proposta": abertura,
                 "encerramento_proposta": encerramento,
                 "numero_item": str(p.get("numeroItem") or ""),
@@ -1682,13 +1714,18 @@ def _detalhar_itens(client, contratacoes: list, keyword: str, incluir_vencedor: 
                 # "Em andamento"...) — decide SEM_VENCEDOR em `status_do_item`.
                 "situacao_item": str(p.get("situacaoCompraItemNome") or "").strip(),
                 "_faixa": faixa or "atual",
-            })
+            }
+            if vencedor_nao_lido:
+                item["vencedor_nao_lido"] = 1
+            saida.append(item)
         return pos, saida
 
     resultado: dict = {}
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
         for pos, itens in pool.map(_tarefa, list(enumerate(contratacoes))):
-            if itens:
+            if itens is None:
+                resultado[pos] = None      # itens não lidos (05/12/2026)
+            elif itens:
                 resultado[pos] = itens
     return resultado
 
@@ -2116,7 +2153,18 @@ def _provedor_itens(db, cliente, contador: _ContadorCacheItens | None = None) ->
             # Imutável com itens "[]" gravado: cai para a rede (não confia).
             # Suspeita: cai para a rede (T2.5.2).
 
-        itens, truncado = cliente._listar_itens_http_com_flag(cnpj, ano, seq)
+        # 05/12/2026 (item 9 dos riscos): a falha de rede sobe como
+        # FalhaLeituraPNCP em vez de virar [] — a varredura dos Cruzamentos
+        # (que pede `levantar=True`) separa "não li" de "não tem"; os outros
+        # chamadores seguem recebendo [] pelo `listar_itens`. Falha não vai
+        # para o cache; a requisição continua contada como antes.
+        try:
+            itens, truncado = cliente._listar_itens_http_com_flag(
+                cnpj, ano, seq, levantar=True)
+        except FalhaLeituraPNCP:
+            if contador:
+                contador.registrar_rede(imutavel=imutavel, n_itens=0, no_teto=False)
+            raise
         if contador:
             # T2.5.3: alimenta o canário de completude — a lista no teto do
             # tamanho pedido é a assinatura de truncamento.
@@ -2318,8 +2366,11 @@ def recoletar_itens_truncados(
                 logger.warning("Recoleta: chave malformada %s", chave)
                 continue
             try:
+                # `levantar=True` (05/12/2026): sem ele, a falha de rede
+                # voltava [] e era gravada por cima da lista (tirando a marca
+                # de suspeita) e contada como recoletada.
                 itens, truncado = cliente._listar_itens_http_com_flag(
-                    cnpj, ano, seq)
+                    cnpj, ano, seq, levantar=True)
                 if truncado:
                     logger.warning(
                         "Recoleta: %s AINDA truncada no teto (%s itens).",
@@ -2621,7 +2672,7 @@ def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
     # Só conta como "contrato novo" o que foi publicado depois do nosso marco.
     # Sem marco (nenhum contrato nosso nesse par), todo achado é mercado atual.
     posterior = 1 if (not referencia or (publicacao and publicacao > referencia)) else 0
-    return {
+    linha = {
         "data_referencia": referencia,
         "vigencia_nossa": str(alvo.get("vigencia_max") or "")[:10],
         "posterior": posterior,
@@ -2677,6 +2728,11 @@ def _linha_cruzamento(alvo: dict, reg: dict, item: dict,
         "fim_vigencia": _data_iso(reg.get("Fim Vigência")),
         "link": str(reg.get("Link PNCP") or ""),
     }
+    # 05/12/2026 (item 9): a marca segue até o `_persistir`, que mantém o
+    # vencedor já gravado em vez do vazio desta linha.
+    if item.get("vencedor_nao_lido"):
+        linha["vencedor_nao_lido"] = 1
+    return linha
 
 
 #: Rota do portal por tipo de documento da API.
@@ -2797,12 +2853,19 @@ def varrer(
     de produtos de cada resultado e exige o princípio ativo na descrição nos
     dois modos (a busca indexa os itens, então um edital de objeto genérico —
     "aquisição emergencial de medicamentos" — só é confirmado olhando a
-    lista). O que `precisao` decide é só o destino da contratação cujos itens
-    NÃO PUDERAM ser lidos (listar_itens devolve []):
+    lista). O que `precisao` decide é só o destino da contratação cuja lista
+    de itens veio VAZIA (o PNCP respondeu, sem itens):
 
         'amplo'  mantém a contratação como registro solto, com
                  STATUS_SEM_ITENS — a tela o separa de achado real.
         'itens'  descarta a contratação (return pos, []).
+
+    CORRIGIDO em 05/12/2026 (item 9 dos riscos): a lista que NÃO PÔDE ser
+    lida (rede, 5xx, 403, 429...) não cai em nenhum dos dois — antes caía, e
+    as linhas já gravadas da compra eram apagadas. Agora a compra vai para
+    `nao_lidas`, as linhas dela ficam como estão, o par não ganha sentinela
+    SEM_REGISTRO e o par entra em `erros` (a tela avisa). Vencedor não lido
+    mantém o já gravado (`_persistir`).
 
     `somente_adicao` (revarredura em massa da Onda 2.6): a varredura só
     ACRESCENTA — o DELETE por par e a sentinela SEM_REGISTRO ficam
@@ -2834,6 +2897,9 @@ def varrer(
     nossas_raizes = raizes_nossas(db)
     linhas: list[dict] = []
     alvos_sem_registro: list[dict] = []
+    # {(cnpj, princípio): {numero_controle}} — compras cuja lista de itens o
+    # PNCP não deixou ler nesta rodada (05/12/2026, item 9).
+    nao_lidas: dict[tuple, set] = {}
     erros: list[str] = []
     total = len(alvos)
     # Cancelamento cooperativo: conferido entre alvos, nunca no meio de uma
@@ -2926,7 +2992,19 @@ def varrer(
                 continue
 
             achou = False
+            compras_nao_lidas = vencedores_nao_lidos = 0
             for pos, bruto in enumerate(brutos):
+                if pos in detalhes and detalhes[pos] is None:
+                    # 05/12/2026 (item 9): lista de itens não lida. Não é "sem
+                    # itens" nem "nada encontrado": as linhas já gravadas da
+                    # compra ficam (`nao_lidas` → `_persistir`) e o par não
+                    # ganha a sentinela SEM_REGISTRO.
+                    controle = str(PNCPClient.parse_item(bruto).get("Nº Controle PNCP") or "")
+                    if controle:
+                        nao_lidas.setdefault((cnpj, pa), set()).add(controle)
+                    compras_nao_lidas += 1
+                    achou = True
+                    continue
                 itens_det = detalhes.get(pos)
                 if not itens_det:
                     continue
@@ -2942,6 +3020,17 @@ def varrer(
                     linhas.append(_linha_cruzamento(alvo.to_dict(), reg, det, nossos,
                                                     nossas_raizes))
                     achou = True
+                    if incluir_vencedor and det.get("vencedor_nao_lido"):
+                        vencedores_nao_lidos += 1
+
+            if compras_nao_lidas or vencedores_nao_lidos:
+                partes = []
+                if compras_nao_lidas:
+                    partes.append(f"itens de {compras_nao_lidas} compra(s)")
+                if vencedores_nao_lidos:
+                    partes.append(f"vencedor de {vencedores_nao_lidos} item(ns)")
+                erros.append(f"{pa} @ {cnpj}: PNCP sem resposta para "
+                             f"{' e '.join(partes)} — mantido o que já estava gravado")
 
             if not achou:
                 alvos_sem_registro.append({
@@ -2963,7 +3052,7 @@ def varrer(
         expansoes = []
 
     persistencia = _persistir(db, linhas, alvos_sem_registro, dias=dias,
-                              somente_adicao=somente_adicao)
+                              somente_adicao=somente_adicao, nao_lidas=nao_lidas)
     # O número de ACHADOS com concorrente e o número de LINHAS que pintam
     # VERMELHO na tela são coisas diferentes, e a tela dizia os dois lado a
     # lado sem avisar (relatado pelo Luiz em 11/09/2026: "diz que tem 294 com
@@ -3028,8 +3117,48 @@ def varrer(
     }
 
 
+#: Campos do vencedor que a linha com `vencedor_nao_lido` mantém do que já
+#: estava gravado, com o valor que vale quando a coluna está NULL
+#: (05/12/2026, item 9 dos riscos).
+_CAMPOS_VENCEDOR = (("fornecedor", "''"), ("cnpj_fornecedor", "''"),
+                    ("qtd_homologada", "0"), ("preco_homologado", "0"),
+                    ("valor_homologado", "0"), ("contratacao_origem", "''"))
+
+
+def _manter_vencedor_gravado(db, cur, linhas: list[dict]) -> None:
+    """Na linha cujo vencedor o PNCP não deixou ler (ou não foi pedido),
+    devolve o vencedor que já estava gravado e refaz o status com ele e com
+    o prazo e a situação do item, que acabaram de ser lidos. Sem linha
+    gravada, a linha fica como veio.
+
+    ADICIONADO em 05/12/2026 (item 9 dos riscos): antes o upsert gravava
+    fornecedor vazio por cima do vencedor conferido. A linha é atualizada no
+    lugar, para as contagens da varredura (feitas depois) baterem com o que
+    foi gravado.
+    """
+    pendentes = [l for l in linhas if l.get("vencedor_nao_lido")]
+    if not pendentes:
+        return
+    tokens, raizes = tokens_nossos(db), raizes_nossas(db)
+    colunas = ", ".join(f"COALESCE({c},{vazio})" for c, vazio in _CAMPOS_VENCEDOR)
+    for l in pendentes:
+        cur.execute(
+            f"SELECT {colunas} FROM pncp_cruzamentos WHERE cnpj_orgao=? "
+            "AND principio_ativo=? AND numero_controle=? AND COALESCE(numero_item,'')=?",
+            (l["cnpj_orgao"], l["principio_ativo"], l["numero_controle"],
+             l["numero_item"]))
+        gravado = cur.fetchone()
+        if not gravado:
+            continue
+        l.update(zip((c for c, _ in _CAMPOS_VENCEDOR), gravado))
+        l["status"] = status_do_item(l.get("encerramento_proposta"), l["fornecedor"],
+                                     l["cnpj_fornecedor"], l.get("situacao_item"),
+                                     tokens, raizes)
+
+
 def _persistir(db, linhas: list[dict], sem_registro: list[dict],
-               dias: int = 365, somente_adicao: bool = False) -> dict:
+               dias: int = 365, somente_adicao: bool = False,
+               nao_lidas: dict[tuple, set] | None = None) -> dict:
     """Grava os achados preservando o histórico.
 
     T2.6.0b: cada linha de achado carrega `numero_controle_pncp` (a ponte
@@ -3062,7 +3191,14 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
       · o que aparece num alvo JÁ VARRIDO antes entra com `visto = 0` — é a
         novidade que o monitor reporta;
       · na primeira varredura de um alvo tudo entra com `visto = 1`, senão a
-        linha de base viraria centenas de alertas falsos.
+        linha de base viraria centenas de alertas falsos;
+      · CORRIGIDO em 05/12/2026 (item 9 dos riscos): `nao_lidas`
+        ({(cnpj, princípio): {numero_controle}}) são as compras cuja lista de
+        itens o PNCP não deixou ler nesta rodada — as linhas delas ficam
+        como estão, porque não voltar não prova nada; e a linha com
+        `vencedor_nao_lido` mantém o vencedor já gravado
+        (`_manter_vencedor_gravado`). Antes, a falha apagava as linhas da
+        compra e gravava fornecedor vazio por cima do vencedor conferido.
 
     Devolve {gravados, novidades}.
     """
@@ -3131,6 +3267,8 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
             )
             conhecidos[(cnpj, pa)] = {(r[0], r[1]): r[2] for r in cur.fetchall()}
 
+        _manter_vencedor_gravado(db, cur, linhas)
+
         atuais: dict[tuple, set] = {k: set() for k in alvos}
         for l in linhas:
             atuais[(l["cnpj_orgao"], l["principio_ativo"])].add(
@@ -3149,6 +3287,7 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
         mantidos: dict[tuple, int] = {}
         for k, vistos_antes in conhecidos.items():
             atuais_k = atuais.get(k, set())
+            nao_lidas_k = (nao_lidas or {}).get(k, set())
             for (nc, ni), data_pub in vistos_antes.items():
                 if (nc, ni) in atuais_k:
                     continue
@@ -3167,6 +3306,11 @@ def _persistir(db, linhas: list[dict], sem_registro: list[dict],
                             "AND numero_controle=? AND COALESCE(numero_item,'')=?",
                             (k[0], k[1], nc, ni),
                         )
+                    continue
+                # 05/12/2026 (item 9): a lista de itens desta compra não pôde
+                # ser lida nesta rodada — não voltar não prova nada.
+                if nc in nao_lidas_k:
+                    mantidos[k] = mantidos.get(k, 0) + 1
                     continue
                 # `somente_adicao` (revarredura em massa): o DELETE por par
                 # fica desligado — o que não voltou permanece como está.

@@ -466,6 +466,21 @@ class BuscaIncompleta(requests.RequestException):
             f"(nada foi considerado 'sem registro'): {resumo}")
 
 
+class FalhaLeituraPNCP(requests.RequestException):
+    """O PNCP não respondeu de forma válida à leitura dos itens de uma compra,
+    do resultado de um item ou do detalhe de um contrato (rede, timeout, 5xx,
+    403, 429, 404, JSON ilegível, página do meio sem resposta).
+
+    ADICIONADO em 05/12/2026 (item 9 dos riscos): `listar_itens`,
+    `listar_resultados_item` e `detalhar_contrato` devolviam vazio tanto na
+    falha quanto na resposta válida vazia (204), e a varredura dos
+    Cruzamentos gravava "sem itens"/"sem vencedor" por cima do que já
+    estava conferido. Só quem pede `levantar=True` recebe esta exceção; sem
+    o parâmetro, a falha continua virando vazio, como antes. Subclasse de
+    RequestException pelo mesmo motivo da `BuscaIncompleta`.
+    """
+
+
 class ProgressReporter:
     """Coleta progresso das threads e o entrega apenas na thread principal.
 
@@ -1071,7 +1086,8 @@ class PNCPClient:
     # ── Itens (produtos) da contratação ──────────────────────────────────
 
     def listar_itens(self, cnpj: str, ano: Any, sequencial: Any,
-                     contexto: dict | None = None) -> list[dict]:
+                     contexto: dict | None = None,
+                     levantar: bool = False) -> list[dict]:
         """Itens (produtos) de uma contratação. Devolve [] em qualquer falha.
 
         É este endpoint que revela o que de fato está sendo comprado: a busca
@@ -1081,12 +1097,25 @@ class PNCPClient:
         passa para ele; o cliente continua sem banco, só chama um callable.
         `contexto` é o item da busca quando disponível — o provider usa para
         a política de TTL (encerramento de proposta).
+
+        `levantar=True` (05/12/2026, item 9 dos riscos): a falha vira
+        `FalhaLeituraPNCP` em vez de [] — inclusive erro do provider (ex.:
+        banco travado ao ler o cache). Aí [] só quer dizer "o PNCP respondeu
+        que não há itens".
         """
         if self._itens_provider is not None:
             try:
                 return self._itens_provider(cnpj, ano, sequencial, contexto) or []
-            except Exception:
-                return []
+            except Exception as e:
+                if not levantar:
+                    return []
+                if isinstance(e, FalhaLeituraPNCP):
+                    raise
+                raise FalhaLeituraPNCP(
+                    f"Itens de {cnpj}/{ano}/{sequencial}: {e}") from e
+        if levantar:
+            return self._listar_itens_http_com_flag(
+                cnpj, ano, sequencial, levantar=True)[0]
         return self._listar_itens_http(cnpj, ano, sequencial)
 
     def _listar_itens_http(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
@@ -1107,24 +1136,37 @@ class PNCPClient:
     def _listar_itens_http_com_flag(
         self, cnpj: str, ano: Any, sequencial: Any,
         tamanho: int = ITENS_PAGE_SIZE, max_paginas: int = ITENS_MAX_PAGINAS,
+        levantar: bool = False,
     ) -> tuple[list[dict], bool]:
         """`_listar_itens_http` com a flag de truncamento (T2.5.1).
 
         Devolve `(itens, truncado)` — `truncado=True` quando a coleção bateu
         no teto de páginas (nunca parada silenciosa). É o que o provider de
         cache precisa para marcar `suspeita_truncagem` (T2.5.2).
+
+        `levantar=True` (05/12/2026, item 9 dos riscos): página sem resposta
+        válida (rede, timeout, 5xx, 403, 429, 404, JSON ilegível) levanta
+        `FalhaLeituraPNCP`, na 1ª página e também no meio da coleção — lista
+        parcial não é a lista da compra. Continuam valendo como resposta o
+        200, o 204 e o 400 de página além do fim (nota 10).
         """
         cnpj_limpo = only_digits(cnpj)
         if len(cnpj_limpo) != 14 or ano in (None, "") or sequencial in (None, ""):
             return [], False
         url = f"{self.PNCP_BASE}/orgaos/{cnpj_limpo}/compras/{ano}/{sequencial}/itens"
+        # Páginas sem resposta válida. `coletar_paginado` trata a página que
+        # falhou como página vazia (fim da coleção), então a falha só fica
+        # visível se for anotada aqui (05/12/2026).
+        sem_resposta: list[int] = []
 
         def _pagina(pagina: int, tamanho_p: int) -> tuple[list[dict], int]:
+            status = None
             try:
                 resp = self.session.get(
                     url, params={"pagina": pagina, "tamanhoPagina": tamanho_p},
                     timeout=self.timeout,
                 )
+                status = resp.status_code
                 if resp.status_code == 204:
                     # CORRIGIDO em 13/11/2026: 204 = "sem conteúdo", resposta
                     # VÁLIDA do PNCP (não é falha de rede). A API respondeu,
@@ -1143,13 +1185,24 @@ class PNCPClient:
             except (requests.RequestException, ValueError):
                 self._registrar_falha()
                 corpo = None
+            except Exception:
+                # Erro inesperado: `coletar_paginado` o engole na 1ª página.
+                sem_resposta.append(pagina)
+                raise
             if corpo is None:
+                # 400 depois da 1ª página é o fim da coleção, não falha.
+                if not (status == 400 and pagina > 1):
+                    sem_resposta.append(pagina)
                 return [], -1
             if isinstance(corpo, dict):
                 return corpo.get("data") or [], -1
             return corpo or [], -1
 
-        return coletar_paginado(_pagina, url, tamanho, max_paginas)
+        itens, truncado = coletar_paginado(_pagina, url, tamanho, max_paginas)
+        if levantar and sem_resposta:
+            raise FalhaLeituraPNCP(
+                f"Itens de {url}: página {sem_resposta[0]} sem resposta válida do PNCP")
+        return itens, truncado
 
     def listar_atas(self, cnpj: str, ano: Any, sequencial: Any) -> list[dict]:
         """Atas de Registro de Preço vinculadas a uma compra. [] em qualquer falha.
@@ -1271,11 +1324,17 @@ class PNCPClient:
     # ── Fornecedor vencedor e preço homologado ───────────────────────────
 
     def listar_resultados_item(
-        self, cnpj: str, ano: Any, sequencial: Any, numero_item: Any
+        self, cnpj: str, ano: Any, sequencial: Any, numero_item: Any,
+        levantar: bool = False,
     ) -> list[dict]:
         """Resultado(s) de um item: quem venceu e por quanto.
 
         É o mesmo bloco "RESULTADO(S)" que o portal mostra ao detalhar um item.
+
+        `levantar=True` (05/12/2026, item 9 dos riscos): sem resposta válida
+        (rede, timeout, 5xx, 403, 429, 404, JSON ilegível) levanta
+        `FalhaLeituraPNCP` em vez de []. O 204 (item sem resultado
+        publicado) continua sendo [].
         """
         cnpj_limpo = only_digits(cnpj)
         if len(cnpj_limpo) != 14 or not all([ano, sequencial, numero_item]):
@@ -1294,10 +1353,18 @@ class PNCPClient:
                     self._registrar_falha()
                 else:
                     self._registrar_sucesso()
+                if levantar and resp.status_code != 204:
+                    raise FalhaLeituraPNCP(
+                        f"Resultado do item {numero_item} ({url}): HTTP {resp.status_code}")
                 return []
             corpo = resp.json()
-        except (requests.RequestException, ValueError):
+        except FalhaLeituraPNCP:
+            raise
+        except (requests.RequestException, ValueError) as e:
             self._registrar_falha()
+            if levantar:
+                raise FalhaLeituraPNCP(
+                    f"Resultado do item {numero_item} ({url}): {e}") from e
             return []
         # CORRIGIDO em 13/11/2026: sucesso aqui não zerava o contador — falhas
         # esparsas se somavam ao longo da molécula como se fossem seguidas.
@@ -1308,8 +1375,13 @@ class PNCPClient:
             return corpo.get("data") or []
         return []
 
-    def detalhar_contrato(self, cnpj: str, ano: Any, sequencial: Any) -> dict:
-        """Detalhe de um contrato/empenho: fornecedor, valor e vigência."""
+    def detalhar_contrato(self, cnpj: str, ano: Any, sequencial: Any,
+                          levantar: bool = False) -> dict:
+        """Detalhe de um contrato/empenho: fornecedor, valor e vigência.
+
+        `levantar=True` (05/12/2026, item 9 dos riscos): sem resposta válida
+        (só vale 200 com objeto) levanta `FalhaLeituraPNCP` em vez de {}.
+        """
         cnpj_limpo = only_digits(cnpj)
         if len(cnpj_limpo) != 14 or not ano or not sequencial:
             return {}
@@ -1317,11 +1389,22 @@ class PNCPClient:
         try:
             resp = self.session.get(url, timeout=self.timeout)
             if resp.status_code != 200:
+                if levantar:
+                    raise FalhaLeituraPNCP(
+                        f"Detalhe do contrato ({url}): HTTP {resp.status_code}")
                 return {}
             corpo = resp.json()
-        except (requests.RequestException, ValueError):
+        except FalhaLeituraPNCP:
+            raise
+        except (requests.RequestException, ValueError) as e:
+            if levantar:
+                raise FalhaLeituraPNCP(f"Detalhe do contrato ({url}): {e}") from e
             return {}
-        return corpo if isinstance(corpo, dict) else {}
+        if not isinstance(corpo, dict):
+            if levantar:
+                raise FalhaLeituraPNCP(f"Detalhe do contrato ({url}): resposta sem objeto")
+            return {}
+        return corpo
 
     def detalhar_compra(self, cnpj: str, ano: Any, sequencial: Any) -> dict:
         """Detalhe de uma compra/edital: órgão, unidade, modalidade, datas.
