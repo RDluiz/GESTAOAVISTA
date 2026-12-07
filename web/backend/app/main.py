@@ -1,6 +1,7 @@
 """
 GESTÃO A VISTA Web API — FastAPI
-Inicie com: uvicorn app.main:app --reload --port 8000
+Inicie com: uvicorn app.main:app --port 8000
+(só em 127.0.0.1, sem --reload; desenvolvimento: web/start_dev.bat)
 """
 import os
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ from app.middleware_aviso_escopo import AvisoEscopoMiddleware
 from app.limiter import limiter
 from app.flags import modulo_ativo as MODULO
 from app.routers import auth, contratos, relatorio, vendas, importar, cmm, reservas, clientes_unificados, ajustes, titulos, auditoria, config, meta, pncp, reme, oportunidades, prospeccao, erros, capag, badges, kpi, mercado, moleculas, regras
+from app.erro_seguro import erro_interno
 
 
 class SecurityHeadersMiddleware:
@@ -276,8 +278,7 @@ if MODULO("moleculas"):
     app.include_router(moleculas.router)
 
 
-@app.get("/api/health")
-async def health():
+async def _saude_completa():
     """Health check da API.
 
     Antes retornava `{"status": "ok"}` fixo — respondia "ok" mesmo com o banco
@@ -314,12 +315,35 @@ async def health():
         info["db"] = "ok"
     except Exception as e:
         info["status"] = "degraded"
-        info["db"] = f"erro: {e}"
+        info["db"] = erro_interno(e, "health")
 
     info["backup"] = _status_backup()
     if info["backup"]["status"] != "ok":
         info["status"] = "degraded"
     return info
+
+
+@app.get("/api/health")
+async def health(request: Request):
+    """Health check: anônimo recebe só {"status"}; o resto, só admin.
+
+    07/12/2026 (Fase 3, item 8): a rota é pública (os .bat esperam o 200 para
+    saber que a API subiu) e devolvia contagens, tamanho do banco, versão e
+    situação do backup a qualquer um. Agora isso só com token de admin.
+    """
+    info = await _saude_completa()
+    if _admin_no_cabecalho(request):
+        return info
+    return {"status": info["status"]}
+
+
+def _admin_no_cabecalho(request: Request) -> bool:
+    from app.deps import usuario_do_token
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        return False
+    user = usuario_do_token(auth[7:].strip())
+    return bool(user) and user.get("role") == "admin" and not user.get("deve_trocar_senha")
 
 
 def _status_backup() -> dict:
@@ -334,7 +358,7 @@ def _status_backup() -> dict:
     try:
         dados = _json.loads(caminho.read_text(encoding="utf-8"))
     except Exception as e:
-        return {"status": "erro", "mensagem": f"status.json ilegível: {e}"}
+        return {"status": "erro", "mensagem": "status.json ilegível. " + erro_interno(e, "status.json do backup")}
 
     ultimo_sucesso = dados.get("ultimo_sucesso")
     if not ultimo_sucesso:

@@ -35,7 +35,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.deps import get_backend, get_current_user, get_user_ufs, require_admin
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 
 logger = logging.getLogger("oncoprod.mercado")
 
@@ -247,7 +247,7 @@ def _recalcular_plano(backend, cnpj: str, ano: int) -> None:
     except Exception as e:  # noqa: BLE001
         logger.exception("Recálculo do plano %s/%s falhou", cnpj, ano)
         with _RECALC_LOCK:
-            _RECALC[chave] = {"rodando": False, "pendente": False, "erro": str(e)[:300],
+            _RECALC[chave] = {"rodando": False, "pendente": False, "erro": erro_interno(e)[:300],
                               "fim": datetime.now().isoformat(timespec="seconds")}
     finally:
         trava_rotina.liberar(backend.db, "reconstruir_cobertura_plano")

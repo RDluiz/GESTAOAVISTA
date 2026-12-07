@@ -304,39 +304,11 @@ class DatabaseManager:
     def _backup_antes_de_migrar(self, rotulo: str) -> Path:
         """Zip do banco em Backups/, ao lado dele: backup_antes_<rotulo>_<data>.zip.
 
-        Mesma cópia do backup diário (API de backup do SQLite + integrity_check),
-        com nome provisório até o fim. Levanta exceção se não der — quem chama
-        não migra sem ele. Para o dados.db de ~1 GB leva perto de 1 minuto.
+        A cópia mora em `backup_auto.backup_antes_de_migrar` desde 07/12/2026
+        (Fase 3): o web_users.db usa a mesma. Levanta exceção se não der.
         """
-        import zipfile
-        from datetime import datetime
-
-        from backup_auto import backup_sqlite_consistente
-
-        origem = Path(self.db_path)
-        pasta = origem.parent / "Backups"
-        pasta.mkdir(exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        final = pasta / f"backup_antes_{rotulo}_{stamp}.zip"
-        sufixo = f"{stamp}_{os.getpid()}"
-        parcial = pasta / f"backup_antes_{rotulo}_{sufixo}.zip.parcial"
-        tmp = pasta / f"tmp_antes_{rotulo}_{sufixo}_{origem.name}"
-        log = logging.getLogger(__name__)
-        log.info(f"Backup antes da migração ({rotulo}): copiando {origem}...")
-        try:
-            if not backup_sqlite_consistente(origem, tmp):
-                raise RuntimeError("a cópia do banco não passou no integrity_check")
-            with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.write(tmp, arcname=origem.name)
-            parcial.replace(final)
-        finally:
-            for resto in (tmp, Path(f"{tmp}-wal"), Path(f"{tmp}-shm"), parcial):
-                try:
-                    resto.unlink(missing_ok=True)
-                except OSError:
-                    pass
-        log.info(f"Backup antes da migração ({rotulo}): {final}")
-        return final
+        from backup_auto import backup_antes_de_migrar
+        return backup_antes_de_migrar(Path(self.db_path), rotulo)
 
     @staticmethod
     def _candidatos_info_extra(conn) -> dict:

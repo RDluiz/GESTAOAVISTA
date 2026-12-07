@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
                       require_admin, require_admin_ou_supervisor)
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_consultor_clientes
 
 
@@ -43,7 +43,7 @@ def mapa_responsabilidade(
         return {"total": len(mapa), "mapa": mapa}
     except Exception as e:
         logger.exception("Erro em mapa_responsabilidade")
-        return {"total": 0, "mapa": {}, "erro": str(e)}
+        return {"total": 0, "mapa": {}, "erro": erro_interno(e)}
 
 
 @router.get("/itens")
@@ -71,7 +71,7 @@ def listar_itens(
         return {"total": len(df), "itens": df.fillna("").to_dict(orient="records")}
     except Exception as e:
         logger.exception("Erro em listar_itens")
-        return {"total": 0, "itens": [], "erro": str(e)}
+        return {"total": 0, "itens": [], "erro": erro_interno(e)}
 
 
 @router.get("/resumo")
@@ -114,7 +114,7 @@ def resumo_reme(
         }
     except Exception as e:
         logger.exception("Erro em resumo_reme")
-        return {"erro": str(e), "itens": 0, "moleculas": 0, "por_faixa": {}}
+        return {"erro": erro_interno(e), "itens": 0, "moleculas": 0, "por_faixa": {}}
 
 
 @router.post("/importar")
@@ -181,7 +181,7 @@ def listar_vigilancia(
         return {"orgaos": orgaos, "consultas_estimadas": len(pares)}
     except Exception as e:
         logger.exception("Erro em listar_vigilancia")
-        return {"orgaos": [], "consultas_estimadas": 0, "erro": str(e)}
+        return {"orgaos": [], "consultas_estimadas": 0, "erro": erro_interno(e)}
 
 
 @router.post("/vigilancia")
@@ -243,7 +243,7 @@ def listar_pca(
         return {"total": len(df), "itens": df.fillna("").to_dict(orient="records")}
     except Exception as e:
         logger.exception("Erro em listar_pca")
-        return {"total": 0, "itens": [], "erro": str(e)}
+        return {"total": 0, "itens": [], "erro": erro_interno(e)}
 
 
 class ImportarPcaRequest(BaseModel):
@@ -297,7 +297,7 @@ def importar_pca(
                 apenas_de_interesse=req.apenas_de_interesse)
             total += r.get("itens", 0)
         except Exception as e:
-            erros.append(f"{a['cnpj']}: {e}")
+            erros.append(f"{a['cnpj']}: {erro_interno(e)}")
 
     return {"ok": True, "orgaos": len(alvos), "itens": total, "erros": erros[:10]}
 
@@ -315,4 +315,4 @@ def alvos_vigilancia(
         return {"total": len(pares), "pares": pares[:5000]}
     except Exception as e:
         logger.exception("Erro em alvos_vigilancia")
-        return {"total": 0, "pares": [], "erro": str(e)}
+        return {"total": 0, "pares": [], "erro": erro_interno(e)}

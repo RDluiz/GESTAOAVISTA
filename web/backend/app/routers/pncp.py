@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
                       require_admin, require_admin_ou_supervisor)
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_consultor_clientes
 from services.fuso import converter_campos, converter_colunas
 from services.esfera_orgao import ler_parametro as _ler_esferas
@@ -116,7 +116,7 @@ def resumo_pncp(current_user: dict = Depends(get_current_user), backend=Depends(
             "ultima_varredura")
     except Exception as e:
         logger.exception("Erro em resumo_pncp")
-        return {"erro": str(e), "concorrente": 0, "nosso": 0, "indefinido": 0,
+        return {"erro": erro_interno(e), "concorrente": 0, "nosso": 0, "indefinido": 0,
                 "sem_registro": 0, "sem_itens": 0, "alvos_monitorados": 0,
                 "ultima_varredura": "", "disponivel": False}
 
@@ -135,7 +135,7 @@ def flags_pncp(current_user: dict = Depends(get_current_user), backend=Depends(g
         return Response(content=corpo, media_type="application/json")
     except Exception as e:
         logger.exception("Erro em flags_pncp")
-        return {"flags": {}, "erro": str(e)}
+        return {"flags": {}, "erro": erro_interno(e)}
 
 
 @router.get("/flags/detalhe")
@@ -149,7 +149,7 @@ def flag_detalhe_pncp(chave: str = Query(..., min_length=3, max_length=600),
                                       clientes_permitidos=_clientes(current_user))
     except Exception as e:
         logger.exception("Erro em flag_detalhe_pncp")
-        return {"itens": [], "historico": [], "historico_total": 0, "erro": str(e)}
+        return {"itens": [], "historico": [], "historico_total": 0, "erro": erro_interno(e)}
 
 
 @router.get("/alvos")
@@ -187,7 +187,7 @@ def listar_alvos(
         return {"total": len(df), "alvos": df.fillna("").to_dict(orient="records")}
     except Exception as e:
         logger.exception("Erro em listar_alvos")
-        return {"erro": str(e), "total": 0, "alvos": []}
+        return {"erro": erro_interno(e), "total": 0, "alvos": []}
 
 
 @router.get("/cruzamentos")
@@ -229,7 +229,7 @@ def listar_cruzamentos(
                 "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro em listar_cruzamentos")
-        return {"erro": str(e), "total": 0, "cruzamentos": []}
+        return {"erro": erro_interno(e), "total": 0, "cruzamentos": []}
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -431,7 +431,7 @@ def _executar_varredura(req: VarrerRequest, ufs_permitidas, clientes_permitidos=
     except Exception as e:
         logger.exception("Varredura PNCP falhou")
         with _lock:
-            _estado["erro"] = str(e)
+            _estado["erro"] = erro_interno(e)
     finally:
         with _lock:
             _estado["rodando"] = False
@@ -562,7 +562,7 @@ def contar_novidades(
                                                  _clientes(current_user))}
     except Exception as e:
         logger.exception("Erro em contar_novidades")
-        return {"total": 0, "erro": str(e)}
+        return {"total": 0, "erro": erro_interno(e)}
 
 
 @router.get("/novidades")
@@ -592,7 +592,7 @@ def listar_novidades(
                 "contagem_esfera": cont}
     except Exception as e:
         logger.exception("Erro em listar_novidades")
-        return {"erro": str(e), "total": 0, "novidades": []}
+        return {"erro": erro_interno(e), "total": 0, "novidades": []}
 
 
 class MarcarLidasRequest(BaseModel):
@@ -632,7 +632,7 @@ def monitor_orgaos(
             "ultima_varredura")}
     except Exception as e:
         logger.exception("Erro em monitor_orgaos")
-        return {"orgaos": [], "erro": str(e)}
+        return {"orgaos": [], "erro": erro_interno(e)}
 
 
 @router.get("/dados")
@@ -646,7 +646,7 @@ def contar_dados(
         return converter_campos(_svc().contar_dados(backend.db), "ultima_varredura")
     except Exception as e:
         logger.exception("Erro em contar_dados")
-        return {"erro": str(e), "cruzamentos": 0, "alvos": 0, "uasg": 0, "ultima_varredura": ""}
+        return {"erro": erro_interno(e), "cruzamentos": 0, "alvos": 0, "uasg": 0, "ultima_varredura": ""}
 
 
 @router.delete("/cruzamentos")

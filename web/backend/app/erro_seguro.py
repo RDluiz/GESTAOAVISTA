@@ -10,27 +10,39 @@ ou nome de driver/biblioteca, informação que não precisa ir para quem
 está do outro lado do HTTP. A regra list_users aqui: LOGAR o erro
 completo no servidor (para depuração), devolver ao cliente uma versão
 mais curta e sem caminho de arquivo local.
+
+07/12/2026 (Fase 3): o texto da exceção não sai mais do servidor, nem
+encurtado: o cliente recebe "Erro interno (id xxxxxxxx)" e o log
+(logs/sistema_AAAAMMDD.log) guarda o detalhe com o mesmo id.
 """
 import logging
-import re
+import secrets
 
 _logger = logging.getLogger("oncoprod.erros_api")
 
-# Caminho estilo Windows (C:\Users\...) ou Unix (/home/...), para tirar do
-# texto que volta ao cliente — mantém o resto da mensagem (que costuma ser
-# operacionalmente útil, tipo "arquivo inválido" ou "coluna ausente").
-_RE_CAMINHO = re.compile(r"[A-Za-z]:\\[^\s,;'\"]+|/(?:home|Users|mnt|sessions)/[^\s,;'\"]+")
+
+def erro_interno(e: BaseException, onde: str = "") -> str:
+    """Mensagem genérica com um id para o usuário; o detalhe vai só para o log.
+
+    07/12/2026 (Fase 3, item 8): 39 rotas devolviam {"erro": str(e)} e outras
+    devolviam o texto da exceção só sem o caminho (mensagem_erro_segura). Texto de
+    exceção leva caminho, SQL, nome de tabela e de biblioteca; com acesso pela
+    internet (túnel), ele não sai mais do servidor. O log leva o MESMO id, para
+    achar o detalhe a partir do que o usuário viu na tela.
+    """
+    eid = secrets.token_hex(4)
+    try:
+        _logger.error("[erro %s] %s%s: %s", eid, f"{onde}: " if onde else "",
+                      type(e).__name__, e, exc_info=e)
+    except Exception:
+        pass
+    return f"Erro interno (id {eid}). O detalhe ficou no log do servidor."
 
 
 def mensagem_erro_segura(e: Exception, limite: int = 300) -> str:
-    """Loga a exceção completa e devolve uma versão curta, sem caminho de
-    arquivo local, para usar em `HTTPException(detail=...)`."""
-    try:
-        _logger.exception("Erro tratado e devolvido ao cliente (versão resumida no detail)")
-    except Exception:
-        pass
-    texto = str(e)
-    texto = _RE_CAMINHO.sub("[caminho]", texto)
-    if len(texto) > limite:
-        texto = texto[:limite].rstrip() + "…"
-    return texto
+    """Mantida pelo nome (56 chamadas nas rotas, todas em `except Exception` → 500).
+
+    Desde 07/12/2026 (Fase 3) devolve a mensagem genérica com id de
+    `erro_interno`; antes devolvia o texto da exceção sem o caminho do arquivo.
+    """
+    return erro_interno(e)

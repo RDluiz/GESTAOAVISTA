@@ -8,6 +8,7 @@ from app.filtros import aplicar_filtro_consultor
 from app.chips import calcular_chips_consultores
 from app.utils.normalize import norm, norm_series, cols_norm, col_by_name as _col_by_name_util
 from services.utils import parse_series_datetime_robust
+from app.erro_seguro import erro_interno
 
 logger = logging.getLogger("oncoprod.contratos")
 
@@ -323,7 +324,7 @@ def listar_contratos(
         df = _carregar_contratos(user_ufs)
     except Exception as e:
         logger.exception("Falha em listar contratos")
-        return {"erro": str(e), "total": 0, "contratos": []}
+        return {"erro": erro_interno(e), "total": 0, "contratos": []}
 
     if df is None or df.empty:
         return {"total": 0, "contratos": []}
@@ -446,7 +447,7 @@ def resumo_financeiro(
         df = _carregar_contratos(user_ufs)
     except Exception as e:
         logger.exception("Falha em resumo financeiro")
-        return {"erro": str(e)}
+        return {"erro": erro_interno(e)}
 
     if df is None or df.empty:
         return {}
@@ -462,7 +463,7 @@ def resumo_financeiro(
         return backend.calcular_resumo_financeiro(df)
     except Exception as e:
         logger.exception("Falha em resumo financeiro")
-        return {"erro": str(e)}
+        return {"erro": erro_interno(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -575,7 +576,7 @@ def vendas_do_contrato(
         return {"total": 0, "vendas": []}
     except Exception as e:
         logger.exception("Falha em vendas do contrato")
-        return {"erro": str(e), "total": 0, "vendas": []}
+        return {"erro": erro_interno(e), "total": 0, "vendas": []}
 
 
 # ---------------------------------------------------------------------------
@@ -634,4 +635,4 @@ def saldo_por_produto(
         return {"dados": df.to_dict(orient="records")}
     except Exception as e:
         logger.exception("Erro em saldo_produto")
-        return {"erro": str(e), "dados": []}
+        return {"erro": erro_interno(e), "dados": []}

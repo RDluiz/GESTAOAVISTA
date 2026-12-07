@@ -47,6 +47,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
                       require_admin_ou_supervisor)
+from app.erro_seguro import erro_interno
 from pydantic import BaseModel
 
 from services import kpi_ligacao as L
@@ -145,7 +146,7 @@ def kpi_importar_outlook(somente_hoje: bool = Query(False),
             fila.put(("erro", str(e)))
         except Exception as e:
             logger.exception("KPI: importação pelo Outlook falhou")
-            fila.put(("erro", f"Erro inesperado: {e}"))
+            fila.put(("erro", erro_interno(e)))
         finally:
             fila.put(("fim", ""))
 

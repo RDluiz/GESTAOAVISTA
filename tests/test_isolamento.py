@@ -361,7 +361,11 @@ def test_change_password_limpa_flag(tmp_path):
         role TEXT NOT NULL DEFAULT 'consultor', setor TEXT DEFAULT NULL,
         ativo INTEGER NOT NULL DEFAULT 1,
         created_at TEXT DEFAULT (datetime('now')),
-        deve_trocar_senha INTEGER NOT NULL DEFAULT 0)""")
+        deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
+        senha_versao INTEGER NOT NULL DEFAULT 0)""")
+    # 07/12/2026 (Fase 3, item 8): o esquema ganhou senha_versao, que a troca
+    # de senha incrementa (derruba os tokens antigos). Em produção a coluna
+    # vem do init_user_db no boot; esta tabela montada à mão precisa dela.
     conn.execute(
         "INSERT INTO users (username, email, hashed_password, role, setor, deve_trocar_senha) "
         "VALUES (?,?,?,?,?,1)",

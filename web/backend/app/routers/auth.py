@@ -2,7 +2,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from app.limiter import limiter  # instância ÚNICA (ver app/limiter.py)
-from app.security import verify_password, create_access_token
+import time
+
+from app.config import SESSAO_MAX_HORAS
+from app.security import verify_password, token_da_sessao
 from app.models.user import (
     get_user_by_username, list_users, create_user, change_password,
     validar_papel_setor, get_user_by_id, contar_admins_ativos, update_user,
@@ -24,7 +27,7 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
             detail="Usuário ou senha inválidos",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    token = create_access_token({"sub": user["username"]})
+    token = token_da_sessao(user)
     return Token(
         access_token=token,
         username=user["username"],
@@ -45,7 +48,22 @@ def refresh_token(current_user: dict = Depends(get_current_user)):
     realmente parado além da validade do token continua sendo deslogado
     normalmente.
     """
-    token = create_access_token({"sub": current_user["username"]})
+    # 07/12/2026 (Fase 3): token de teste (scripts/token_teste.py) vale até
+    # 15 min; renovado, viraria um token comum de 60 min.
+    if current_user["_sessao"].get("teste"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Token de teste não se renova: gere outro (até 15 min).")
+    # 07/12/2026 (Fase 3, item 8): teto absoluto. A renovação mantinha a
+    # sessão viva para sempre enquanto houvesse atividade; agora, depois de
+    # SESSAO_MAX_HORAS desde o login, ela é recusada e a tela pede login.
+    login_em = current_user["_sessao"]["login_em"]
+    if time.time() - login_em > SESSAO_MAX_HORAS * 3600:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessão expirada: faça login de novo.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    token = token_da_sessao(current_user, login_em=login_em)
     return Token(
         access_token=token,
         username=current_user["username"],
@@ -205,4 +223,7 @@ def change_password_endpoint(
     )
     if not result["ok"]:
         raise HTTPException(status_code=400, detail=result["error"])
+    # 07/12/2026 (Fase 3, item 8): a troca incrementa senha_versao e derruba o
+    # token atual; o novo vai na resposta (o front guarda em api/auth.js).
+    result["access_token"] = token_da_sessao(get_user_by_username(current_user["username"]))
     return result

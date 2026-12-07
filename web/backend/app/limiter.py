@@ -42,4 +42,31 @@ def _storage_uri() -> str:
 # usuários juntos. Suba o uvicorn com
 #   --proxy-headers --forwarded-allow-ips=127.0.0.1
 # para o IP real chegar aqui (ver docs/PLANO_ESCALA_100.md).
-limiter = Limiter(key_func=get_remote_address, storage_uri=_storage_uri())
+# 07/12/2026 (Fase 3, item 8): pelo Cloudflare Tunnel ou pelo Tailscale, toda
+# conexão chega de 127.0.0.1 e o limite de login valeria para todos juntos.
+# O IP real vem do cabeçalho do túnel, aceito SÓ quando a conexão é local:
+# de qualquer outro IP o cabeçalho pode ser forjado e é ignorado.
+# CF-Connecting-IP (a borda da Cloudflare sobrescreve) vem antes; do
+# X-Forwarded-For vale o ÚLTIMO item, o que o túnel local acrescentou
+# (os da esquerda vêm do cliente). O uvicorn 0.40 já faz a parte do
+# X-Forwarded-For sozinho (--proxy-headers é o padrão e confia em 127.0.0.1):
+# a conexão chega aqui com o IP real. Esta função cobre o CF-Connecting-IP
+# sem X-Forwarded-For e quem rodar o app sem o uvicorn.
+PROXIES_CONFIAVEIS = frozenset({"127.0.0.1"})
+
+
+def ip_do_cliente(request) -> str:
+    import ipaddress
+    ip = get_remote_address(request)
+    if ip in PROXIES_CONFIAVEIS:
+        xff = request.headers.get("x-forwarded-for", "")
+        for candidato in (request.headers.get("cf-connecting-ip", ""),
+                          xff.split(",")[-1] if xff else ""):
+            try:
+                return str(ipaddress.ip_address(candidato.strip()))
+            except ValueError:
+                continue
+    return ip
+
+
+limiter = Limiter(key_func=ip_do_cliente, storage_uri=_storage_uri())

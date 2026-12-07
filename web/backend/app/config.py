@@ -33,6 +33,9 @@ if not SECRET_KEY:
     )
 ALGORITHM: str = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))  # 1 hora (antes era 8h)
+# 07/12/2026 (Fase 3, item 8): teto absoluto da sessão. A renovação do token
+# (/api/auth/refresh) é recusada depois de SESSAO_MAX_HORAS desde o login.
+SESSAO_MAX_HORAS: float = float(os.environ.get("SESSAO_MAX_HORAS", "12"))
 
 # Banco de dados dos usuários web (separado do dados.db do desktop)
 # Relativo vale a partir da pasta do sistema (29/10/2026), nunca do cwd.

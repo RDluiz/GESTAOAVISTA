@@ -94,10 +94,16 @@ def test_rota_oportunidades_marca_incompleta_com_falha():
     assert "varredura.resultado && !varredura.erro" in jsx
 
 
-def test_rota_pncp_nao_diz_concluida_quando_falhou(monkeypatch):
+def test_rota_pncp_nao_diz_concluida_quando_falhou(monkeypatch, caplog):
     # 05/12/2026: o texto do fim saiu do `finally` para `_mensagem_final`.
     # Antes este teste procurava o f-string no fonte; agora roda a rota com
     # um serviço que falha e confere a mensagem que a tela recebe.
+    # 07/12/2026 (Fase 3, item 7): MUDOU DE PROPÓSITO. A tela recebia o texto
+    # cru da exceção ("Falhou: cliente PNCP indisponível"); agora recebe a
+    # mensagem genérica com um id, e o texto da exceção vai só para o log, com
+    # o mesmo id. O que o teste protege continua: falha não vira "concluída".
+    import logging
+    import re
     from types import SimpleNamespace
 
     import pandas as pd
@@ -116,8 +122,14 @@ def test_rota_pncp_nao_diz_concluida_quando_falhou(monkeypatch):
     monkeypatch.setattr(rota, "_estado", {"rodando": True, "mensagem": "", "erro": "",
                                           "resultado": None, "cancelar": False})
     req = rota.VarrerRequest(pares=[{"cnpj": "00394544000851", "principio_ativo": "RITUXIMABE"}])
-    rota._executar_varredura(req, None)
-    assert rota._estado["mensagem"] == "Falhou: cliente PNCP indisponível"
+    with caplog.at_level(logging.ERROR, logger="oncoprod.erros_api"):
+        rota._executar_varredura(req, None)
+    msg = rota._estado["mensagem"]
+    m = re.fullmatch(r"Falhou: Erro interno \(id ([0-9a-f]{8})\)\. O detalhe ficou no log do servidor\.", msg)
+    assert m, msg
+    assert "indisponível" not in msg
+    assert any(f"[erro {m.group(1)}]" in r.getMessage() and "cliente PNCP indisponível" in r.getMessage()
+               for r in caplog.records)
     assert rota._estado["rodando"] is False
     jsx = (RAIZ / "web" / "frontend" / "src" / "pages" / "ContratosPage.jsx").read_text(encoding="utf-8")
     assert "varredura.resultado && !varredura.erro" in jsx

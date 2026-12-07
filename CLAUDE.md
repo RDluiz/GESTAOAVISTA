@@ -40,7 +40,7 @@ cd web/frontend && npm run dev            # http://localhost:5174, proxy /api ->
 cd web/frontend && npm run build          # gera dist/, servido na porta 8000 quando SERVIR_TELAS=1
 ```
 
-Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `cd web/backend && python -c "from app.security import create_access_token; print(create_access_token({'sub': 'admin'}))"` — use direto na chamada, sem gravar em lugar nenhum.
+Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `TOKEN=$(python scripts/token_teste.py admin)` (da raiz; pede o nome do usuário como confirmação, vale no máximo 15 min, não se renova e só sai na tela) — use direto na chamada, nunca em arquivo; `--invalidar` derruba antes da hora (junto com a sessão do navegador desse usuário). Regras no topo do script. Desde 07/12/2026 o token leva a versão da senha: o antigo `create_access_token({'sub': ...})` é recusado.
 
 Atalhos em `web/`: `start_web.bat` (dev), `iniciar_rapido.bat` (uso diário: compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`.
 

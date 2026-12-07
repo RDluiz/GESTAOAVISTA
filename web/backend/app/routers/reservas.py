@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 import pandas as pd
 
 from app.deps import get_current_user, require_admin, get_backend, get_user_ufs
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
 from app.chips import calcular_chips_consultores
@@ -801,7 +801,7 @@ def importar_outlook(
                 set_import_date(backend, "reservas_ultima_importacao")
                 msg_queue.put(("ok", f"Importação concluída: {total} reservas no banco."))
         except Exception as e:
-            msg_queue.put(("erro", f"Erro inesperado: {e}"))
+            msg_queue.put(("erro", erro_interno(e)))
         finally:
             msg_queue.put(("fim", ""))
 
@@ -840,4 +840,4 @@ def outlook_disponivel(
     except ImportError:
         return {"disponivel": False, "mensagem": "win32com não instalado (Linux/Mac ou sem Outlook)."}
     except Exception as e:
-        return {"disponivel": False, "mensagem": str(e)}
+        return {"disponivel": False, "mensagem": erro_interno(e)}

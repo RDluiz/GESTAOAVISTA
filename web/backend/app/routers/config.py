@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional, List
 from app.deps import get_current_user, require_admin, get_backend, get_user_setor
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.config import BASE_DIR, WEB_DB_PATH
 
 router = APIRouter(prefix="/api/config", tags=["config"])
@@ -547,13 +547,13 @@ def renomear_consultor(
                 web_conn.rollback()
                 logger.warning(f"Erro ao atualizar web_users.db: {e}")
                 estatisticas["usuarios_web_atualizados"] = 0
-                estatisticas["usuarios_web_erro"] = str(e)
+                estatisticas["usuarios_web_erro"] = erro_interno(e)
             finally:
                 web_conn.close()
         except Exception as e:
             logger.warning(f"Erro ao conectar em web_users.db: {e}")
             estatisticas["usuarios_web_atualizados"] = 0
-            estatisticas["usuarios_web_erro"] = str(e)
+            estatisticas["usuarios_web_erro"] = erro_interno(e)
 
         # 5. Atualizar config.json — trocar a chave
         ufs = consultores.pop(antigo)

@@ -1,11 +1,19 @@
 @echo off
-title GESTAO A VISTA - Rede Local
+title GESTAO A VISTA - Local (so este computador)
 cd /d "%~dp0"
+
+REM 07/12/2026 (Fase 3, item 8): API e Vite escutam SO em 127.0.0.1 e sem
+REM --reload. Antes era --host 0.0.0.0 (toda a rede). Os consultores acessam
+REM de fora pelo Cloudflare Tunnel + Access ou pelo Tailscale (tailscale serve),
+REM que encaminham para 127.0.0.1 - NUNCA por porta aberta no roteador.
+REM O --reload so vem pelo start_dev.bat (parametro dev), que NAO e para producao.
+set "RELOAD="
+if /i "%~1"=="dev" set "RELOAD=--reload"
 color 0A
 
 echo.
 echo  =============================================
-echo     GESTAO A VISTA - Iniciando (Rede Local)
+echo     GESTAO A VISTA - Iniciando (so este computador)
 echo  =============================================
 echo.
 
@@ -22,13 +30,6 @@ echo    - Python: OK
 where node >nul 2>&1
 if errorlevel 1 goto sem_node
 echo    - Node.js: OK
-
-REM ============================================
-REM  Descobrir IP da rede local (primeiro IPv4)
-REM ============================================
-set "LAN_IP="
-for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do call :setip "%%a"
-if not defined LAN_IP set "LAN_IP=localhost"
 
 REM ============================================
 REM  [2/4] Dependencias do Backend
@@ -68,11 +69,11 @@ echo   [4/4] Iniciando servicos...
 echo  =============================================
 echo.
 
-REM --- Backend (porta 8000, toda a rede) ---
-python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')" >nul 2>&1
+REM --- Backend (porta 8000, so neste computador) ---
+python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" >nul 2>&1
 if not errorlevel 1 goto backend_ok
 echo  [INICIANDO] Backend...
-start "GESTAO-BACKEND" cmd /k "cd /d "%~dp0backend" && title GESTAO BACKEND && echo Backend em http://localhost:8000 && python -m uvicorn app.main:app --reload --port 8000 --host 0.0.0.0"
+start "GESTAO-BACKEND" cmd /k "cd /d "%~dp0backend" && title GESTAO BACKEND && echo Backend em http://localhost:8000 && python -m uvicorn app.main:app %RELOAD% --port 8000 --host 127.0.0.1"
 echo  [AGUARDANDO] Backend iniciar (6 segundos)...
 ping -n 7 127.0.0.1 >nul
 goto frontend_start
@@ -80,11 +81,11 @@ goto frontend_start
 echo  [OK] Backend ja esta rodando em http://localhost:8000
 
 :frontend_start
-REM --- Frontend (porta 5174, toda a rede) ---
-python -c "import urllib.request; urllib.request.urlopen('http://localhost:5174')" >nul 2>&1
+REM --- Frontend (porta 5174, so neste computador) ---
+python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5174')" >nul 2>&1
 if not errorlevel 1 goto frontend_ok
 echo  [INICIANDO] Frontend...
-start "GESTAO-FRONTEND" cmd /k "cd /d "%~dp0frontend" && title GESTAO FRONTEND && npm run dev -- --host"
+start "GESTAO-FRONTEND" cmd /k "cd /d "%~dp0frontend" && title GESTAO FRONTEND && npm run dev -- --host 127.0.0.1"
 echo  [AGUARDANDO] Frontend iniciar (12 segundos)...
 ping -n 13 127.0.0.1 >nul
 goto resumo
@@ -97,17 +98,16 @@ REM ============================================
 :resumo
 echo.
 echo  =============================================
-echo   SISTEMA INICIADO (somente rede local)
+echo   SISTEMA INICIADO (so neste computador)
 echo.
 echo   NESTE COMPUTADOR:
 echo    - Frontend: http://localhost:5174
 echo    - Backend:  http://localhost:8000
 echo.
-echo   OUTROS APARELHOS NA MESMA REDE (Wi-Fi/cabo):
-echo    - Frontend: http://%LAN_IP%:5174
-echo.
-echo   DICA: se outro aparelho nao abrir, libere as portas
-echo   5174 e 8000 no Firewall do Windows (rede Privada).
+echo   ACESSO DE FORA DESTE COMPUTADOR: so pelo Cloudflare
+echo   Tunnel + Access ou pelo Tailscale (tailscale serve).
+echo   Nunca abra porta no roteador nem libere 5174/8000
+echo   no Firewall do Windows.
 echo.
 echo   LOGIN: use seu usuario e senha cadastrados. Se voce
 echo   nunca logou, veja o console do backend no 1o boot: se
@@ -116,6 +116,9 @@ echo   aleatoria impressa uma unica vez ali.
 echo  =============================================
 echo.
 
+REM O navegador abre em localhost, nao em 127.0.0.1: a origem da pagina muda
+REM o CORS (CORS_ORIGINS libera http://localhost:5174; o ReservasPage.jsx chama
+REM http://localhost:8000 direto) e o token e as preferencias salvos no navegador.
 start http://localhost:5174
 
 echo.
@@ -123,15 +126,6 @@ echo  Pressione qualquer tecla para fechar esta janela...
 echo  (Backend e Frontend continuam abertos em segundo plano)
 echo.
 pause
-goto :eof
-
-REM ============================================
-REM  Sub-rotina: guarda o primeiro IPv4 encontrado
-REM ============================================
-:setip
-if defined LAN_IP goto :eof
-set "LAN_IP=%~1"
-set "LAN_IP=%LAN_IP: =%"
 goto :eof
 
 REM ============================================

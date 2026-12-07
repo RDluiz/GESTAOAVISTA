@@ -17,7 +17,7 @@ from typing import List, Optional
 from app.deps import (get_current_user, get_backend, get_user_ufs, get_user_setor,
                       aplicar_filtro_setor, aplicar_filtro_consultor,
                       require_admin_ou_supervisor, escopo_usuario)
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_mapa_consultores, get_consultor_clientes
 from app.filtros import aplicar_filtro_consultor as aplicar_filtro_consultor_uf
 from app.routers.meta import set_import_date
@@ -386,7 +386,7 @@ def importar_outlook(
                 set_import_date(backend, "titulos_ultima_importacao_outlook")
                 msg_queue.put(("ok", resultado))
         except Exception as e:
-            msg_queue.put(("erro", f"Erro inesperado: {e}"))
+            msg_queue.put(("erro", erro_interno(e)))
         finally:
             msg_queue.put(("fim", ""))
 
@@ -534,7 +534,7 @@ def listar_inadimplencia(
         }
     except Exception as e:
         logger.exception("Erro em listar_inadimplencia")
-        return {"erro": str(e), "total": 0, "dados": [], "totais": {}, "meses_perda": {}}
+        return {"erro": erro_interno(e), "total": 0, "dados": [], "totais": {}, "meses_perda": {}}
 
 
 # ---------------------------------------------------------------------------
@@ -592,7 +592,7 @@ def painel_risco(
         return {"total": len(df), "dados": df.to_dict(orient="records"), "resumo": resumo}
     except Exception as e:
         logger.exception("Erro no painel de risco")
-        return {"erro": str(e), "total": 0, "dados": [], "resumo": {}}
+        return {"erro": erro_interno(e), "total": 0, "dados": [], "resumo": {}}
 
 
 # ---------------------------------------------------------------------------
@@ -654,7 +654,7 @@ def clientes_risco(
         return {"clientes": clientes, "total": len(clientes)}
     except Exception as e:
         logger.exception("Erro em clientes_risco")
-        return {"erro": str(e), "clientes": [], "total": 0}
+        return {"erro": erro_interno(e), "clientes": [], "total": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +669,7 @@ def listar_meses_inad(
         return {"valores": backend.listar_meses_inadimplencia()}
     except Exception as e:
         logger.exception("Falha em meses de inadimplencia")
-        return {"erro": str(e), "valores": []}
+        return {"erro": erro_interno(e), "valores": []}
 
 
 # ---------------------------------------------------------------------------
@@ -684,7 +684,7 @@ def listar_vencimentos_inad(
         return {"valores": backend.listar_vencimentos_inadimplencia()}
     except Exception as e:
         logger.exception("Falha em vencimentos de inadimplencia")
-        return {"erro": str(e), "valores": []}
+        return {"erro": erro_interno(e), "valores": []}
 
 
 # ---------------------------------------------------------------------------
@@ -709,7 +709,7 @@ def listar_consultores_inad(
         return {"valores": valores}
     except Exception as e:
         logger.exception("Falha em consultores de inadimplencia")
-        return {"erro": str(e), "valores": []}
+        return {"erro": erro_interno(e), "valores": []}
 
 
 # ---------------------------------------------------------------------------
@@ -878,7 +878,7 @@ def notificacao_extrajudicial_gerar(
     except ImportError as e:
         raise HTTPException(
             status_code=500,
-            detail=f"Dependência ausente para gerar o .docx (python-docx/num2words): {e}",
+            detail="Dependência ausente para gerar o .docx (python-docx/num2words). " + erro_interno(e),
         )
 
     valor_total = sum(float(t.valor or 0) for t in body.titulos)
@@ -1061,4 +1061,4 @@ def outlook_disponivel(current_user: dict = Depends(get_current_user)):
     except ImportError:
         return {"disponivel": False, "mensagem": "win32com não instalado."}
     except Exception as e:
-        return {"disponivel": False, "mensagem": str(e)}
+        return {"disponivel": False, "mensagem": erro_interno(e)}

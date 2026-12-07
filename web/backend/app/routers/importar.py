@@ -309,7 +309,7 @@ async def importar_vendas(
             "As vendas NÃO foram gravadas no banco, e a data da última importação "
             "não mudou. Tente de novo em alguns minutos; se repetir, avise o administrador."))
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=mensagem_erro_segura(e))
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         logger.exception("Erro ao importar vendas")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))

@@ -27,6 +27,8 @@ aberto.
 """
 import argparse
 import json
+import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -123,6 +125,44 @@ def backup_sqlite_consistente(origem: Path, destino: Path) -> bool:
         dst.close()
         src.close()
 
+
+
+# Cópia de um banco antes de mudar o esquema dele — saiu do database.py em
+# 07/12/2026 (Fase 3) para o web_users.db usar a mesma (senha_versao).
+def backup_antes_de_migrar(origem: Path, rotulo: str) -> Path:
+    """Zip do banco em Backups/, ao lado dele: backup_antes_<rotulo>_<data>.zip.
+
+    Mesma cópia do backup diário (API de backup do SQLite + integrity_check),
+    com nome provisório até o fim. Levanta exceção se não der — quem chama
+    não migra sem ele. Para o dados.db de ~1 GB leva perto de 1 minuto.
+    """
+    import zipfile
+    from datetime import datetime
+
+    origem = Path(origem)
+    pasta = origem.parent / "Backups"
+    pasta.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    final = pasta / f"backup_antes_{rotulo}_{stamp}.zip"
+    sufixo = f"{stamp}_{os.getpid()}"
+    parcial = pasta / f"backup_antes_{rotulo}_{sufixo}.zip.parcial"
+    tmp = pasta / f"tmp_antes_{rotulo}_{sufixo}_{origem.name}"
+    log = logging.getLogger(__name__)
+    log.info(f"Backup antes da migração ({rotulo}): copiando {origem}...")
+    try:
+        if not backup_sqlite_consistente(origem, tmp):
+            raise RuntimeError("a cópia do banco não passou no integrity_check")
+        with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(tmp, arcname=origem.name)
+        parcial.replace(final)
+    finally:
+        for resto in (tmp, Path(f"{tmp}-wal"), Path(f"{tmp}-shm"), parcial):
+            try:
+                resto.unlink(missing_ok=True)
+            except OSError:
+                pass
+    log.info(f"Backup antes da migração ({rotulo}): {final}")
+    return final
 
 
 # Código-fonte no backup — ADICIONADO em 01/10/2026. O repositório não tem
@@ -372,8 +412,9 @@ def rodar(manter: int = MANTER_PADRAO):
     parcial = PASTA_BACKUP / f"backup_{sufixo}.zip.parcial"
 
     # O motivo de cada falha vai para o status.json, que o GET /api/health
-    # (público) mostra: só nome de arquivo, sem caminho nem texto de exceção —
-    # o detalhe completo fica em logs/backup.log.
+    # mostra (desde 07/12/2026 só ao admin; antes, a qualquer um): só nome de
+    # arquivo, sem caminho nem texto de exceção — o detalhe completo fica em
+    # logs/backup.log.
     falhas = []
     try:
         with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED) as zf:

@@ -18,5 +18,8 @@ export async function changePassword(currentPassword, newPassword) {
     current_password: currentPassword,
     new_password: newPassword,
   })
+  // 07/12/2026 (Fase 3, item 8): a troca derruba o token atual (senha_versao)
+  // e a resposta traz o novo.
+  if (data?.access_token) localStorage.setItem('oncoprod_token', data.access_token)
   return data
 }

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
                       require_admin_ou_supervisor)
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_consultor_clientes
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
@@ -254,7 +254,7 @@ def orgao_abertos(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except busca_por_orgao.BuscaPorOrgaoErro as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(status_code=502, detail=erro_interno(e))
     except Exception as e:
         logger.exception("Erro em orgao_abertos")
         raise HTTPException(status_code=500, detail=mensagem_erro_segura(e))
@@ -332,7 +332,7 @@ def _executar(req: VarrerRequest, ufs_permitidas):
     except Exception as e:
         logger.exception("Varredura de prospecção falhou")
         with _lock:
-            _estado["erro"] = str(e)
+            _estado["erro"] = erro_interno(e)
     finally:
         with _lock:
             _estado["rodando"] = False
@@ -480,7 +480,7 @@ def fontes(
                 "ufs": efetivas}
     except Exception as e:
         logger.exception("Erro em fontes")
-        return {"contagens": {}, "erro": str(e)}
+        return {"contagens": {}, "erro": erro_interno(e)}
 
 
 @router.get("/ufs")

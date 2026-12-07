@@ -65,7 +65,11 @@ function ChangePasswordModal({ onClose, onSucesso, obrigatorio = false }) {
       if (r.ok) {
         setMsg('Senha alterada com sucesso!')
         if (onSucesso) onSucesso()
-        setTimeout(onClose, 1500)
+        // 07/12/2026 (Fase 3): com a troca obrigatória pendente, a API
+        // respondia 403 às telas por trás do modal. Depois da troca a página
+        // recarrega e elas buscam os dados de novo, já com o token novo
+        // (guardado em api/auth.js).
+        setTimeout(obrigatorio ? () => window.location.reload() : onClose, 1500)
       } else {
         setError(r.error || 'Erro ao alterar senha')
       }

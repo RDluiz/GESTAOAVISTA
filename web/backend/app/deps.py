@@ -1,6 +1,6 @@
 """FastAPI dependencies — injeção de usuário atual e instância de serviços."""
 import logging
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from app.security import decode_token
 from app.models.user import get_user_by_username
@@ -39,21 +39,44 @@ def get_backend_unsafe():
         return None
 
 
-def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
-    credentials_exc = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Token inválido ou expirado",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    payload = decode_token(token)
-    if not payload:
-        raise credentials_exc
-    username: str = payload.get("sub")
-    if not username:
-        raise credentials_exc
-    user = get_user_by_username(username)
+# Rotas que quem ainda deve trocar a senha pode chamar (Fase 3, item 8).
+ROTAS_COM_TROCA_PENDENTE = frozenset({"/api/auth/change-password", "/api/auth/me",
+                                      "/api/auth/logout"})
+
+
+def usuario_do_token(token: str | None) -> dict | None:
+    """Usuário ativo dono de um token válido, ou None (nunca levanta exceção).
+
+    07/12/2026 (Fase 3, item 8): o token precisa trazer `sv` igual à
+    `senha_versao` atual (trocar ou redefinir a senha derruba os tokens
+    antigos) e `login_em` (início da sessão, para o teto da renovação). Token
+    emitido antes disso não traz os dois e é recusado: todos logam de novo
+    uma vez, e tokens de teste antigos morrem junto."""
+    payload = decode_token(token) if token else None
+    if not payload or not payload.get("sub"):
+        return None
+    sv, login_em = payload.get("sv"), payload.get("login_em")
+    if not isinstance(sv, int) or not isinstance(login_em, (int, float)):
+        return None
+    user = get_user_by_username(payload["sub"])
+    if not user or int(user.get("senha_versao") or 0) != sv:
+        return None
+    user["_sessao"] = {"login_em": int(login_em), "teste": bool(payload.get("teste"))}
+    return user
+
+
+def get_current_user(request: Request, token: str = Depends(oauth2_scheme)) -> dict:
+    user = usuario_do_token(token)
     if not user:
-        raise credentials_exc
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token inválido ou expirado",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    # 07/12/2026 (Fase 3, item 8): antes só a tela abria o aviso de troca
+    # obrigatória; a API atendia tudo. Agora o servidor barra.
+    if user.get("deve_trocar_senha") and request.url.path not in ROTAS_COM_TROCA_PENDENTE:
+        raise HTTPException(status_code=403, detail="Troque a sua senha para continuar.")
     return user
 
 

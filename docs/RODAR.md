@@ -18,10 +18,13 @@ npm run dev
 
 Acesse **http://localhost:5174** e faça login.
 
-> Para testar a API sem a UI (curl), gere um token com o MESMO mecanismo do
-> login — **sem imprimir o token em lugar nenhum** (use na mesma chamada):
-> `cd web/backend && python -c "from app.security import create_access_token; print(create_access_token({'sub': '<usuario>'}))"`
-> e passe `Authorization: Bearer <token>`. O token expira em ~60 min.
+> Para testar a API sem a UI (curl), gere um token de teste — **sem gravar o
+> token em lugar nenhum** (use na mesma chamada):
+> `TOKEN=$(python scripts/token_teste.py <usuario>)` (da raiz; digite o nome do
+> usuário para confirmar) e passe `Authorization: Bearer $TOKEN`. Vale no máximo
+> 15 min e não se renova; `--invalidar` derruba antes da hora. Desde 07/12/2026
+> o token leva a versão da senha, e o antigo `create_access_token({'sub': ...})`
+> é recusado.
 > **Usuários de teste:** `admin` (vê tudo) ou um consultor do mapa
 > (ex.: `ALYNE` → só SP) para exercer o isolamento por UF.
 

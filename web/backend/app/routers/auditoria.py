@@ -10,6 +10,7 @@ from typing import Optional
 from fastapi.responses import StreamingResponse
 
 from app.deps import get_current_user, get_backend, require_admin_ou_supervisor, escopo_usuario
+from app.erro_seguro import erro_interno
 
 router = APIRouter(prefix="/api/auditoria", tags=["auditoria"])
 logger = logging.getLogger("oncoprod.auditoria")
@@ -26,7 +27,7 @@ def outlook_disponivel(current_user: dict = Depends(get_current_user)):
     except ImportError:
         return {"disponivel": False, "mensagem": "win32com não instalado."}
     except Exception as e:
-        return {"disponivel": False, "mensagem": str(e)}
+        return {"disponivel": False, "mensagem": erro_interno(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +91,7 @@ def executar_auditoria(
                 msg_queue.put(("ok", {"total": total, "dados": resultado.to_dict(orient="records")}))
         except Exception as e:
             logger.exception("Erro na auditoria")
-            msg_queue.put(("erro", f"Erro inesperado: {e}"))
+            msg_queue.put(("erro", erro_interno(e)))
         finally:
             msg_queue.put(("fim", ""))
 

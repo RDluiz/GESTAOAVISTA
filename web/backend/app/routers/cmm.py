@@ -13,6 +13,7 @@ from app.filtros import aplicar_filtro_consultor
 from services.cmm_consumo import calcular_bases_cmm, resumos_por_cliente, norm_cliente
 from services.fuso import converter_colunas
 from database import chave_cnpj
+from app.erro_seguro import erro_interno
 
 router = APIRouter(prefix="/api/cmm", tags=["cmm"])
 logger = logging.getLogger("oncoprod.cmm")
@@ -314,7 +315,7 @@ def calcular_cmm(
         df = _get_cmm_base(backend, user_ufs)
     except Exception as e:
         logger.exception("Falha em carregar contratos do CMM")
-        return {"erro": f"Erro ao carregar contratos: {e}", "total": 0, "dados": []}
+        return {"erro": "Erro ao carregar contratos. " + erro_interno(e), "total": 0, "dados": []}
     if df is None or df.empty:
         with _cmm_base_lock:
             base = _cmm_base_cache["df"]
@@ -534,7 +535,7 @@ def crescimento_vendas(
         return {"total": len(df), "dados": df.to_dict(orient="records"), "agrupamento": agrupamento}
     except Exception as e:
         logger.exception("Erro em crescimento_vendas")
-        return {"erro": str(e), "total": 0, "dados": []}
+        return {"erro": erro_interno(e), "total": 0, "dados": []}
 
 
 @router.get("/por_mes")
@@ -621,7 +622,7 @@ def vendas_por_mes(
         }
     except Exception as e:
         logger.exception("Erro em vendas_por_mes")
-        return {"erro": str(e), "dados": [], "ufs": []}
+        return {"erro": erro_interno(e), "dados": [], "ufs": []}
 
 
 
@@ -1208,7 +1209,7 @@ def cmm_por_produto(
         records = _calcular_por_produto(df_contratos, df_vendas, backend, filtros)
     except Exception as e:
         logger.exception("Erro em cmm_por_produto")
-        return {"erro": str(e), "total": 0, "dados": []}
+        return {"erro": erro_interno(e), "total": 0, "dados": []}
 
     resultado = {"total": len(records), "dados": records, "modo": "por_produto"}
     with _pp_cache_lock:

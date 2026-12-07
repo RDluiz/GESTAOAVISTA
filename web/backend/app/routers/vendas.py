@@ -6,7 +6,7 @@ import logging
 import pandas as pd
 from fastapi import APIRouter, Depends, Query, HTTPException
 from app.deps import get_current_user, require_admin, get_backend, get_user_ufs, get_user_setor
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
 from app.chips import calcular_chips_consultores
@@ -338,7 +338,7 @@ def dashboard_vendas(
         return resultado
     except Exception as e:
         logger.exception("Erro no dashboard")
-        return {"erro": str(e), "dados": None}
+        return {"erro": erro_interno(e), "dados": None}
 
 
 def _montar_filtros(uf=None, lab=None, produto=None, principio=None,
@@ -753,7 +753,7 @@ def buscar_vendas_empenho(
 
     except Exception as e:
         logger.exception("Erro em buscar_vendas_empenho")
-        return {"total": 0, "vendas": [], "erro": str(e)}
+        return {"total": 0, "vendas": [], "erro": erro_interno(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -815,7 +815,8 @@ def reindexar_fts(
             total = cursor.rowcount
             return {"ok": True, "mensagem": f"Índice FTS reconstruído: {total} registros."}
         except Exception as fts_e:
-            return {"ok": False, "mensagem": f"FTS não disponível: {fts_e}"}
+            # 07/12/2026 (Fase 3): sem o texto da exceção na resposta.
+            return {"ok": False, "mensagem": "FTS não disponível. " + erro_interno(fts_e)}
         finally:
             conn.close()
     except Exception as e:
@@ -961,7 +962,7 @@ def importar_mobilelink(
                 msg_queue.put(("erro", resultado))
         except Exception as e:
             logger.exception("Erro mobilelink")
-            msg_queue.put(("erro", f"Erro: {e}"))
+            msg_queue.put(("erro", erro_interno(e)))
         finally:
             msg_queue.put(("fim", ""))
 
@@ -1004,7 +1005,7 @@ def importar_onco(
             else:
                 msg_queue.put(("erro", resultado))
         except Exception as e:
-            msg_queue.put(("erro", f"Erro inesperado: {e}"))
+            msg_queue.put(("erro", erro_interno(e)))
         finally:
             msg_queue.put(("fim", ""))
 

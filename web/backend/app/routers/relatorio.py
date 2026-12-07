@@ -6,6 +6,7 @@ import threading
 from fastapi import APIRouter, Depends, Query, Response
 from app.deps import get_current_user, get_backend, escopo_usuario
 from app.filtros import aplicar_filtro_consultor
+from app.erro_seguro import erro_interno
 
 logger = logging.getLogger("oncoprod.relatorio")
 
@@ -67,7 +68,7 @@ def gerar_relatorio(
             df, erro_msg = resultado, None
     except Exception as e:
         logger.exception("Falha em gerar relatorio")
-        return {"erro": str(e), "total": 0, "dados": []}
+        return {"erro": erro_interno(e), "total": 0, "dados": []}
 
     if erro_msg:
         return {"erro": erro_msg, "total": 0, "dados": []}

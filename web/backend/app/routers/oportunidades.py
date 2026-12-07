@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
                       require_admin_ou_supervisor)
-from app.erro_seguro import mensagem_erro_segura
+from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_consultor_clientes
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
@@ -111,7 +111,7 @@ def listar(
     except Exception as e:
         logger.exception("Erro em listar oportunidades")
         return {"total": 0, "exibidos": 0, "truncado": False,
-                "limite": limite, "oportunidades": [], "erro": str(e)}
+                "limite": limite, "oportunidades": [], "erro": erro_interno(e)}
 
 
 class VarrerRequest(BaseModel):
@@ -198,7 +198,7 @@ def _executar(req: VarrerRequest, ufs_permitidas, marcar_dia: str = "", backend=
     except Exception as e:
         logger.exception("Varredura de oportunidades falhou")
         with _lock:
-            _estado["erro"] = str(e)
+            _estado["erro"] = erro_interno(e)
             _estado["completou"] = False
     finally:
         with _lock:
@@ -337,7 +337,7 @@ def fonte(current_user: dict = Depends(get_current_user), backend=Depends(get_ba
         return _svc().fonte_dos_alvos(backend.db)
     except Exception as e:
         logger.exception("Falha em fonte dos alvos")
-        return {"fonte": "", "moleculas": 0, "erro": str(e)}
+        return {"fonte": "", "moleculas": 0, "erro": erro_interno(e)}
 
 
 @router.get("/moleculas")
@@ -352,7 +352,7 @@ def moleculas(
         return {"total": len(lista), "moleculas": lista[:500]}
     except Exception as e:
         logger.exception("Falha em moleculas alvo")
-        return {"total": 0, "moleculas": [], "erro": str(e)}
+        return {"total": 0, "moleculas": [], "erro": erro_interno(e)}
 
 
 @router.get("/fontes")
@@ -380,7 +380,7 @@ def fontes(
                 "ufs": lista or []}
     except Exception as e:
         logger.exception("Erro em fontes de oportunidades")
-        return {"contagens": {}, "ufs": [], "erro": str(e)}
+        return {"contagens": {}, "ufs": [], "erro": erro_interno(e)}
 
 
 class LidasRequest(BaseModel):
@@ -435,7 +435,7 @@ def listar_produtos(
         return {"total": len(df), "produtos": df.fillna("").to_dict(orient="records")}
     except Exception as e:
         logger.exception("Erro em listar_produtos")
-        return {"total": 0, "produtos": [], "erro": str(e)}
+        return {"total": 0, "produtos": [], "erro": erro_interno(e)}
 
 
 @produtos_router.post("/importar")

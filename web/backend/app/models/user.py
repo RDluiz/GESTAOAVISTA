@@ -24,6 +24,7 @@ import secrets
 import sqlite3
 import os
 from app.config import WEB_DB_PATH
+from app.erro_seguro import erro_interno
 
 
 def _get_conn():
@@ -73,10 +74,23 @@ def init_user_db():
                 setor    TEXT    DEFAULT NULL,
                 ativo    INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT DEFAULT (datetime('now')),
-                deve_trocar_senha INTEGER NOT NULL DEFAULT 0
+                deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
+                senha_versao INTEGER NOT NULL DEFAULT 0
             )
         """)
         conn.commit()
+
+        # 07/12/2026 (Fase 3, item 8): versão da senha, que vai no token.
+        # Banco com usuários ganha um zip ANTES de mudar o esquema
+        # (Backups/backup_antes_senha_versao_*.zip); sem o zip, não migra.
+        colunas = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        if "senha_versao" not in colunas:
+            if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+                from pathlib import Path
+                from backup_auto import backup_antes_de_migrar
+                backup_antes_de_migrar(Path(WEB_DB_PATH), "senha_versao")
+            conn.execute("ALTER TABLE users ADD COLUMN senha_versao INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
 
         # Migrações: adiciona colunas que não existem
         for coluna in ("setor TEXT DEFAULT NULL",
@@ -201,7 +215,7 @@ def create_user(username: str, email: str, password: str, role: str = "consultor
         conn.commit()
         return {"ok": True, "username": username}
     except sqlite3.IntegrityError as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": erro_interno(e)}
     finally:
         conn.close()
 
@@ -227,14 +241,14 @@ def change_password(username: str, current_password: str, new_password: str) -> 
     conn = _get_conn()
     try:
         conn.execute(
-            "UPDATE users SET hashed_password = ?, deve_trocar_senha = 0 "
-            "WHERE username = ?",
+            "UPDATE users SET hashed_password = ?, deve_trocar_senha = 0, "
+            "senha_versao = senha_versao + 1 WHERE username = ?",
             (nova_hashed, username)
         )
         conn.commit()
         return {"ok": True, "mensagem": "Senha alterada com sucesso"}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": erro_interno(e)}
     finally:
         conn.close()
 
@@ -303,7 +317,7 @@ def update_user(user_id: int, *, email: str, role: str, setor: str | None, ativo
         conn.commit()
         return {"ok": True}
     except sqlite3.IntegrityError as e:
-        return {"ok": False, "error": f"E-mail já usado por outra conta ({e})."}
+        return {"ok": False, "error": f"E-mail já usado por outra conta."}
     finally:
         conn.close()
 
@@ -317,7 +331,8 @@ def redefinir_senha(user_id: int) -> dict:
     conn = _get_conn()
     try:
         cur = conn.execute(
-            "UPDATE users SET hashed_password=?, deve_trocar_senha=1 WHERE id=?",
+            "UPDATE users SET hashed_password=?, deve_trocar_senha=1, "
+            "senha_versao = senha_versao + 1 WHERE id=?",
             (pwd_ctx.hash(senha), user_id))
         conn.commit()
         if cur.rowcount == 0:
