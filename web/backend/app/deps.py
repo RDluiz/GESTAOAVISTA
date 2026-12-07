@@ -51,15 +51,21 @@ def usuario_do_token(token: str | None) -> dict | None:
     `senha_versao` atual (trocar ou redefinir a senha derruba os tokens
     antigos) e `login_em` (início da sessão, para o teto da renovação). Token
     emitido antes disso não traz os dois e é recusado: todos logam de novo
-    uma vez, e tokens de teste antigos morrem junto."""
+    uma vez, e tokens de teste antigos morrem junto.
+
+    07/12/2026 (Fase 3B, item d): o token também traz `ss`, a `sessao_versao`
+    que o Sair incrementa. Token sem `ss` (emitido antes da 3B) conta como 0:
+    vale até o primeiro Sair desse usuário, e ninguém precisa entrar de novo
+    por causa da atualização."""
     payload = decode_token(token) if token else None
     if not payload or not payload.get("sub"):
         return None
-    sv, login_em = payload.get("sv"), payload.get("login_em")
-    if not isinstance(sv, int) or not isinstance(login_em, (int, float)):
+    sv, login_em, ss = payload.get("sv"), payload.get("login_em"), payload.get("ss", 0)
+    if not isinstance(sv, int) or not isinstance(login_em, (int, float)) or not isinstance(ss, int):
         return None
     user = get_user_by_username(payload["sub"])
-    if not user or int(user.get("senha_versao") or 0) != sv:
+    if (not user or int(user.get("senha_versao") or 0) != sv
+            or int(user.get("sessao_versao") or 0) != ss):
         return None
     user["_sessao"] = {"login_em": int(login_em), "teste": bool(payload.get("teste"))}
     return user

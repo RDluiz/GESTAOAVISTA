@@ -67,12 +67,23 @@ export function AuthProvider({ children }) {
     })
   }, [])
 
-  const logout = useCallback(() => {
-    localStorage.removeItem('oncoprod_token')
-    localStorage.removeItem('oncoprod_user')
-    localStorage.removeItem('oncoprod_consultor')
-    limparTodosEstadosPersistidos()
-    setUser(null)
+  // 07/12/2026 (Fase 3B, item d): o Sair avisa o servidor ANTES de apagar o
+  // token daqui — o servidor derruba os tokens deste usuário em todos os
+  // aparelhos. Sem resposta (rede, token já vencido), sai do mesmo jeito: a
+  // limpeza local fica no finally. semRedirect401: um 401 aqui não recarrega
+  // a página no meio da saída (client.js).
+  const logout = useCallback(async () => {
+    try {
+      if (localStorage.getItem('oncoprod_token')) {
+        await api.post('/auth/logout', null, { timeout: 5000, semRedirect401: true })
+      }
+    } catch { /* sai do mesmo jeito */ } finally {
+      localStorage.removeItem('oncoprod_token')
+      localStorage.removeItem('oncoprod_user')
+      localStorage.removeItem('oncoprod_consultor')
+      limparTodosEstadosPersistidos()
+      setUser(null)
+    }
   }, [])
 
   return (

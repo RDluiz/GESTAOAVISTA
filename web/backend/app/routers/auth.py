@@ -9,7 +9,7 @@ from app.security import verify_password, token_da_sessao
 from app.models.user import (
     get_user_by_username, list_users, create_user, change_password,
     validar_papel_setor, get_user_by_id, contar_admins_ativos, update_user,
-    redefinir_senha,
+    redefinir_senha, encerrar_sessoes,
 )
 from app.schemas.auth import Token, UserCreate, UserOut, UserUpdate, ChangePassword
 from app.deps import get_current_user, require_admin
@@ -82,6 +82,18 @@ def me(current_user: dict = Depends(get_current_user)):
         "setor":    current_user.get("setor"),
         "trocar_senha": bool(current_user.get("deve_trocar_senha", 0)),
     }
+
+
+@router.post("/logout")
+def logout(current_user: dict = Depends(get_current_user)):
+    """Sair (Fase 3B, item d, 07/12/2026). Antes o Sair só apagava o token do
+    navegador, e uma cópia do token seguia valendo até vencer. Agora o
+    servidor incrementa `sessao_versao`: TODOS os tokens deste usuário morrem,
+    em todos os aparelhos (celular, outro computador), não só o deste
+    navegador. Vale também com a troca de senha pendente
+    (deps.ROTAS_COM_TROCA_PENDENTE)."""
+    encerrar_sessoes(current_user["username"])
+    return {"ok": True, "mensagem": "Sessão encerrada em todos os aparelhos."}
 
 
 def _setores_validos() -> list[str]:

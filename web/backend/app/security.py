@@ -41,8 +41,10 @@ def token_da_sessao(user: dict, login_em: int | None = None,
 
     07/12/2026 (Fase 3, item 8): trocar ou redefinir a senha incrementa
     `senha_versao` no web_users.db, e token com `sv` antigo deixa de valer
-    (`deps.usuario_do_token`)."""
-    dados = {"sub": user["username"], "sv": int(user.get("senha_versao") or 0)}
+    (`deps.usuario_do_token`). 07/12/2026 (Fase 3B, item d): o Sair incrementa
+    `sessao_versao`, e token com `ss` antigo deixa de valer do mesmo jeito."""
+    dados = {"sub": user["username"], "sv": int(user.get("senha_versao") or 0),
+             "ss": int(user.get("sessao_versao") or 0)}
     if login_em is not None:
         dados["login_em"] = int(login_em)
     return create_access_token(dados, expires_delta)
@@ -59,7 +61,8 @@ def token_de_teste(user: dict, minutos: int = TOKEN_TESTE_MAX_MINUTOS) -> str:
     minutos = int(minutos)
     if not 1 <= minutos <= TOKEN_TESTE_MAX_MINUTOS:
         raise ValueError(f"token de teste vale de 1 a {TOKEN_TESTE_MAX_MINUTOS} minutos")
-    dados = {"sub": user["username"], "sv": int(user.get("senha_versao") or 0), "teste": 1}
+    dados = {"sub": user["username"], "sv": int(user.get("senha_versao") or 0),
+             "ss": int(user.get("sessao_versao") or 0), "teste": 1}
     return create_access_token(dados, timedelta(minutes=minutos))
 
 

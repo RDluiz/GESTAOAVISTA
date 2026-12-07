@@ -75,21 +75,27 @@ def init_user_db():
                 ativo    INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT DEFAULT (datetime('now')),
                 deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
-                senha_versao INTEGER NOT NULL DEFAULT 0
+                senha_versao INTEGER NOT NULL DEFAULT 0,
+                sessao_versao INTEGER NOT NULL DEFAULT 0
             )
         """)
         conn.commit()
 
-        # 07/12/2026 (Fase 3, item 8): versão da senha, que vai no token.
-        # Banco com usuários ganha um zip ANTES de mudar o esquema
-        # (Backups/backup_antes_senha_versao_*.zip); sem o zip, não migra.
+        # 07/12/2026 (Fase 3, item 8): versão da senha, que vai no token (`sv`).
+        # 07/12/2026 (Fase 3B, item d): versão da sessão (`ss`); o Sair a
+        # incrementa e derruba os tokens do usuário em todos os aparelhos.
+        # Banco com usuários ganha UM zip antes de mudar o esquema, com o nome
+        # das colunas que faltam (Backups/backup_antes_sessao_versao_*.zip na
+        # produção, que já tem senha_versao); sem o zip, não migra.
         colunas = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
-        if "senha_versao" not in colunas:
+        faltam = [c for c in ("senha_versao", "sessao_versao") if c not in colunas]
+        if faltam:
             if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
                 from pathlib import Path
                 from backup_auto import backup_antes_de_migrar
-                backup_antes_de_migrar(Path(WEB_DB_PATH), "senha_versao")
-            conn.execute("ALTER TABLE users ADD COLUMN senha_versao INTEGER NOT NULL DEFAULT 0")
+                backup_antes_de_migrar(Path(WEB_DB_PATH), "_".join(faltam))
+            for coluna in faltam:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {coluna} INTEGER NOT NULL DEFAULT 0")
             conn.commit()
 
         # Migrações: adiciona colunas que não existem
@@ -338,5 +344,17 @@ def redefinir_senha(user_id: int) -> dict:
         if cur.rowcount == 0:
             return {"ok": False, "error": "Usuário não encontrado"}
         return {"ok": True, "senha_temporaria": senha}
+    finally:
+        conn.close()
+
+
+def encerrar_sessoes(username: str) -> None:
+    """Sair (Fase 3B, item d, 07/12/2026): incrementa `sessao_versao`, e todo
+    token emitido antes para este usuário — em qualquer aparelho — deixa de
+    valer (`deps.usuario_do_token`). A senha não muda."""
+    conn = _get_conn()
+    try:
+        conn.execute("UPDATE users SET sessao_versao = sessao_versao + 1 WHERE username = ?", (username,))
+        conn.commit()
     finally:
         conn.close()

@@ -278,8 +278,9 @@ export default function Layout() {
     return () => { vivo = false; clearInterval(t) }
   }, [location.pathname, consultor])
 
-  function handleLogout() {
-    logout()
+  // Fase 3B (item d): espera o servidor derrubar a sessão antes de ir ao login
+  async function handleLogout() {
+    await logout()
     navigate('/login')
   }
 

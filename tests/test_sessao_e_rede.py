@@ -7,8 +7,9 @@ roteador:
 2. O token leva a versão da senha (`sv`): trocar ou redefinir a senha derruba
    os tokens antigos. Coluna nova `senha_versao` no web_users.db, com zip antes.
 3. A renovação tem teto absoluto desde o login (SESSAO_MAX_HORAS, padrão 12 h).
-4. Quem ainda deve trocar a senha leva 403 em tudo, menos troca de senha e /me
-   (o logout é só do navegador: não há rota de logout).
+4. Quem ainda deve trocar a senha leva 403 em tudo, menos troca de senha, /me
+   e o Sair. Fase 3B (item d): POST /api/auth/logout incrementa
+   `sessao_versao` e derruba os tokens do usuário em todos os aparelhos.
 5. O limite de login conta pelo IP real. Fase 3B (item c): PROXY_CONFIAVEL no
    .env — "nenhum" (padrão) não lê cabeçalho nenhum; "cloudflare" lê só o
    CF-Connecting-IP, e só da conexão local (o cloudflared). X-Forwarded-For
@@ -348,7 +349,8 @@ def test_troca_pendente_barra_tudo_menos_troca_e_me(cliente):
     import re
     token = _token("NOVO")
     barradas, liberadas = 0, {}
-    for rota in _rotas_com_login():
+    # Fase 3B (item d): o Sair derruba o próprio token — fica por último
+    for rota in sorted(_rotas_com_login(), key=lambda r: r.path == "/api/auth/logout"):
         url = re.sub(r"\{[^}]+\}", "1", rota.path)
         for metodo in sorted(rota.methods - {"HEAD", "OPTIONS"}):
             r = cliente.request(metodo, url, headers=_auth(token))
@@ -357,7 +359,8 @@ def test_troca_pendente_barra_tudo_menos_troca_e_me(cliente):
             else:
                 liberadas[f"{metodo} {rota.path}"] = r.status_code
     # change-password sem corpo: passa da trava e para na validação (422)
-    assert liberadas == {"GET /api/auth/me": 200, "POST /api/auth/change-password": 422}
+    assert liberadas == {"GET /api/auth/me": 200, "POST /api/auth/change-password": 422,
+                         "POST /api/auth/logout": 200}
     assert barradas > 200
 
 
@@ -371,6 +374,123 @@ def test_troca_pendente_trocando_a_senha_libera(cliente):
     novo = r.json()["access_token"]
     assert cliente.get("/api/auth/me", headers=_auth(novo)).json()["trocar_senha"] is False
     assert cliente.post("/api/auth/refresh", headers=_auth(novo)).status_code == 200
+
+
+# ── 4b. Sair derruba a sessão no servidor (Fase 3B, item d) ─────────────────
+# Antes o Sair só apagava o token do navegador: quem tivesse copiado o token
+# seguia entrando até ele vencer. Agora POST /api/auth/logout incrementa
+# `sessao_versao` (web_users.db) e todo token com `ss` antigo deixa de valer.
+
+def test_sair_derruba_o_token_e_o_login_seguinte_funciona(cliente):
+    # ACEITE: token antigo → 401 depois do Sair; o login novo funciona
+    token = _login(cliente, "ANA").json()["access_token"]
+    assert cliente.get("/api/auth/me", headers=_auth(token)).status_code == 200
+    assert cliente.post("/api/auth/logout", headers=_auth(token)).status_code == 200
+    assert cliente.get("/api/auth/me", headers=_auth(token)).status_code == 401
+    assert cliente.post("/api/auth/refresh", headers=_auth(token)).status_code == 401
+    novo = _login(cliente, "ANA").json()["access_token"]
+    assert cliente.get("/api/auth/me", headers=_auth(novo)).status_code == 200
+
+
+def test_sair_derruba_os_outros_aparelhos_do_mesmo_usuario(cliente):
+    # efeito documentado: o Sair de um aparelho derruba a sessão em TODOS os
+    # aparelhos desse usuário — e não toca na sessão de outro usuário
+    celular, escritorio = _token("ANA"), _token("ANA", login_em=1)
+    chefe = _token("CHEFE")
+    assert cliente.post("/api/auth/logout", headers=_auth(celular)).status_code == 200
+    assert cliente.get("/api/auth/me", headers=_auth(escritorio)).status_code == 401
+    assert cliente.get("/api/auth/me", headers=_auth(chefe)).status_code == 200
+
+
+def test_sair_funciona_com_a_troca_de_senha_pendente(cliente):
+    token = _token("NOVO")
+    assert cliente.get("/api/auth/users", headers=_auth(token)).status_code == 403
+    assert cliente.post("/api/auth/logout", headers=_auth(token)).status_code == 200
+    assert cliente.get("/api/auth/me", headers=_auth(token)).status_code == 401
+
+
+def test_sair_sem_token_valido_e_401(cliente):
+    assert cliente.post("/api/auth/logout").status_code == 401
+    assert cliente.post("/api/auth/logout", headers=_auth("lixo")).status_code == 401
+
+
+def test_token_sem_versao_da_sessao_vale_ate_o_primeiro_sair(cliente):
+    # token emitido antes da Fase 3B (sem `ss`): ninguém precisa logar de novo
+    # por causa da atualização, mas o primeiro Sair também derruba esse token
+    from app.security import create_access_token
+    antigo = create_access_token({"sub": "ANA", "sv": 0})
+    assert cliente.get("/api/auth/me", headers=_auth(antigo)).status_code == 200
+    assert cliente.post("/api/auth/logout", headers=_auth(_token("ANA"))).status_code == 200
+    assert cliente.get("/api/auth/me", headers=_auth(antigo)).status_code == 401
+
+
+def _banco_da_fase3(tmp_path, senha_versao=3):
+    """web_users.db com o esquema da Fase 3: já tem senha_versao, sem sessao_versao."""
+    banco = tmp_path / "web_users.db"
+    conn = sqlite3.connect(banco)
+    conn.execute("""CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+        email TEXT NOT NULL UNIQUE, hashed_password TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'consultor', setor TEXT DEFAULT NULL,
+        ativo INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT (datetime('now')),
+        deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
+        senha_versao INTEGER NOT NULL DEFAULT 0)""")
+    conn.execute("INSERT INTO users (username, email, hashed_password, role, senha_versao) "
+                 "VALUES ('CHEFE', 'chefe@teste.local', 'x', 'admin', ?)", (senha_versao,))
+    conn.commit()
+    conn.close()
+    return banco
+
+
+def test_migracao_da_sessao_faz_o_zip_antes_de_criar_a_coluna(tmp_path, monkeypatch):
+    from app.models import user as user_mod
+    banco = _banco_da_fase3(tmp_path)
+    monkeypatch.setattr(user_mod, "WEB_DB_PATH", str(banco))
+
+    user_mod.init_user_db()
+
+    zips = sorted((tmp_path / "Backups").glob("*.zip"))
+    assert [z.name.startswith("backup_antes_sessao_versao_") for z in zips] == [True]
+    with zipfile.ZipFile(zips[0]) as z:
+        z.extract("web_users.db", tmp_path / "copia")
+    conn = sqlite3.connect(tmp_path / "copia" / "web_users.db")
+    assert "sessao_versao" not in {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    conn.close()
+    conn = sqlite3.connect(banco)
+    assert conn.execute("SELECT senha_versao, sessao_versao FROM users WHERE username='CHEFE'").fetchone() == (3, 0)
+    conn.close()
+    user_mod.init_user_db()  # 2ª subida: nada a migrar, nenhum zip novo
+    assert len(list((tmp_path / "Backups").glob("*.zip"))) == 1
+
+
+def test_sem_o_zip_nao_migra_a_sessao(tmp_path, monkeypatch):
+    import backup_auto
+    from app.models import user as user_mod
+    banco = _banco_da_fase3(tmp_path)
+    monkeypatch.setattr(user_mod, "WEB_DB_PATH", str(banco))
+
+    def _falha(*a, **k):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(backup_auto, "backup_antes_de_migrar", _falha)
+    with pytest.raises(OSError):
+        user_mod.init_user_db()
+    conn = sqlite3.connect(banco)
+    assert "sessao_versao" not in {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    conn.close()
+
+
+def test_tela_avisa_o_servidor_antes_de_apagar_o_token():
+    auth = (WEB / "frontend" / "src" / "hooks" / "useAuth.jsx").read_text(encoding="utf-8")
+    ini = auth.index("const logout = useCallback(")
+    corpo = auth[ini:auth.index("}, [])", ini)]
+    post = corpo.index("api.post('/auth/logout'")
+    # um 401 aqui (token já vencido) não pode recarregar a página no meio da saída
+    assert "semRedirect401: true" in corpo[post:corpo.index("\n", post)]
+    # sem resposta do servidor, sai do mesmo jeito: a limpeza fica no finally
+    assert post < corpo.index("} finally {") < corpo.index("localStorage.removeItem('oncoprod_token')")
+    layout = (WEB / "frontend" / "src" / "components" / "Layout.jsx").read_text(encoding="utf-8")
+    assert "await logout()" in layout[layout.index("function handleLogout"):]
 
 
 def test_tela_guarda_o_token_novo_e_recarrega_depois_da_troca_obrigatoria():
