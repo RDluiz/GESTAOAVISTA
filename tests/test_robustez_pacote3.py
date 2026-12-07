@@ -216,7 +216,10 @@ def test_token_ida_e_volta_e_rejeita_adulterado():
     from app import security
     tok = security.create_access_token({"sub": "luiz"})
     assert security.decode_token(tok)["sub"] == "luiz"
-    assert security.decode_token(tok[:-2] + ("A" if tok[-1] != "A" else "B") + tok[-1]) is None
+    # CORRIGIDO em 07/12/2026: a guarda olhava tok[-1], mas o caractere trocado
+    # é o tok[-2]. Quando ele já era "A" (~1 em 64, a assinatura muda a cada
+    # segundo pelo exp), o token "adulterado" saía igual e o teste falhava.
+    assert security.decode_token(tok[:-2] + ("A" if tok[-2] != "A" else "B") + tok[-1]) is None
     assert security.decode_token("nao.e.token") is None
 
 
