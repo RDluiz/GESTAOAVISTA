@@ -306,7 +306,8 @@ function TabelaCmm({ rows, modoConsolidado, salvando, onSalvar }) {
     return v != null && v !== '' ? String(v) : ''
   }
 
-  const editKey = row => row.CONTRATO + '|' + row.DESCRICAO
+  // CNPJ na chave (07/12/2026): o mesmo contrato e item existe em mais de um órgão
+  const editKey = row => (row.CNPJ ?? '') + '|' + row.CONTRATO + '|' + row.DESCRICAO
 
   const displayRows = useMemo(() => {
     const result = []
@@ -574,9 +575,12 @@ function TabCmm() {
   const rowsConsolidadas = rowsParaTabela
 
   async function salvarCampo(row, campo, valor) {
+    // O CNPJ do órgão faz parte da chave dos dados extras (07/12/2026): sem ele,
+    // o valor digitado num órgão aparecia no outro com o mesmo contrato.
+    const cnpj      = row.CNPJ      ?? ''
     const contrato  = row.CONTRATO  ?? ''
     const descricao = row.DESCRICAO ?? ''
-    const key = contrato + '|' + descricao
+    const key = cnpj + '|' + contrato + '|' + descricao
 
     // Para estoque_secretaria, pergunta a data da verificação
     let dataRef = undefined
@@ -594,12 +598,12 @@ function TabCmm() {
 
     setSalvando(s => Object.assign({}, s, { [key]: Object.assign({}, s[key] || {}, { [campo]: true }) }))
     try {
-      await api.post('/cmm/info_contrato', { contrato, descricao, campo, valor, data_referencia: dataRef })
+      await api.post('/cmm/info_contrato', { cnpj, contrato, descricao, campo, valor, data_referencia: dataRef })
       setDados(d => {
         if (!d) return d
         return Object.assign({}, d, {
           dados: d.dados.map(r =>
-            r.CONTRATO === contrato && r.DESCRICAO === descricao
+            (r.CNPJ ?? '') === cnpj && r.CONTRATO === contrato && r.DESCRICAO === descricao
               ? Object.assign({}, r, { [campo.toUpperCase()]: valor })
               : r
           ),

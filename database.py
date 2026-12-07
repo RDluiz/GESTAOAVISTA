@@ -106,6 +106,46 @@ CAMPOS_INFO_CONTRATO = frozenset([
     "oportunidade",
 ])
 
+# ── Chave de contratos_info_extra: (cnpj_orgao, contrato, descricao) ──────
+# CORRIGIDO em 07/12/2026 (item 10 dos riscos): a chave era só (contrato,
+# descricao). O mesmo número de contrato existe em órgãos diferentes — no
+# dados.db de 07/12, 2.185 números de contrato aparecem em mais de um CNPJ e
+# 647 pares (contrato, item) também —, então o CMM digitado para o "001/2025"
+# de SP aparecia no "001/2025" de PE, e editar um sobrescrevia o outro.
+#
+# O CNPJ entra na chave sem espaço nas pontas e sem . / -: é o que a junção
+# calcula em SQL sobre contratos.cnpj (a mesma expressão do resto do sistema,
+# ver busca_por_orgao.py). As duas regras precisam dar o mesmo texto, senão o
+# dado extra some da tela sem erro nenhum — por isso o TRIM do SQLite (que só
+# tira espaço) é espelhado por strip(" "), e não por strip().
+SQL_CHAVE_CNPJ = "REPLACE(REPLACE(REPLACE(TRIM(COALESCE({}, '')), '.', ''), '/', ''), '-', '')"
+
+# Marca no app_meta: a migração do esquema antigo já rodou neste banco. As
+# linhas que ela deixou sem CNPJ (ambíguas ou sem contrato) não são
+# reavaliadas depois: se o contrato de um dos órgãos sair da planilha, a
+# linha não pode ir sozinha para o outro — o valor pode ter sido digitado
+# para o que saiu.
+MARCA_MIGRACAO_INFO_EXTRA = "info_extra_cnpj_migrado_em"
+
+
+def chave_cnpj(valor) -> str:
+    """O CNPJ como entra na chave de contratos_info_extra (ver SQL_CHAVE_CNPJ)."""
+    if valor is None:
+        return ""
+    try:
+        if pd.isna(valor):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(valor).strip(" ").replace(".", "").replace("/", "").replace("-", "")
+
+
+def _decidir_cnpj(candidatos: dict):
+    """O CNPJ de uma linha antiga: o único órgão que tem aquele (contrato,
+    item), ou None quando são zero ou mais de um — nesse caso a migração não
+    adivinha."""
+    return next(iter(candidatos)) if len(candidatos) == 1 else None
+
 
 # Serializa salvar_dataframe no processo (ver comentário lá — cache em dobro).
 _LOCK_SALVAR_DATAFRAME = threading.Lock()
@@ -132,7 +172,25 @@ class DatabaseManager:
         # RLock (reentrant) serializa escritas concorrentes de múltiplas threads.
         # RLock permite que a mesma thread adquira o lock novamente (ex: inserir_contratos → salvar_info_contrato).
         self._write_lock = threading.RLock()
+        # Backup ANTES da migração de contratos_info_extra para a chave por
+        # órgão (pedido do Luiz, 07/12/2026). Precisa vir antes do init_db,
+        # que acrescenta a coluna cnpj_orgao: o zip guarda a tabela antiga.
+        self._backup_migracao_info_extra = None
+        try:
+            if self._info_extra_no_esquema_antigo():
+                self._backup_migracao_info_extra = self._backup_antes_de_migrar("info_extra_cnpj")
+        except Exception as e:
+            logging.getLogger(__name__).error(
+                f"Backup antes da migração de contratos_info_extra falhou: {e}. "
+                f"A migração dos CNPJs fica para a próxima subida.")
+            self._backup_migracao_info_extra = e
         self.init_db()
+        try:
+            self._preencher_cnpj_info_extra()
+        except Exception as e:
+            logging.getLogger(__name__).error(
+                f"Migração de contratos_info_extra para a chave por órgão falhou: {e}. "
+                f"Nada foi gravado; ela roda de novo na próxima subida.")
         # Restaura backup em arquivo (caso o banco seja novo/tenha sido apagado)
         try:
             self.restaurar_contratos_info_extra_de_arquivo()
@@ -140,7 +198,13 @@ class DatabaseManager:
             pass
 
     def _extras_json_path(self) -> Path:
-        return _get_runtime_dir() / "contratos_info_extra_backup.json"
+        # CORRIGIDO em 07/12/2026: o JSON mora ao lado do banco que ele
+        # protege. Antes ficava na pasta do sistema, qualquer que fosse o
+        # banco: todo teste com `db_vazio` importava as linhas reais do
+        # arquivo de produção, e um teste que gravasse dado extra gravaria
+        # nele. Em produção é o mesmo arquivo (o dados.db fica na pasta do
+        # sistema).
+        return Path(self.db_path).parent / "contratos_info_extra_backup.json"
 
     def _ler_backup_extras(self) -> dict:
         path = self._extras_json_path()
@@ -155,21 +219,29 @@ class DatabaseManager:
             return {}
 
     def _gravar_backup_extras(self, data: dict) -> None:
+        # Arquivo provisório + troca (07/12/2026): a migração da chave
+        # reescreve o arquivo inteiro, e uma queda no meio da gravação direta
+        # deixaria um JSON cortado — que a leitura trata como vazio.
         path = self._extras_json_path()
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
 
-    def _chave_extra(self, contrato: str, descricao: str) -> str:
-        return f"{str(contrato or '').strip()}||{str(descricao or '').strip()}"
+    def _chave_extra(self, cnpj: str, contrato: str, descricao: str) -> str:
+        # Sem CNPJ, a chave antiga (contrato||descricao): são as entradas de
+        # antes de 07/12/2026 que a migração não conseguiu atribuir a um órgão.
+        base = f"{str(contrato or '').strip()}||{str(descricao or '').strip()}"
+        return f"{cnpj}||{base}" if cnpj else base
 
-    def _backup_upsert_extra(self, contrato: str, descricao: str, campos: dict) -> None:
+    def _backup_upsert_extra(self, cnpj: str, contrato: str, descricao: str, campos: dict) -> None:
         """Upsert em arquivo JSON para sobreviver a exclusão do dados.db."""
         contrato = str(contrato or "").strip()
         descricao = str(descricao or "").strip()
-        if not contrato or not descricao:
+        if not cnpj or not contrato or not descricao:
             return
         data = self._ler_backup_extras()
-        key = self._chave_extra(contrato, descricao)
-        row = data.get(key, {"contrato": contrato, "descricao": descricao})
+        key = self._chave_extra(cnpj, contrato, descricao)
+        row = data.get(key, {"cnpj_orgao": cnpj, "contrato": contrato, "descricao": descricao})
         for k, v in (campos or {}).items():
             row[k] = v
         data[key] = row
@@ -192,7 +264,11 @@ class DatabaseManager:
                         descricao = str(row.get("descricao") or "").strip()
                         if not contrato or not descricao:
                             continue
-                        cur.execute("SELECT id FROM contratos_info_extra WHERE contrato=? AND descricao=?", (contrato, descricao))
+                        # Entrada de antes de 07/12/2026 sem órgão: volta para
+                        # a linha sem CNPJ, a mesma em que a migração a deixou.
+                        cnpj = chave_cnpj(row.get("cnpj_orgao"))
+                        cur.execute("SELECT id FROM contratos_info_extra WHERE cnpj_orgao=? AND contrato=? AND descricao=?",
+                                    (cnpj, contrato, descricao))
                         ex = cur.fetchone()
                         # Apenas campos da whitelist (imutável), exceto as chaves
                         campos = {k: row.get(k) for k in CAMPOS_INFO_CONTRATO if k not in ("contrato", "descricao") and k in row}
@@ -202,14 +278,249 @@ class DatabaseManager:
                             if sets:
                                 cur.execute(f"UPDATE contratos_info_extra SET {sets}, data_atualizacao=CURRENT_TIMESTAMP WHERE id=?", params)
                         else:
-                            cols = ["contrato", "descricao"] + list(campos.keys())
+                            cols = ["cnpj_orgao", "contrato", "descricao"] + list(campos.keys())
                             placeholders = ", ".join(["?"] * len(cols))
-                            params = [contrato, descricao] + list(campos.values())
+                            params = [cnpj, contrato, descricao] + list(campos.values())
                             cur.execute(f"INSERT INTO contratos_info_extra ({', '.join(cols)}) VALUES ({placeholders})", params)
                     conn.commit()
             return True, f"Backup restaurado: {len(data)} registros."
         except Exception as e:
             return False, str(e)
+
+    # ── Migração de contratos_info_extra para a chave por órgão (07/12/2026) ──
+
+    def _info_extra_no_esquema_antigo(self) -> bool:
+        """A tabela existe sem a coluna cnpj_orgao e tem linhas: esta subida
+        vai migrar, e o backup tem de sair antes."""
+        conn = self.get_connection()
+        try:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(contratos_info_extra)")]
+            if not cols or "cnpj_orgao" in cols:
+                return False
+            return conn.execute("SELECT COUNT(*) FROM contratos_info_extra").fetchone()[0] > 0
+        finally:
+            conn.close()
+
+    def _backup_antes_de_migrar(self, rotulo: str) -> Path:
+        """Zip do banco em Backups/, ao lado dele: backup_antes_<rotulo>_<data>.zip.
+
+        Mesma cópia do backup diário (API de backup do SQLite + integrity_check),
+        com nome provisório até o fim. Levanta exceção se não der — quem chama
+        não migra sem ele. Para o dados.db de ~1 GB leva perto de 1 minuto.
+        """
+        import zipfile
+        from datetime import datetime
+
+        from backup_auto import backup_sqlite_consistente
+
+        origem = Path(self.db_path)
+        pasta = origem.parent / "Backups"
+        pasta.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        final = pasta / f"backup_antes_{rotulo}_{stamp}.zip"
+        sufixo = f"{stamp}_{os.getpid()}"
+        parcial = pasta / f"backup_antes_{rotulo}_{sufixo}.zip.parcial"
+        tmp = pasta / f"tmp_antes_{rotulo}_{sufixo}_{origem.name}"
+        log = logging.getLogger(__name__)
+        log.info(f"Backup antes da migração ({rotulo}): copiando {origem}...")
+        try:
+            if not backup_sqlite_consistente(origem, tmp):
+                raise RuntimeError("a cópia do banco não passou no integrity_check")
+            with zipfile.ZipFile(parcial, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.write(tmp, arcname=origem.name)
+            parcial.replace(final)
+        finally:
+            for resto in (tmp, Path(f"{tmp}-wal"), Path(f"{tmp}-shm"), parcial):
+                try:
+                    resto.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        log.info(f"Backup antes da migração ({rotulo}): {final}")
+        return final
+
+    @staticmethod
+    def _candidatos_info_extra(conn) -> dict:
+        """(contrato, item) -> {CNPJ da chave: (CNPJ como na planilha, órgão, UF)}.
+
+        Com o TRIM e a expressão do CNPJ da junção de carregar_contratos_gerencial:
+        uma linha só recebe o CNPJ que a junção de fato vai casar."""
+        mapa = {}
+        sql = (f"SELECT TRIM(contrato), TRIM(descricao), {SQL_CHAVE_CNPJ.format('cnpj')}, "
+               f"cnpj, orgao, uf_cliente FROM contratos")
+        for ct, ds, chave, cnpj, orgao, uf in conn.execute(sql):
+            if not chave or ct is None or ds is None:
+                continue
+            mapa.setdefault((ct, ds), {}).setdefault(
+                chave, (str(cnpj).strip(), str(orgao or "").strip(), str(uf or "").strip()))
+        return mapa
+
+    def _preencher_cnpj_info_extra(self) -> dict | None:
+        """Põe o CNPJ do órgão nas linhas de contratos_info_extra que estão sem ele.
+
+        Regra (pedido do Luiz, 07/12/2026): o CNPJ vem do contrato quando o par
+        (contrato, item) existe em UM só órgão. Com mais de um, não adivinha: a
+        linha fica sem CNPJ — fora de todas as telas, porque a junção não casa
+        linha sem CNPJ — e entra no relatório com os valores e os órgãos
+        candidatos, para alguém digitar de novo no órgão certo. Sem contrato
+        correspondente (saiu da planilha ou mudou de grafia), o mesmo. Nada é
+        apagado.
+
+        Roda na subida, uma vez por banco (MARCA_MIGRACAO_INFO_EXTRA no
+        app_meta), depois do backup. Tudo numa transação: se cair no meio,
+        nada fica gravado e a próxima subida refaz. O JSON de backup dos
+        extras é convertido pela mesma regra, depois do COMMIT.
+        """
+        conn = self.get_connection()
+        conn.isolation_level = None  # BEGIN IMMEDIATE / COMMIT explícitos
+        conn.row_factory = sqlite3.Row
+        marca_sql = "SELECT 1 FROM app_meta WHERE chave = ?"
+        try:
+            pendentes = conn.execute(
+                "SELECT COUNT(*) FROM contratos_info_extra WHERE cnpj_orgao = ''").fetchone()[0]
+            if not pendentes or conn.execute(marca_sql, (MARCA_MIGRACAO_INFO_EXTRA,)).fetchone():
+                return None
+            backup = self._backup_migracao_info_extra
+            if isinstance(backup, Exception):
+                return None  # o backup desta subida falhou (já está no log): não migra sem ele
+            if backup is None:
+                # Retomada depois de uma queda, ou banco que recebeu as linhas
+                # antigas do JSON: o backup sai agora, antes de mexer.
+                backup = self._backup_migracao_info_extra = self._backup_antes_de_migrar("info_extra_cnpj")
+
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if conn.execute(marca_sql, (MARCA_MIGRACAO_INFO_EXTRA,)).fetchone():
+                    conn.execute("ROLLBACK")  # outro processo migrou enquanto o backup rodava
+                    return None
+                candidatos = self._candidatos_info_extra(conn)
+                res = {"examinadas": 0, "preenchidas": 0, "ambiguas": [], "sem_contrato": [], "conflitos": []}
+                linhas = conn.execute(
+                    "SELECT * FROM contratos_info_extra WHERE cnpj_orgao = '' ORDER BY id").fetchall()
+                for linha in linhas:
+                    res["examinadas"] += 1
+                    cands = candidatos.get((linha["contrato"], linha["descricao"]), {})
+                    cnpj = _decidir_cnpj(cands)
+                    if cnpj is None:
+                        res["ambiguas" if cands else "sem_contrato"].append((dict(linha), cands))
+                        continue
+                    ja_existe = conn.execute(
+                        "SELECT id FROM contratos_info_extra WHERE cnpj_orgao = ? AND contrato = ? AND descricao = ?",
+                        (cnpj, linha["contrato"], linha["descricao"])).fetchone()
+                    if ja_existe:
+                        res["conflitos"].append((dict(linha), cands))
+                        continue
+                    conn.execute("UPDATE contratos_info_extra SET cnpj_orgao = ? WHERE id = ?", (cnpj, linha["id"]))
+                    res["preenchidas"] += 1
+                conn.execute(
+                    "INSERT INTO app_meta(chave, valor) VALUES(?, datetime('now', 'localtime')) "
+                    "ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
+                    (MARCA_MIGRACAO_INFO_EXTRA,))
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+
+        res["json"] = self._migrar_json_extras(candidatos)
+        res["backup"] = backup
+        res["relatorio"] = self._relatorio_info_extra(res)
+        log = logging.getLogger(__name__)
+        pend = len(res["ambiguas"]) + len(res["sem_contrato"]) + len(res["conflitos"])
+        msg = (f"contratos_info_extra na chave por órgão: CNPJ preenchido em {res['preenchidas']} "
+               f"de {res['examinadas']} linha(s); {len(res['ambiguas'])} ambígua(s), "
+               f"{len(res['sem_contrato'])} sem contrato, {len(res['conflitos'])} em conflito. "
+               f"Backup: {backup}. Relatório: {res['relatorio']}")
+        (log.warning if pend else log.info)(msg)
+        return res
+
+    def _migrar_json_extras(self, candidatos: dict) -> dict:
+        """Converte as entradas antigas (contrato||item) do JSON de backup pela
+        regra da migração. A que não tem órgão único fica como está — e a
+        restauração a devolve à mesma linha sem CNPJ."""
+        data = self._ler_backup_extras()
+        res = {"total": len(data), "convertidas": 0, "mantidas": 0, "erro": None}
+        novo = {}
+        for chave, row in data.items():
+            if chave_cnpj(row.get("cnpj_orgao")):
+                novo[chave] = row
+                continue
+            ct = str(row.get("contrato") or "").strip()
+            ds = str(row.get("descricao") or "").strip()
+            cnpj = _decidir_cnpj(candidatos.get((ct, ds), {}))
+            nova = self._chave_extra(cnpj, ct, ds) if cnpj else None
+            if nova and nova not in data and nova not in novo:
+                novo[nova] = dict(row, cnpj_orgao=cnpj)
+                res["convertidas"] += 1
+            else:
+                novo[chave] = row
+                res["mantidas"] += 1
+        if res["convertidas"]:
+            try:
+                self._gravar_backup_extras(novo)
+            except Exception as e:
+                res["erro"] = str(e)
+                logging.getLogger(__name__).error(f"JSON de backup dos extras não convertido: {e}")
+        return res
+
+    def _relatorio_info_extra(self, res: dict):
+        """logs/migracao_info_extra_cnpj_<data>.txt, ao lado do banco."""
+        from datetime import datetime
+
+        def valores(linha):
+            partes = []
+            for k, v in linha.items():
+                if k in ("id", "cnpj_orgao", "contrato", "descricao", "data_atualizacao"):
+                    continue
+                if v is None or str(v).strip() == "" or (k == "qtd_pacientes" and v == 0):
+                    continue
+                partes.append(f"{k}={v}")
+            return ", ".join(partes) or "(sem valores)"
+
+        def bloco(titulo, itens):
+            if not itens:
+                return []
+            out = ["", titulo]
+            for linha, cands in itens:
+                out.append(f"  id {linha['id']} | contrato {linha['contrato']} | item {linha['descricao']} "
+                           f"| {valores(linha)}")
+                for cnpj_fmt, orgao, uf in cands.values():
+                    out.append(f"      {cnpj_fmt}  {orgao} ({uf})")
+            return out
+
+        agora = datetime.now()
+        j = res["json"]
+        linhas = [
+            f"Migração de contratos_info_extra para a chave (CNPJ do órgão, contrato, item) — "
+            f"{agora:%d/%m/%Y %H:%M:%S}",
+            f"Banco: {self.db_path}",
+            f"Backup antes da migração: {res['backup']}",
+            "",
+            f"Linhas sem CNPJ examinadas: {res['examinadas']}",
+            f"CNPJ preenchido: {res['preenchidas']}",
+            f"Ambíguas (mais de um órgão): {len(res['ambiguas'])}",
+            f"Sem contrato correspondente: {len(res['sem_contrato'])}",
+            f"Conflito (já havia linha do órgão): {len(res['conflitos'])}",
+            f"JSON de backup: {j['total']} entradas, {j['convertidas']} convertida(s), "
+            f"{j['mantidas']} mantida(s) sem CNPJ" + (f" — ERRO ao gravar: {j['erro']}" if j["erro"] else ""),
+        ]
+        linhas += bloco("AMBÍGUAS — o contrato e o item existem em mais de um órgão. A linha ficou sem CNPJ "
+                        "e não aparece em nenhuma tela. Para resolver: no CMM (Por Contrato), ache o "
+                        "contrato no órgão certo e digite os valores de novo.", res["ambiguas"])
+        linhas += bloco("SEM CONTRATO CORRESPONDENTE — o contrato e o item não estão mais na planilha de "
+                        "contratos (ou mudaram de grafia). A linha ficou sem CNPJ, fora das telas, "
+                        "como já estava.", res["sem_contrato"])
+        linhas += bloco("CONFLITO — o órgão único já tinha uma linha própria para o contrato e o item. "
+                        "A antiga ficou sem CNPJ; a do órgão vale.", res["conflitos"])
+        try:
+            pasta = Path(self.db_path).parent / "logs"
+            pasta.mkdir(exist_ok=True)
+            caminho = pasta / f"migracao_info_extra_cnpj_{agora:%Y%m%d_%H%M%S}.txt"
+            caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+            return caminho
+        except OSError as e:
+            logging.getLogger(__name__).error(f"Relatório da migração de contratos_info_extra não gravado: {e}")
+            return None
 
     @staticmethod
     def _resolve_db_path(db_path):
@@ -719,10 +1030,12 @@ class DatabaseManager:
         ''')
         
         # Tabela de Informações Extras de Contratos (Pacientes e Estoque Manual)
-        # Vínculo por Contrato + Item (Descrição)
+        # Vínculo por Órgão (CNPJ) + Contrato + Item (Descrição) desde
+        # 07/12/2026 — ver SQL_CHAVE_CNPJ no topo do módulo.
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS contratos_info_extra (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cnpj_orgao TEXT NOT NULL DEFAULT '',
                 contrato TEXT,
                 descricao TEXT,
                 qtd_pacientes INTEGER DEFAULT 0,
@@ -736,7 +1049,6 @@ class DatabaseManager:
                 data_atualizacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
-        cursor.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_contratos_info ON contratos_info_extra(contrato, descricao)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_contratos_vigencia ON contratos(vigencia)')
         # Junções por número de contrato — reservas e vendas apontam para cá.
         # Sem este índice cada checagem varre as 31 mil linhas: a consulta de
@@ -752,6 +1064,9 @@ class DatabaseManager:
             ("cmm_override", "ALTER TABLE contratos_info_extra ADD COLUMN cmm_override REAL DEFAULT NULL"),
             ("prioridade", "ALTER TABLE contratos_info_extra ADD COLUMN prioridade TEXT DEFAULT NULL"),
             ("oportunidade", "ALTER TABLE contratos_info_extra ADD COLUMN oportunidade TEXT DEFAULT NULL"),
+            # 07/12/2026: as linhas antigas nascem sem órgão ('') e recebem o
+            # CNPJ em _preencher_cnpj_info_extra, logo depois do init_db.
+            ("cnpj_orgao", "ALTER TABLE contratos_info_extra ADD COLUMN cnpj_orgao TEXT NOT NULL DEFAULT ''"),
         ]:
             try:
                 cursor.execute(f"SELECT {col} FROM contratos_info_extra LIMIT 1")
@@ -760,7 +1075,12 @@ class DatabaseManager:
                     cursor.execute(sql)
                 except sqlite3.OperationalError:
                     pass
-        
+        # A chave única era (contrato, descricao) — o índice antigo impediria
+        # o mesmo contrato e item em dois órgãos. Depois da coluna, nunca antes.
+        cursor.execute('DROP INDEX IF EXISTS idx_contratos_info')
+        cursor.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_contratos_info_cnpj '
+                       'ON contratos_info_extra(cnpj_orgao, contrato, descricao)')
+
         # Tabela de Unificação de Clientes (mesmo cliente com nomes diferentes por UF)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS clientes_unificados (
@@ -2108,7 +2428,11 @@ class DatabaseManager:
 
             # Se o Excel tiver coluna de pacientes: atualiza info_extra
             if 'qtd_pacientes' in df_banco.columns:
-                df_pac = df_banco[['contrato', 'descricao', 'orgao', 'data_contrato', 'vigencia', 'qtd_pacientes']].copy()
+                # O CNPJ é parte da chave desde 07/12/2026: sem ele, o nº de
+                # pacientes de um órgão caía no outro com o mesmo contrato.
+                if 'cnpj' not in df_banco.columns:
+                    df_banco['cnpj'] = None
+                df_pac = df_banco[['contrato', 'descricao', 'orgao', 'data_contrato', 'vigencia', 'qtd_pacientes', 'cnpj']].copy()
                 df_pac = df_pac.dropna(subset=['contrato', 'descricao', 'orgao'])
                 df_pac['qtd_pacientes'] = pd.to_numeric(df_pac['qtd_pacientes'], errors='coerce').fillna(0).astype(int)
                 df_pac['_dt'] = pd.to_datetime(df_pac['data_contrato'], errors='coerce').fillna(
@@ -2116,9 +2440,18 @@ class DatabaseManager:
                 )
                 df_pac = df_pac.sort_values(['orgao', 'descricao', '_dt'], ascending=[True, True, False])
                 df_mais_recente = df_pac.drop_duplicates(subset=['orgao', 'descricao'], keep='first')
+                sem_cnpj = 0
                 for _, row in df_mais_recente.iterrows():
                     if pd.notna(row['contrato']) and pd.notna(row['descricao']) and row['qtd_pacientes'] >= 0:
-                        self.salvar_info_contrato(str(row['contrato']).strip(), str(row['descricao']).strip(), 'qtd_pacientes', int(row['qtd_pacientes']))
+                        ok_pac, _ = self.salvar_info_contrato(
+                            str(row['contrato']).strip(), str(row['descricao']).strip(), 'qtd_pacientes',
+                            int(row['qtd_pacientes']), cnpj_orgao=row['cnpj'])
+                        if not ok_pac and not chave_cnpj(row['cnpj']):
+                            sem_cnpj += 1
+                if sem_cnpj:
+                    logging.getLogger(__name__).warning(
+                        f"Importação de contratos: {sem_cnpj} nº de pacientes não gravado(s) "
+                        f"porque a linha veio sem CNPJ do órgão.")
 
             msg = f"{len(df_para_inserir)} contratos importados."
             if removidos > 0:
@@ -2129,15 +2462,25 @@ class DatabaseManager:
         finally:
             conn.close()
 
-    def salvar_info_contrato(self, contrato, descricao, campo, valor, data_referencia=None):
+    def salvar_info_contrato(self, contrato, descricao, campo, valor, data_referencia=None, cnpj_orgao=None):
         """
         Salva informação extra (pacientes ou estoque) para um item de contrato.
         campo: um dos campos permitidos em CAMPOS_INFO_CONTRATO
         data_referencia: data opcional para estoque_secretaria (YYYY-MM-DD).
                          Se omitida, usa CURRENT_TIMESTAMP.
+        cnpj_orgao: CNPJ do órgão do contrato, com ou sem pontuação. Obrigatório
+                    desde 07/12/2026: o mesmo contrato e item existe em mais de
+                    um órgão, e sem o CNPJ o dado caía no órgão errado. Sem ele,
+                    nada é gravado (não há como saber de quem é).
         """
         if campo not in CAMPOS_INFO_CONTRATO:
             return False, f"Campo '{campo}' não permitido."
+        cnpj = chave_cnpj(cnpj_orgao)
+        if not cnpj:
+            return False, ("Falta o CNPJ do órgão: o mesmo contrato e item pode existir em "
+                           "mais de um órgão, e o dado não foi gravado.")
+        contrato = str(contrato or "").strip()
+        descricao = str(descricao or "").strip()
         # SEGURANÇA: campo foi validado contra whitelist CAMPOS_INFO_CONTRATO acima.
         # Nomes de coluna não podem ser parametrizados em SQL; uso de f-string aqui é
         # intencional e seguro — campo pertence ao conjunto fixo e imutável da whitelist.
@@ -2146,7 +2489,8 @@ class DatabaseManager:
             with self._write_lock:
                 with self._conn_scope() as conn:
                     cursor = conn.cursor()
-                    cursor.execute("SELECT id FROM contratos_info_extra WHERE contrato = ? AND descricao = ?", (contrato, descricao))
+                    cursor.execute("SELECT id FROM contratos_info_extra WHERE cnpj_orgao = ? AND contrato = ? AND descricao = ?",
+                                   (cnpj, contrato, descricao))
                     row = cursor.fetchone()
                     if campo == "estoque_secretaria":
                         # Sempre que lançar estoque secretaria, salva também a data do lançamento
@@ -2165,19 +2509,19 @@ class DatabaseManager:
                         else:
                             if data_referencia:
                                 cursor.execute(
-                                    "INSERT INTO contratos_info_extra (contrato, descricao, estoque_secretaria, estoque_secretaria_data) VALUES (?, ?, ?, ?)",
-                                    (contrato, descricao, valor, data_referencia),
+                                    "INSERT INTO contratos_info_extra (cnpj_orgao, contrato, descricao, estoque_secretaria, estoque_secretaria_data) VALUES (?, ?, ?, ?, ?)",
+                                    (cnpj, contrato, descricao, valor, data_referencia),
                                 )
                             else:
                                 cursor.execute(
-                                    "INSERT INTO contratos_info_extra (contrato, descricao, estoque_secretaria, estoque_secretaria_data) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
-                                    (contrato, descricao, valor),
+                                    "INSERT INTO contratos_info_extra (cnpj_orgao, contrato, descricao, estoque_secretaria, estoque_secretaria_data) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                                    (cnpj, contrato, descricao, valor),
                                 )
                         # Backup em arquivo
                         extra_data = {"estoque_secretaria": valor}
                         if data_referencia:
                             extra_data["estoque_secretaria_data"] = data_referencia
-                        self._backup_upsert_extra(contrato, descricao, extra_data)
+                        self._backup_upsert_extra(cnpj, contrato, descricao, extra_data)
                     else:
                         if row:
                             cursor.execute(
@@ -2186,11 +2530,11 @@ class DatabaseManager:
                             )
                         else:
                             cursor.execute(
-                                f"INSERT INTO contratos_info_extra (contrato, descricao, {campo}) VALUES (?, ?, ?)",
-                                (contrato, descricao, valor),
+                                f"INSERT INTO contratos_info_extra (cnpj_orgao, contrato, descricao, {campo}) VALUES (?, ?, ?, ?)",
+                                (cnpj, contrato, descricao, valor),
                             )
                         # Backup em arquivo
-                        self._backup_upsert_extra(contrato, descricao, {campo: valor})
+                        self._backup_upsert_extra(cnpj, contrato, descricao, {campo: valor})
             return True, "Informação salva."
         except Exception as e:
             return False, str(e)
@@ -2242,7 +2586,13 @@ class DatabaseManager:
         """
         conn = self.get_read_connection()
         try:
-            query = """
+            # CORRIGIDO em 07/12/2026: a junção era só (contrato, descricao), e
+            # o dado extra de um órgão aparecia no outro com o mesmo contrato.
+            # A linha sem CNPJ (ambígua na migração) não aparece em órgão
+            # nenhum. O TRIM no número do contrato: a tela grava sem espaço,
+            # e 27 linhas de `contratos` têm espaço nas pontas — antes o dado
+            # digitado nelas sumia ao recarregar.
+            query = f"""
                 SELECT
                     c.*,
                     cie.qtd_pacientes,
@@ -2254,7 +2604,11 @@ class DatabaseManager:
                     cie.prioridade,
                     cie.oportunidade
                 FROM contratos c
-                LEFT JOIN contratos_info_extra cie ON c.contrato = cie.contrato AND c.descricao = cie.descricao
+                LEFT JOIN contratos_info_extra cie
+                       ON cie.cnpj_orgao <> ''
+                      AND cie.cnpj_orgao = {SQL_CHAVE_CNPJ.format("c.cnpj")}
+                      AND cie.contrato = TRIM(c.contrato)
+                      AND cie.descricao = TRIM(c.descricao)
             """
             where_parts = []
             params = []

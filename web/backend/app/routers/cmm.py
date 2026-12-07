@@ -11,6 +11,7 @@ from app.deps import (get_current_user, require_admin, get_backend, get_user_ufs
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
 from services.cmm_consumo import calcular_bases_cmm, resumos_por_cliente, norm_cliente
+from database import chave_cnpj
 
 router = APIRouter(prefix="/api/cmm", tags=["cmm"])
 logger = logging.getLogger("oncoprod.cmm")
@@ -446,7 +447,9 @@ def calcular_cmm(
 
     # (CMM historico + ultima compra ja vem prontos da base cacheada — nao recalcular aqui)
 
-    COLS_STR = ["laboratorio", "contrato", "orgao", "uf_cliente", "descricao",
+    # "cnpj" (07/12/2026): a tela manda o CNPJ da linha ao editar — é parte da
+    # chave dos dados extras, e o mesmo contrato existe em mais de um órgão.
+    COLS_STR = ["laboratorio", "contrato", "cnpj", "orgao", "uf_cliente", "descricao",
                 "modalidade", "vigencia", "estoque_secretaria_data", "prioridade", "oportunidade",
                 "_ult_compra_data", "_cmm_data_max", "_cmm_metodo",
                 "_cmm_contrato_metodo", "_cmm_cliente_metodo",
@@ -1214,6 +1217,9 @@ def cmm_por_produto(
 # Info Contrato
 # ---------------------------------------------------------------------------
 class InfoContratoIn(BaseModel):
+    # CNPJ do órgão da linha (07/12/2026). None = tela aberta antes da
+    # atualização, que não manda o campo; "" = contrato importado sem CNPJ.
+    cnpj: Optional[str] = None
     contrato: str
     descricao: str
     campo: str
@@ -1231,9 +1237,20 @@ def salvar_info_contrato(
 ):
     if body.campo not in CAMPOS_PERMITIDOS_CMM:
         raise HTTPException(status_code=400, detail=f"Campo '{body.campo}' nao permitido. Use: {sorted(CAMPOS_PERMITIDOS_CMM)}")
+    # A chave dos dados extras inclui o órgão desde 07/12/2026 (o mesmo
+    # contrato e item existe em mais de um). Sem o CNPJ não há como saber de
+    # quem é o valor: recusa em vez de gravar no órgão errado.
+    if body.cnpj is None:
+        raise HTTPException(status_code=409, detail=(
+            "A tela está desatualizada e não informou o órgão do contrato. "
+            "Recarregue a página (F5) e salve de novo."))
+    if not chave_cnpj(body.cnpj):
+        raise HTTPException(status_code=400, detail=(
+            "Este contrato veio sem CNPJ do órgão na planilha importada; sem ele "
+            "o dado extra não tem a quem pertencer."))
     ok, msg = backend.contratos.db.salvar_info_contrato(
         body.contrato.strip(), body.descricao.strip(), body.campo, body.valor.strip() or None,
-        data_referencia=body.data_referencia,
+        data_referencia=body.data_referencia, cnpj_orgao=body.cnpj,
     )
     if not ok:
         raise HTTPException(status_code=500, detail=msg)
