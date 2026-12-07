@@ -14,6 +14,7 @@ import pandas as pd
 from app.deps import get_current_user, require_admin, get_backend
 from app.erro_seguro import mensagem_erro_segura
 from app.routers.meta import set_import_date
+from app.routers.vendas import pos_importacao_vendas
 from services import utils as svc_utils
 
 router = APIRouter(prefix="/api/importar", tags=["importar"])
@@ -138,6 +139,10 @@ async def importar_contratos(
 #  Havia três implementações divergentes antes disso.
 
 
+class FalhaGravacaoVendas(Exception):
+    """`inserir_vendas` devolveu (False, erro): nada foi gravado."""
+
+
 def _processar_arquivo_vendas(caminho: str, nome_arquivo: str, backend) -> dict:
     """
     Processa um único arquivo de vendas (Excel ou CSV).
@@ -260,7 +265,13 @@ def _processar_arquivo_vendas(caminho: str, nome_arquivo: str, backend) -> dict:
     df_banco = df_banco[df_banco["QUANTIDADE"] > 0]
 
     antes = len(df_banco)
-    backend.db.inserir_vendas(df_banco)
+    # CORRIGIDO em 07/12/2026 (item 6 dos riscos): o retorno era ignorado. Com
+    # o banco travado ou o disco cheio, `inserir_vendas` devolvia (False, erro),
+    # a rota respondia "ok" e ainda marcava a data da importação — a tela dizia
+    # "importado hoje" sem nenhuma venda nova gravada.
+    ok, msg = backend.db.inserir_vendas(df_banco)
+    if not ok:
+        raise FalhaGravacaoVendas(msg)
     return {"registros": antes, "arquivo": nome}
 
 
@@ -287,13 +298,16 @@ async def importar_vendas(
 
     try:
         result = _processar_arquivo_vendas(tmp_path, file.filename, backend)
-        set_import_date(backend, "vendas_ultima_importacao")
-        try:
-            from app.routers.cmm import invalidar_cache_vendas
-            invalidar_cache_vendas()
-        except Exception as e:
-            logger.warning("Cache não invalidado (%s) — a tela pode mostrar dado velho.", e)
-        return {"ok": True, **result}
+        # Passo único de toda importação de vendas (07/12/2026): marca a data,
+        # limpa os caches e REAGREGA o resumo — antes o upload manual não
+        # reagregava e o Dashboard Comparativo ficava com os totais velhos.
+        pos = pos_importacao_vendas(backend)
+        return {"ok": True, **result, "agregado": (pos.get("agregado") or {}).get("total")}
+    except FalhaGravacaoVendas as e:
+        logger.error("Vendas NÃO gravadas (%s): %s", file.filename, e)
+        raise HTTPException(status_code=500, detail=(
+            "As vendas NÃO foram gravadas no banco, e a data da última importação "
+            "não mudou. Tente de novo em alguns minutos; se repetir, avise o administrador."))
     except ValueError as e:
         raise HTTPException(status_code=422, detail=mensagem_erro_segura(e))
     except Exception as e:

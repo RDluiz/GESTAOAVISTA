@@ -27,6 +27,7 @@ aberto.
 """
 import argparse
 import json
+import re
 import shutil
 import sqlite3
 import sys
@@ -206,12 +207,21 @@ def embalar_codigo(zf, raiz: Path = None) -> int:
 
 
 # Quantos backups manter na pasta Backups/. Era 14; reduzido para 7 em
-# 27/10/2026 a pedido do Luiz (cada zip tem ~70 MB). Mude só aqui.
-MANTER_PADRAO = 7
+# 27/10/2026 a pedido do Luiz (cada zip tem ~70 MB). Volta a 14 em 07/12/2026
+# (decisão 4 do Luiz): com até 2 backups por dia, 7 cobriam só uns 3,5 dias.
+# Mude só aqui.
+MANTER_PADRAO = 14
+
+# Só os backups datados (backup_AAAAMMDD_HHMMSS*.zip) entram na rotação. Os
+# `backup_antes_*.zip` (cópia antes de uma mudança grande) ficam fora: antes
+# ocupavam vaga das 7 e, por ordenarem por último no nome, nunca saíam
+# (07/12/2026, decisão 4).
+_DATADO = re.compile(r"^backup_\d{8}_\d{6}.*\.zip$")
 
 
 def rotacionar(manter: int):
-    backups = sorted(PASTA_BACKUP.glob("backup_*.zip")) if PASTA_BACKUP.exists() else []
+    backups = sorted(p for p in PASTA_BACKUP.glob("backup_*.zip")
+                     if _DATADO.match(p.name)) if PASTA_BACKUP.exists() else []
     while len(backups) > manter:
         backups[0].unlink()
         backups = backups[1:]

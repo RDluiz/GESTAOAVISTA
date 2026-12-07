@@ -3447,6 +3447,15 @@ class DatabaseManager:
                     df_save.to_sql(tmp, conn, if_exists='replace', index=False)
                     conn.execute(f"DROP TABLE IF EXISTS [{nome_lower}]")
                     conn.execute(f"ALTER TABLE [{tmp}] RENAME TO [{nome_lower}]")
+                    # 07/12/2026 (item 6 dos riscos): a tabela recriada com o
+                    # MESMO número de linhas tinha a mesma assinatura de cache
+                    # (COUNT, MAX(rowid)) — reimportar reservas mudando só STATUS
+                    # e QTD não aparecia na tela. A marca muda a cada troca, na
+                    # mesma transação, e entra na assinatura de quem faz cache.
+                    conn.execute(
+                        "INSERT INTO app_meta(chave, valor) VALUES(?, '1') ON CONFLICT(chave) "
+                        "DO UPDATE SET valor = CAST(COALESCE(NULLIF(valor, ''), '0') AS INTEGER) + 1",
+                        (f"versao_tabela:{nome_lower}",))
             return True, f"Tabela '{nome_lower}' salva com sucesso."
         except Exception as e:
             return False, f"Erro ao salvar tabela: {e}"

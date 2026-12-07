@@ -75,6 +75,24 @@ def com_apartment(func):
 logger = logging.getLogger(__name__)
 
 
+def aviso_planilha_nao_lida(callback_status, dt, fname, motivo, lista: list) -> str:
+    """Planilha de reservas do Outlook que não pôde ser lida vira aviso (⚠).
+
+    07/12/2026 (item 6 dos riscos): antes, falha ao salvar o anexo, ao ler a
+    planilha ou planilha sem a linha de cabeçalho com EMPENHO sumiam em silêncio
+    (`continue` / `except: pass`) — a importação dizia "concluída" sem aquele dia.
+    """
+    aviso = f"{dt} | {fname}: planilha não lida ({str(motivo)[:200]})"
+    lista.append(aviso)
+    logger.warning("Reservas pelo Outlook: %s", aviso)
+    if callback_status:
+        try:
+            callback_status(f"⚠ {aviso}")
+        except Exception:
+            pass
+    return aviso
+
+
 class OutlookService:
     """Servico de Outlook. Dependencias: db, contratos_service."""
 
@@ -1265,6 +1283,7 @@ class OutlookService:
                     pass
 
             lista_dfs, count = [], 0
+            nao_lidos = []  # 07/12/2026: planilhas que não deu para ler (viram ⚠)
             processed = 0
             newest_report_dt = None
             somente_mais_recente = False
@@ -1356,7 +1375,8 @@ class OutlookService:
                     fpath = CAMINHOS["TEMP"] / fname
                     try:
                         att.SaveAsFile(str(fpath))
-                    except Exception:
+                    except Exception as e:
+                        aviso_planilha_nao_lida(callback_status, dt, fname, f"anexo não salvo: {e}", nao_lidos)
                         continue
 
                     try:
@@ -1402,8 +1422,11 @@ class OutlookService:
                                 datas_processadas.add(dt)
                                 if somente_mais_recente and newest_report_dt is None:
                                     newest_report_dt = dt
-                    except Exception:
-                        pass
+                        else:
+                            aviso_planilha_nao_lida(callback_status, dt, fname,
+                                                    "sem a linha de cabeçalho com EMPENHO", nao_lidos)
+                    except Exception as e:
+                        aviso_planilha_nao_lida(callback_status, dt, fname, e, nao_lidos)
                     finally:
                         if fpath.exists():
                             try:
@@ -1411,6 +1434,8 @@ class OutlookService:
                             except Exception:
                                 pass
 
+            if nao_lidos:
+                callback_status(f"⚠ {len(nao_lidos)} planilha(s) do Outlook não lida(s) — veja os avisos acima.")
             if not lista_dfs:
                 if df_mestre is None or df_mestre.empty:
                     return pd.DataFrame()

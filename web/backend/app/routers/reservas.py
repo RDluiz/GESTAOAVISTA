@@ -92,7 +92,13 @@ def _carregar_reservas(backend, user_ufs=None):
                 row = conn.execute(
                     "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM cache_reservas"
                 ).fetchone()
-                sig = (row[0], row[1])
+                # 07/12/2026 (item 6): + a versão da tabela, que muda a cada
+                # recriação (`salvar_dataframe`). Só contagem e rowid não viam
+                # a reimportação com o mesmo nº de linhas (STATUS/QTD novos).
+                versao = conn.execute(
+                    "SELECT valor FROM app_meta WHERE chave = 'versao_tabela:cache_reservas'"
+                ).fetchone()
+                sig = (row[0], row[1], versao[0] if versao else None)
     except Exception as e:
         logger.warning(f"Assinatura de cache_reservas indisponível: {e}")
 

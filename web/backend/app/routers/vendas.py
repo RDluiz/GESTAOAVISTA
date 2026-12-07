@@ -839,6 +839,25 @@ def invalidar_todo_cache(backend) -> dict:
     return backend.db.reagregar_vendas()
 
 
+def pos_importacao_vendas(backend, callback_status=None) -> dict:
+    """Passo ÚNICO depois de toda importação de vendas que GRAVOU.
+
+    Criado em 07/12/2026 (item 6 dos riscos): cada caminho fazia o seu pedaço.
+    As importações do MobileLink e da pasta Onco+ marcavam a data, limpavam os
+    caches e reagregavam; o upload manual (`importar.py`) só limpava o cache do
+    CMM — o Dashboard Comparativo seguia com os totais velhos até alguém
+    reagregar. Agora todos chamam esta função, e só DEPOIS de a gravação dar
+    certo (quem falhou não marca a data).
+    """
+    data = set_import_date(backend, "vendas_ultima_importacao")
+    if callback_status:
+        callback_status("Reconstruindo agregado de vendas...")
+    agregado = invalidar_todo_cache(backend)  # limpa o TTL e o CMM e reagrega
+    if callback_status:
+        callback_status(f"Agregado: {(agregado or {}).get('total', 0)} linhas")
+    return {"data_importacao": data, "agregado": agregado}
+
+
 # ---------------------------------------------------------------------------
 # POST /api/vendas/reagregar — reconstrói materialized view manualmente
 # ---------------------------------------------------------------------------
@@ -936,17 +955,7 @@ def importar_mobilelink(
             callback_status("Importando arquivos da pasta Onco+...")
             sucesso, resultado = backend.importar_arquivos_vendas(callback_status)
             if sucesso:
-                set_import_date(backend, "vendas_ultima_importacao")
-                # Invalida cache CMM
-                try:
-                    from app.routers.cmm import invalidar_cache_vendas
-                    invalidar_cache_vendas()
-                except Exception as e:
-                    logger.warning("Cache não invalidado (%s) — a tela pode mostrar dado velho.", e)
-                # Reconstrói agregado e limpa cache TTL
-                callback_status("Reconstruindo agregado de vendas...")
-                agg_result = invalidar_todo_cache(backend)
-                callback_status(f"Agregado: {agg_result.get('total', 0)} linhas")
+                pos_importacao_vendas(backend, callback_status)
                 msg_queue.put(("ok", resultado))
             else:
                 msg_queue.put(("erro", resultado))
@@ -990,15 +999,7 @@ def importar_onco(
         try:
             sucesso, resultado = backend.importar_arquivos_vendas(callback_status)
             if sucesso:
-                set_import_date(backend, "vendas_ultima_importacao")
-                try:
-                    from app.routers.cmm import invalidar_cache_vendas
-                    invalidar_cache_vendas()
-                except Exception as e:
-                    logger.warning("Cache não invalidado (%s) — a tela pode mostrar dado velho.", e)
-                callback_status("Reconstruindo agregado de vendas...")
-                agg_result = invalidar_todo_cache(backend)
-                callback_status(f"Agregado: {agg_result.get('total', 0)} linhas")
+                pos_importacao_vendas(backend, callback_status)
                 msg_queue.put(("ok", resultado))
             else:
                 msg_queue.put(("erro", resultado))

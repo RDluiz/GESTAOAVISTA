@@ -24,7 +24,7 @@ class _TTLCache:
     """Cache thread-safe com expiração por TTL.
 
     Estrutura interna:
-        _store[key] = (timestamp_criacao, resultado)
+        _store[key] = (timestamp_criacao, resultado, validade_em_segundos)
         _ttl_seconds: tempo de vida padrão em segundos
 
     A limpeza de entradas expiradas é lazy (feita na leitura).
@@ -50,14 +50,20 @@ class _TTLCache:
             entry = self._store.get(key)
             if entry is None:
                 return None
-            created_at, value = entry
-            # Não verificamos expiração aqui — quem chama decide
+            # CORRIGIDO em 07/12/2026 (item 6 dos riscos): antes o get() não
+            # conferia a validade ("quem chama decide") e o set() ignorava o
+            # `ttl` — o "cache de 5 min" do dashboard de vendas nunca vencia.
+            # Agora o valor gravado com validade vence na leitura.
+            created_at, value, ttl = entry
+            if ttl is not None and (time.time() - created_at) >= ttl:
+                del self._store[key]
+                return None
             return value
 
     def set(self, key: str, value, ttl: int):
         """Armazena valor com timestamp de criação."""
         with self._lock:
-            self._store[key] = (time.time(), value)
+            self._store[key] = (time.time(), value, ttl)
 
     def invalidate_all(self):
         """Limpa todo o cache (forçado por importação de dados)."""
@@ -91,7 +97,7 @@ class _TTLCache:
                 with self._lock:
                     entry = self._store.get(key)
                     if entry is not None:
-                        created_at, value = entry
+                        created_at, value = entry[0], entry[1]
                         if (now - created_at) < seconds:
                             return value
                         # Expirado — remove lazy
@@ -100,7 +106,7 @@ class _TTLCache:
                 # Cache miss — executa e armazena
                 result = func(*args, **kwargs)
                 with self._lock:
-                    self._store[key] = (now, result)
+                    self._store[key] = (now, result, seconds)
                 return result
             return wrapper
         return decorator

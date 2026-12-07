@@ -432,6 +432,12 @@ class BackendLogica:
                     pass
 
             if "erro" in resultado:
+                # 07/12/2026 (item 6 dos riscos): o arquivo que não pôde ser
+                # lido sumia em silêncio — o dia ficava sem baixa e ninguém
+                # sabia. Agora vira aviso, na tela na hora e no resultado.
+                aviso = f"{data_br}: arquivo não lido ({str(resultado['erro'])[:200]})"
+                avisos.append(aviso)
+                _cb(f"⚠ {aviso}")
                 continue
             # 04/12/2026 (item 2 dos riscos): a trava da baixa explica em
             # `avisos` o que deixou de fazer (arquivo antigo ignorado, baixa
