@@ -9,8 +9,10 @@ roteador:
 3. A renovação tem teto absoluto desde o login (SESSAO_MAX_HORAS, padrão 12 h).
 4. Quem ainda deve trocar a senha leva 403 em tudo, menos troca de senha e /me
    (o logout é só do navegador: não há rota de logout).
-5. O limite de login conta pelo IP real (CF-Connecting-IP / X-Forwarded-For)
-   só quando a conexão vem de 127.0.0.1; de outro IP o cabeçalho é ignorado.
+5. O limite de login conta pelo IP real. Fase 3B (item c): PROXY_CONFIAVEL no
+   .env — "nenhum" (padrão) não lê cabeçalho nenhum; "cloudflare" lê só o
+   CF-Connecting-IP, e só da conexão local (o cloudflared). X-Forwarded-For
+   nunca é lido, e o uvicorn sobe com --no-proxy-headers.
 6. /api/health anônimo devolve só {"status"}; contagens e backup, só ao admin.
 8. Token de teste: scripts/token_teste.py (confirmação, até 15 min, só na tela).
 O item 7 (erro sem texto cru) está em test_erro_sem_texto_cru.py.
@@ -169,7 +171,9 @@ def test_nenhum_bat_abre_para_a_rede():
 
 def test_iniciar_rapido_continua_sem_reload_e_sem_host_aberto():
     api = [l for l in _linhas_que_rodam(WEB / "iniciar_rapido.bat") if "uvicorn app.main:app" in l]
-    assert api == ["python -m uvicorn app.main:app --port 8000"]
+    # Fase 3B (item c): --no-proxy-headers de propósito — ver o teste do uvicorn
+    # na seção 5.
+    assert api == ["python -m uvicorn app.main:app --port 8000 --no-proxy-headers"]
 
 
 # Fase 3B a+b (07/12/2026): o Luiz apagou à mão os scripts de subida antigos —
@@ -385,18 +389,33 @@ def _req(ip, cabecalhos):
                     "headers": [(k.lower().encode(), v.encode()) for k, v in cabecalhos.items()]})
 
 
-@pytest.mark.parametrize("ip, cabecalhos, esperado", [
-    ("127.0.0.1", {"CF-Connecting-IP": "200.10.0.1"}, "200.10.0.1"),
-    ("127.0.0.1", {"X-Forwarded-For": "6.6.6.6, 200.10.0.2"}, "200.10.0.2"),
-    ("127.0.0.1", {"CF-Connecting-IP": "lixo", "X-Forwarded-For": "200.10.0.3"}, "200.10.0.3"),
-    ("127.0.0.1", {"CF-Connecting-IP": "2804:14c::1"}, "2804:14c::1"),
-    ("127.0.0.1", {}, "127.0.0.1"),
-    ("127.0.0.1", {"X-Forwarded-For": "não é ip"}, "127.0.0.1"),
-    ("192.168.0.9", {"CF-Connecting-IP": "200.10.0.1"}, "192.168.0.9"),
-    ("192.168.0.9", {"X-Forwarded-For": "200.10.0.1"}, "192.168.0.9"),
+# Fase 3B (item c, 07/12/2026): na Fase 3 o código adivinhava o proxy (vinda
+# de 127.0.0.1 = túnel) e lia CF-Connecting-IP e o último X-Forwarded-For. Mas
+# de 127.0.0.1 também vem quem usa o navegador do próprio servidor, e nada
+# nosso sobrescreve o X-Forwarded-For. Agora quem diz se há proxy é o .env.
+@pytest.fixture
+def proxy(monkeypatch):
+    from app import config
+    return lambda modo: monkeypatch.setattr(config, "PROXY_CONFIAVEL", modo)
+
+
+@pytest.mark.parametrize("modo, ip, cabecalhos, esperado", [
+    # nenhum (o padrão): o IP é o da conexão, venha o cabeçalho que vier
+    ("nenhum", "127.0.0.1", {"CF-Connecting-IP": "200.10.0.1"}, "127.0.0.1"),
+    ("nenhum", "127.0.0.1", {"X-Forwarded-For": "200.10.0.2"}, "127.0.0.1"),
+    ("nenhum", "192.168.0.9", {"CF-Connecting-IP": "200.10.0.1"}, "192.168.0.9"),
+    # cloudflare: só o CF-Connecting-IP (a borda da Cloudflare sobrescreve o
+    # que o cliente mandar), e só da conexão local, que é a do cloudflared
+    ("cloudflare", "127.0.0.1", {"CF-Connecting-IP": "200.10.0.1"}, "200.10.0.1"),
+    ("cloudflare", "127.0.0.1", {"CF-Connecting-IP": "2804:14c::1"}, "2804:14c::1"),
+    ("cloudflare", "127.0.0.1", {"X-Forwarded-For": "200.10.0.2"}, "127.0.0.1"),
+    ("cloudflare", "127.0.0.1", {"CF-Connecting-IP": "lixo", "X-Forwarded-For": "200.10.0.3"}, "127.0.0.1"),
+    ("cloudflare", "127.0.0.1", {}, "127.0.0.1"),
+    ("cloudflare", "192.168.0.9", {"CF-Connecting-IP": "200.10.0.1"}, "192.168.0.9"),
 ])
-def test_ip_do_cliente(ip, cabecalhos, esperado):
+def test_ip_do_cliente(proxy, modo, ip, cabecalhos, esperado):
     from app.limiter import ip_do_cliente
+    proxy(modo)
     assert ip_do_cliente(_req(ip, cabecalhos)) == esperado
 
 
@@ -405,25 +424,46 @@ def _tentativas(cliente, n, cabecalhos):
     return [_login(cliente, "NINGUEM", "errada", cabecalhos).status_code for _ in range(n)]
 
 
-def test_dois_ips_reais_pelo_tunel_nao_se_bloqueiam(usuarios):
+def test_nenhum_cabecalho_forjado_de_127_nao_abre_conta_nova(usuarios, proxy):
+    # ACEITE da Fase 3B (c): com "nenhum", cabeçalho forjado vindo de
+    # 127.0.0.1 é ignorado — trocar o IP a cada tentativa não escapa do limite.
     from fastapi.testclient import TestClient
     from app.limiter import limiter
+    proxy("nenhum")
+    limiter.reset()
+    try:
+        local = TestClient(app, client=("127.0.0.1", 50000))
+        codigos = [_login(local, "NINGUEM", "errada", {"CF-Connecting-IP": f"200.20.0.{i}",
+                                                       "X-Forwarded-For": f"200.30.0.{i}"}).status_code
+                   for i in range(6)]
+        assert codigos == [401] * 5 + [429]
+    finally:
+        limiter.reset()
+
+
+def test_cloudflare_dois_ips_reais_nao_se_bloqueiam(usuarios, proxy):
+    # ACEITE da Fase 3B (c): com "cloudflare", dois CF-Connecting-IP
+    # diferentes não se bloqueiam.
+    from fastapi.testclient import TestClient
+    from app.limiter import limiter
+    proxy("cloudflare")
     limiter.reset()
     try:
         tunel = TestClient(app, client=("127.0.0.1", 50000))
         assert _tentativas(tunel, 6, {"CF-Connecting-IP": "200.10.0.1"}) == [401] * 5 + [429]
         assert _tentativas(tunel, 6, {"CF-Connecting-IP": "200.10.0.2"}) == [401] * 5 + [429]
-        # pelo X-Forwarded-For vale o último item; o da esquerda, que o
-        # cliente escreve, não abre conta nova
-        assert _tentativas(tunel, 3, {"X-Forwarded-For": "1.1.1.1, 200.10.0.3"}) == [401] * 3
-        assert _tentativas(tunel, 3, {"X-Forwarded-For": "2.2.2.2, 200.10.0.3"}) == [401, 401, 429]
+        # X-Forwarded-For não abre conta nova: sem CF-Connecting-IP, tudo cai
+        # na conta da conexão
+        assert _tentativas(tunel, 6, {"X-Forwarded-For": "200.10.0.3"}) == [401] * 5 + [429]
+        assert _tentativas(tunel, 1, {"X-Forwarded-For": "200.10.0.4"}) == [429]
     finally:
         limiter.reset()
 
 
-def test_cabecalho_forjado_de_fora_do_127_e_ignorado(usuarios):
+def test_cloudflare_cabecalho_de_fora_do_127_e_ignorado(usuarios, proxy):
     from fastapi.testclient import TestClient
     from app.limiter import limiter
+    proxy("cloudflare")
     limiter.reset()
     try:
         de_fora = TestClient(app, client=("192.168.0.50", 50000))
@@ -432,6 +472,50 @@ def test_cabecalho_forjado_de_fora_do_127_e_ignorado(usuarios):
         assert codigos == [401] * 5 + [429]
     finally:
         limiter.reset()
+
+
+@pytest.mark.parametrize("valor, esperado", [
+    (None, "nenhum"), ("", "nenhum"), ("  nenhum ", "nenhum"),
+    ("cloudflare", "cloudflare"), (" CloudFlare ", "cloudflare"),
+])
+def test_proxy_confiavel_padrao_e_nenhum(valor, esperado):
+    from app.config import proxy_confiavel
+    assert proxy_confiavel(valor) == esperado
+
+
+@pytest.mark.parametrize("valor", ["cloudfare", "x-forwarded-for", "todos", "1"])
+def test_proxy_confiavel_com_erro_de_digitacao_nao_sobe(valor):
+    # erro de digitação não vira "nenhum" calado: pelo túnel, isso juntaria
+    # todos os consultores numa conta só do limite de login
+    from app.config import proxy_confiavel
+    with pytest.raises(RuntimeError, match="PROXY_CONFIAVEL"):
+        proxy_confiavel(valor)
+
+
+def test_proxy_confiavel_vem_do_env():
+    env = {**os.environ, "SECRET_KEY": "qualquer"}
+    codigo = "from app.config import PROXY_CONFIAVEL as p; print(p)"
+    r = subprocess.run([sys.executable, "-c", codigo], cwd=BACKEND, capture_output=True, text=True,
+                       timeout=60, env={**env, "PROXY_CONFIAVEL": "cloudflare"})
+    assert r.stdout.strip() == "cloudflare", r.stderr
+    r = subprocess.run([sys.executable, "-c", codigo], cwd=BACKEND, capture_output=True, text=True,
+                       timeout=60, env={**env, "PROXY_CONFIAVEL": "cloudfare"})
+    assert r.returncode != 0 and "PROXY_CONFIAVEL" in r.stderr
+    exemplo = (RAIZ / ".env.example").read_text(encoding="utf-8")
+    assert "PROXY_CONFIAVEL=nenhum" in exemplo.splitlines()
+
+
+def test_uvicorn_sobe_sem_ler_x_forwarded_for():
+    # O uvicorn 0.40 vem com --proxy-headers ligado e confia em 127.0.0.1: de
+    # lá (o túnel, o navegador do servidor) ele troca o IP da conexão pelo
+    # X-Forwarded-For ANTES do app ver a requisição — e o modo "nenhum" leria
+    # o cabeçalho sem saber. Toda subida da API desliga isso.
+    subidas = [(bat.name, l) for bat in sorted(WEB.glob("*.bat")) + sorted(RAIZ.glob("*.bat"))
+               for l in _linhas_que_rodam(bat) if "uvicorn app.main:app" in l]
+    assert {nome for nome, _ in subidas} == {"iniciar_rapido.bat", "start_local.bat"}
+    for nome, linha in subidas:
+        assert "--no-proxy-headers" in linha, (nome, linha)
+        assert "forwarded-allow-ips" not in linha, (nome, linha)
 
 
 # ── 6. /api/health ──────────────────────────────────────────────────────────

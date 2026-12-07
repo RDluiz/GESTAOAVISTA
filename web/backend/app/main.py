@@ -1,6 +1,6 @@
 """
 GESTÃO A VISTA Web API — FastAPI
-Inicie com: uvicorn app.main:app --port 8000
+Inicie com: uvicorn app.main:app --port 8000 --no-proxy-headers (ver app/limiter.py)
 (só em 127.0.0.1, sem --reload; desenvolvimento: web/start_dev.bat)
 """
 import os

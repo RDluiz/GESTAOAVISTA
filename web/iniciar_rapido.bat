@@ -46,8 +46,10 @@ echo.
 echo Sistema em http://localhost:8000   (feche esta janela para desligar)
 if "%AGENDADOR_EXTERNO%"=="1" echo Modo CONSULTA: rotinas diarias desligadas neste computador.
 echo.
-REM Abre o navegador quando a API responder (em segundo plano).
+REM Abre o navegador quando a API responder.
 start "" /b python abrir_navegador.py
 cd backend
-python -m uvicorn app.main:app --port 8000
+python -m uvicorn app.main:app --port 8000 --no-proxy-headers
+REM --no-proxy-headers: o IP do cliente vem so da conexao; o X-Forwarded-For
+REM nunca e lido (PROXY_CONFIAVEL no .env, 07/12/2026).
 pause

@@ -9,7 +9,7 @@ browser é manual — são 2 minutos de clique.
 ```bash
 # Terminal 1 — backend FastAPI (porta 8000)
 cd web/backend
-python -m uvicorn app.main:app --port 8000 --host 127.0.0.1
+python -m uvicorn app.main:app --port 8000 --host 127.0.0.1 --no-proxy-headers
 
 # Terminal 2 — frontend React/Vite (porta 5174, proxy /api -> 8000)
 cd web/frontend

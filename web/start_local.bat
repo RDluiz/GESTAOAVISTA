@@ -73,7 +73,9 @@ REM --- Backend (porta 8000, so neste computador) ---
 python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" >nul 2>&1
 if not errorlevel 1 goto backend_ok
 echo  [INICIANDO] Backend...
-start "GESTAO-BACKEND" cmd /k "cd /d "%~dp0backend" && title GESTAO BACKEND && echo Backend em http://localhost:8000 && python -m uvicorn app.main:app %RELOAD% --port 8000 --host 127.0.0.1"
+REM --no-proxy-headers: o uvicorn nao troca o IP da conexao pelo X-Forwarded-For
+REM (PROXY_CONFIAVEL no .env, 07/12/2026).
+start "GESTAO-BACKEND" cmd /k "cd /d "%~dp0backend" && title GESTAO BACKEND && echo Backend em http://localhost:8000 && python -m uvicorn app.main:app %RELOAD% --port 8000 --host 127.0.0.1 --no-proxy-headers"
 echo  [AGUARDANDO] Backend iniciar (6 segundos)...
 ping -n 7 127.0.0.1 >nul
 goto frontend_start

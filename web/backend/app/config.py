@@ -37,6 +37,25 @@ ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUT
 # (/api/auth/refresh) é recusada depois de SESSAO_MAX_HORAS desde o login.
 SESSAO_MAX_HORAS: float = float(os.environ.get("SESSAO_MAX_HORAS", "12"))
 
+# 07/12/2026 (Fase 3B, item c): proxy na frente da API, para o limite de login
+# contar pelo IP real (app/limiter.py). "nenhum" (padrão): o IP é o da conexão
+# e cabeçalho nenhum é lido. "cloudflare": ligar SÓ com o acesso pelo
+# Cloudflare Tunnel; o IP vem do CF-Connecting-IP. X-Forwarded-For nunca é lido.
+_PROXIES_ACEITOS = ("nenhum", "cloudflare")
+
+
+def proxy_confiavel(valor: str | None) -> str:
+    """PROXY_CONFIAVEL normalizado. Erro de digitação não sobe a API: viraria
+    "nenhum" calado e, pelo túnel, todos os consultores dividiriam a mesma
+    conta do limite de login."""
+    v = (valor or "").strip().lower() or "nenhum"
+    if v not in _PROXIES_ACEITOS:
+        raise RuntimeError(f"PROXY_CONFIAVEL inválido no .env: {valor!r}. Use 'nenhum' ou 'cloudflare'.")
+    return v
+
+
+PROXY_CONFIAVEL: str = proxy_confiavel(os.environ.get("PROXY_CONFIAVEL"))
+
 # Banco de dados dos usuários web (separado do dados.db do desktop)
 # Relativo vale a partir da pasta do sistema (29/10/2026), nunca do cwd.
 _web_db_env = os.environ.get("WEB_DB_PATH", "").strip()

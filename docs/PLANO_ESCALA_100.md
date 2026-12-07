@@ -107,9 +107,11 @@ resposta idêntica byte a byte ao comportamento anterior.
   do projeto. No PC é o mesmo arquivo; num servidor com o banco em outro
   caminho, o backup copiaria o arquivo errado. Corrigir antes de ir para o
   servidor.
-- **Atrás de Nginx**: subir o uvicorn com
-  `--proxy-headers --forwarded-allow-ips=127.0.0.1`, senão o limite de login
-  (5/min) vale para todos os usuários juntos.
+- **Atrás de proxy** (CORRIGIDO em 07/12/2026, Fase 3B): a API sobe com
+  `--no-proxy-headers` e o IP real do limite de login vem só de
+  `PROXY_CONFIAVEL` no `.env` (`cloudflare` lê o CF-Connecting-IP; o
+  X-Forwarded-For nunca é lido). Um Nginx na frente pediria um modo novo
+  ali, com o Nginx sobrescrevendo o cabeçalho que o app passar a ler.
 - A tela do PNCP/Oportunidades recebe `em_outro_processo` no status, mas ainda
   não mostra um selo próprio — a `mensagem` já diz "Varredura em andamento no
   agendador".
