@@ -204,17 +204,19 @@ def moleculas_alvo(db, apenas_vigentes: bool = False, limite: int = 2000,
         base: set[str] = set()
         if fonte in ("auto", FONTE_CARTEIRA):
             where = "TRIM(COALESCE(principio_ativo,'')) <> ''"
+            params: list = []
             if apenas_vigentes:
-                where += " AND DATE(COALESCE(vigencia,'')) >= DATE('now','-24 months')"
+                # CORRIGIDO em 07/12/2026 (Fase 2B): era DATE('now','-24 months'),
+                # que é UTC: das 21h à meia-noite o corte já andava um dia. A data
+                # vem de fora (o `hoje` LOCAL), como no resto deste arquivo.
+                where += " AND DATE(COALESCE(vigencia,'')) >= DATE(?, '-24 months')"
+                params.append(date.today().isoformat())
             if ufs:
                 marcas = ",".join("?" * len(ufs))
                 where += f" AND UPPER(COALESCE(uf_cliente,'')) IN ({marcas})"
-                base |= {_norm(r[0]) for r in conn.execute(
-                    f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}",
-                    [_norm(u) for u in ufs])}
-            else:
-                base |= {_norm(r[0]) for r in conn.execute(
-                    f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}")}
+                params += [_norm(u) for u in ufs]
+            base |= {_norm(r[0]) for r in conn.execute(
+                f"SELECT DISTINCT principio_ativo FROM contratos WHERE {where}", params)}
         if fonte in ("auto", FONTE_REME):
             try:
                 base |= {_norm(r[0]) for r in conn.execute(

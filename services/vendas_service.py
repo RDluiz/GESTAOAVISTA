@@ -21,6 +21,7 @@ except ModuleNotFoundError:
 
 from config import CAMINHOS, MAPA_CONSULTORES
 from . import utils
+from .fuso import serie_utc_para_brasilia
 
 logger = logging.getLogger(__name__)
 
@@ -1236,13 +1237,7 @@ class VendasService:
                 prod_df["Nº PACIENTES"] = 0
 
             # 3. Estoque Estimado
-            prod_df["_last_date"] = pd.to_datetime(prod_df["_last_date"], errors='coerce')
-            prod_df["_adj_date"] = pd.to_datetime(prod_df["_adj_date"], errors='coerce')
-            
-            is_manual = prod_df["_adj_date"].notna() & (prod_df["_last_date"].isna() | (prod_df["_adj_date"] >= prod_df["_last_date"]))
-            prod_df["_base_qty"] = prod_df["_last_qty"].where(~is_manual, prod_df["_adj_qty"])
-            prod_df["_base_date"] = prod_df["_last_date"].where(~is_manual, prod_df["_adj_date"])
-            prod_df["_is_manual"] = is_manual
+            prod_df = escolher_base_estoque(prod_df)
             
             # Calcula dias passados desde a DATA BASE (Compra ou Ajuste) até HOJE
             prod_df["_days_passed"] = (agora - prod_df["_base_date"]).dt.days
@@ -2034,3 +2029,22 @@ class VendasService:
             (logger.error if logger else logging.error)(f"exportar_dashboard_vendas_pdf: {e}", exc_info=True)
             return False, str(e)
 
+
+def escolher_base_estoque(prod_df):
+    """Base do ESTOQUE EST.: a última compra ou o ajuste manual, o mais recente.
+
+    CORRIGIDO em 07/12/2026 (Fase 2B): `data_ajuste` nasce do DEFAULT
+    CURRENT_TIMESTAMP do SQLite (UTC) e era comparada crua com a data da última
+    compra (dia local): um ajuste às 22:30 de Brasília contava como do dia
+    seguinte, passava na frente da compra desse dia e encurtava a conta dos
+    dias. Agora vai para America/Sao_Paulo (services/fuso.py) ANTES da
+    comparação. O gravado no banco não muda.
+    """
+    prod_df["_last_date"] = pd.to_datetime(prod_df["_last_date"], errors='coerce')
+    prod_df["_adj_date"] = serie_utc_para_brasilia(
+        pd.to_datetime(prod_df["_adj_date"], errors='coerce'))
+    is_manual = prod_df["_adj_date"].notna() & (prod_df["_last_date"].isna() | (prod_df["_adj_date"] >= prod_df["_last_date"]))
+    prod_df["_base_qty"] = prod_df["_last_qty"].where(~is_manual, prod_df["_adj_qty"])
+    prod_df["_base_date"] = prod_df["_last_date"].where(~is_manual, prod_df["_adj_date"])
+    prod_df["_is_manual"] = is_manual
+    return prod_df
