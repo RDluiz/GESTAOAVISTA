@@ -18,6 +18,6 @@ cd ..
 
 echo.
 echo ====================================================
-echo  Instalacao concluida! Execute start_web.bat
+echo  Instalacao concluida! Execute iniciar_rapido.bat (uso diario) ou start_dev.bat (para programar)
 echo ====================================================
 pause

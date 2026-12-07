@@ -10,17 +10,17 @@
 ### O que foi feito
 | Item | Mudança |
 |---|---|
-| 1.1 Segredos | `app/models/user.py` reescrito: sem senha padrão no código; usuários com senha antiga → troca obrigatória no 1º login (`deve_trocar_senha`); senha existente **nunca** resetada no boot; admin com senha aleatória impressa no log se não existir. Front: modal de troca obrigatória (não fechável). `start_web.bat`/`start_ngrok.bat`/`start-loop.bat` sem credenciais e sem ngrok. `.env` sem NGROK_AUTHTOKEN. `.env.example` criado. |
+| 1.1 Segredos | `app/models/user.py` reescrito: sem senha padrão no código; usuários com senha antiga → troca obrigatória no 1º login (`deve_trocar_senha`); senha existente **nunca** resetada no boot; admin com senha aleatória impressa no log se não existir. Front: modal de troca obrigatória (não fechável). `start_web.bat`, `start-loop.bat` e o script do túnel sem credenciais e sem túnel (os três apagados em 07/12/2026). `.env` sem o token do túnel. `.env.example` criado. |
 | 1.2/1.3 Escopo fail-closed | `filtros.py` e `deps.py`: coluna ausente ou escopo vazio → **vazio**, nunca "tudo". `escopo_usuario()` deriva o escopo do token (consultor ignora `?consultor=` forjado). `_expandir_uf` (vendas): interseção vazia → sentinela de zero linhas (era o **furo mais grave**: `?consultor=ANA` carregava o país inteiro). |
 | 1.4 Rotas globais fechadas | `relatorio/` (relatório cruzado), `vendas/busca` (SQL com UFs do token), `titulos/resumo` + observações + chaves (recorte por setor), `ajustes`, `clientes_unificados`, `config/consultores/mapa` (consultor vê só o próprio), PNCP/oportunidades/prospecção `marcar_*` com `ufs_permitidas`. |
 | 1.5 RBAC | `require_admin_ou_supervisor` ativado nas destrutivas: `titulos/limpar_outlook`, `importar*`, `cmm/info_contrato`, `recarregar_cache`, `pncp/item`, `auditoria/`, `reme/vigilancia*`, `produtos/importar|monitorar`. Escritas de títulos/obs com pertencimento por setor (404). Matriz em `docs/RBAC.md`. |
 | 1.6 Rate limit | `app/limiter.py` (instância única) + `app.state.limiter` + handler próprio → **429 com Retry-After** (antes: 500). Limites: login 5/min, change-password 10/min, erros 30/min. |
-| 1.7 Headers/HTTPS | `SecurityHeadersMiddleware` (X-Content-Type-Options, X-Frame-Options DENY, Referrer-Policy, HSTS). CSP no `index.html`. `start_https.bat` (TLS se certs existirem). |
+| 1.7 Headers/HTTPS | `SecurityHeadersMiddleware` (X-Content-Type-Options, X-Frame-Options DENY, Referrer-Policy, HSTS). CSP no `index.html`. `start_https.bat` (TLS se certs existirem; apagado em 07/12/2026). |
 | 1.8 Rotas/docs | Auth nas 3 rotas `*_disponivel`. Swagger/Redoc/OpenAPI desligados por padrão (`ENABLE_DOCS=1` para ativar). |
 
 ### O que ficou pendente
-- **Revogar o token do ngrok no painel** (ação sua, 2 min — remover do arquivo não revoga o lado do ngrok).
-- HTTPS real na LAN (mkcert + `start_https.bat`) — feito o roteiro, não aplicado (precisa decidir a máquina servidora e instalar a CA nas máquinas).
+- **Revogar o token do túnel externo no painel do serviço** (ação sua, 2 min — remover do arquivo não revoga o lado do serviço).
+- HTTPS real na LAN (mkcert + `start_https.bat`) — feito o roteiro, não aplicado (precisa decidir a máquina servidora e instalar a CA nas máquinas). *(Abandonado em 07/12/2026: a API escuta só em 127.0.0.1, o HTTPS fica na borda do Cloudflare Tunnel e o `start_https.bat` foi apagado.)*
 - Migração do JWT localStorage → cookie HttpOnly (depende de HTTPS).
 
 ### Risco que ainda existe

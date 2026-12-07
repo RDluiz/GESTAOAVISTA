@@ -51,7 +51,7 @@ isoladamente, não em situação. Trate cada passo como primeira vez.
 - **RE2 — Backup antes de toda escrita em produção** (`copiar_banco.py`), com o
   tamanho do arquivo conferido e reportado. Sem backup confirmado, não escreve.
 - **RE3 — Varredura automática PARADA** durante escrita em produção, e
-  **religada** ao fim (`web/start_web.bat`). Reporte os dois momentos.
+  **religada** ao fim (`web/start_web.bat` na época; apagado em 07/12/2026). Reporte os dois momentos.
 - **RE4 — API instável não se vence na insistência.** Aborto da sonda, HTTP 500
   em série ou `ConnectionError` = **pare, reporte e reagende**. Nunca re-rode em
   laço contra fonte de terceiro.

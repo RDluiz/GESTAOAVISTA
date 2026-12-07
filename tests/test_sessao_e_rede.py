@@ -14,8 +14,12 @@ roteador:
 6. /api/health anônimo devolve só {"status"}; contagens e backup, só ao admin.
 8. Token de teste: scripts/token_teste.py (confirmação, até 15 min, só na tela).
 O item 7 (erro sem texto cru) está em test_erro_sem_texto_cru.py.
+
+Fase 3B a+b (07/12/2026): os scripts de subida antigos (--reload, túnel de
+terceiro, TLS local) foram apagados; nenhum .bat nem doc cita .bat inexistente.
 """
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -166,6 +170,35 @@ def test_nenhum_bat_abre_para_a_rede():
 def test_iniciar_rapido_continua_sem_reload_e_sem_host_aberto():
     api = [l for l in _linhas_que_rodam(WEB / "iniciar_rapido.bat") if "uvicorn app.main:app" in l]
     assert api == ["python -m uvicorn app.main:app --port 8000"]
+
+
+# Fase 3B a+b (07/12/2026): o Luiz apagou à mão os scripts de subida antigos —
+# start_web.bat e start-loop.bat (com --reload), start_https.bat (TLS local,
+# roteiro abandonado) e start_ngrok.bat (túnel de terceiro). Quem segue um doc
+# ou um .bat até um script que não existe acaba improvisando a subida.
+SCRIPTS_APAGADOS = ("start_web.bat", "start-loop.bat", "start_https.bat", "start_ngrok.bat")
+
+
+def test_scripts_de_subida_antigos_nao_voltam():
+    for nome in SCRIPTS_APAGADOS:
+        assert not (WEB / nome).exists(), f"web/{nome} voltou"
+
+
+def test_bat_e_docs_so_citam_bat_que_existe():
+    pastas_de_bat = (WEB, RAIZ, RAIZ / "scripts")
+    existentes = {p.name.lower() for pasta in pastas_de_bat for p in pasta.glob("*.bat")}
+    alvos = [*sorted(WEB.glob("*.bat")), *sorted(RAIZ.glob("*.bat")), RAIZ / "CLAUDE.md",
+             *sorted((RAIZ / "docs").glob("*.md"))]
+    soltos = []
+    for arq in alvos:
+        for n, linha in enumerate(arq.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            # registro datado pode citar o script apagado, desde que diga quando
+            if "apagad" in linha.lower():
+                continue
+            for nome in re.findall(r"(?:%~dp0)?([\w.-]+\.bat)\b", linha, flags=re.IGNORECASE):
+                if nome.lower() not in existentes:
+                    soltos.append(f"{arq.relative_to(RAIZ).as_posix()}:{n}: {nome}")
+    assert not soltos, soltos
 
 
 # ── 2. versão da senha no token ─────────────────────────────────────────────

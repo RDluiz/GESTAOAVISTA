@@ -319,10 +319,10 @@ O `.env` **está** no `.gitignore` (confirmei), e o projeto **não é um reposit
 existe `.git/`. Então "qualquer um com acesso ao repositório pode forjar tokens JWT" não se
 aplica: não há repositório. Segredo em `.env` local é prática padrão, não vulnerabilidade.
 
-O que **é** válido: o próprio `.env` traz um aviso escrito de que o `NGROK_AUTHTOKEN` pode
+O que **é** válido: o próprio `.env` traz um aviso escrito de que o token do túnel de terceiro pode
 estar comprometido, e o token segue lá. Isso é uma decisão sua, não um bug de código:
 
-- **Ngrok:** só você pode revogar, em `dashboard.ngrok.com`.
+- **Túnel de terceiro:** só você pode revogar o token, no painel do serviço.
 - **SECRET_KEY:** trocar é 1 comando, mas **invalida todas as sessões web** (todos
   reautenticam). Deixei intacta para não te derrubar sem aviso.
 
@@ -402,7 +402,7 @@ regressão; `integrity_check` = ok depois de tudo.
 ## 6. O que ainda precisa de você
 
 1. **Reiniciar o sistema** para o índice FTS5 ser criado (automático, ~0,3 s).
-2. **Decidir sobre os segredos** — revogar o token ngrok; trocar a `SECRET_KEY` sabendo que
+2. **Decidir sobre os segredos** — revogar o token do túnel de terceiro; trocar a `SECRET_KEY` sabendo que
    derruba as sessões ativas.
 3. **Testes automatizados** (M8) — é o pré-requisito honesto para as Fases 2 e 3. Sem eles,
    quebrar `database.py` em módulos é aposta, não refatoração. Comece por `hash_venda`,

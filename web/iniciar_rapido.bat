@@ -4,7 +4,7 @@ title GESTAO A VISTA - modo rapido
 REM ============================================================
 REM  MODO RAPIDO: telas compiladas + backend sem --reload.
 REM  Uma janela so, porta 8000, sem Node rodando.
-REM  Para PROGRAMAR continue usando start_web.bat (modo dev).
+REM  Para PROGRAMAR continue usando start_dev.bat (modo dev).
 REM  Para computador que so CONSULTA use iniciar_rapido_consulta.bat
 REM  (mesma coisa, mas sem as rotinas diarias de PNCP/CAPAG/etc.).
 REM ============================================================
@@ -34,7 +34,7 @@ if errorlevel 1 (
     if errorlevel 1 (
         popd
         echo.
-        echo ERRO ao compilar as telas. Use o start_web.bat enquanto isso.
+        echo ERRO ao compilar as telas. Use start_local.bat enquanto isso.
         pause
         exit /b 1
     )

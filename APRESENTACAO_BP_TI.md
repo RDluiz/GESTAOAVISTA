@@ -70,27 +70,23 @@ Trate como assunto central, na sua iniciativa. Ver abaixo.
 
 ---
 
-## O ngrok: leve você mesmo o assunto
+## Acesso externo: leve você mesmo o assunto
 
-Hoje o acesso externo é por túnel ngrok. Para um BP de TI, isso é sistema
-interno com dado comercial acessível pela internet por um serviço de terceiro,
-fora de qualquer controle de rede da empresa. É o ponto que mais provavelmente
-muda o tom da reunião — e a diferença entre ser pego e ter antecipado é enorme.
+> Seção reescrita em 07/12/2026: o túnel de terceiro de agosto foi desligado
+> em 10/08/2026 e os scripts dele saíram do sistema em 07/12/2026.
 
-Sugestão de como dizer:
+Para um BP de TI, sistema interno com dado comercial acessível de fora é o
+ponto que mais provavelmente muda o tom da reunião — e a diferença entre ser
+pego e ter antecipado é enorme.
 
-> "O acesso externo hoje é por ngrok, que eu sei que é solução de contorno e não
-> passa por controle de rede nenhum. Foi o que eu tinha à mão para acessar fora
-> do escritório. Se fizer sentido oficializar, o certo é entrar na infra de
-> vocês — VPN, ou publicar num servidor interno. Queria entender qual caminho
-> vocês preferem."
+O estado atual, verificável: a API e as telas escutam só em `127.0.0.1` —
+nada aberto na rede da empresa nem no roteador. Para os consultores entrarem
+de fora, a decisão é **Cloudflare Tunnel + Access** apontando para
+`http://127.0.0.1:8000`: o login do Access acontece antes de qualquer
+requisição chegar ao sistema. Tailscale fica como alternativa.
 
-Isso transforma uma auditoria em um pedido de orientação. E é verdade.
-
-**Uma pendência a resolver antes:** o token do ngrok está no arquivo de
-configuração e foi considerado comprometido. Revogar leva 2 minutos no painel do
-ngrok. Faça isso antes da reunião — se ele perguntar, você responde que já
-tratou.
+Leve como pedido de orientação: se a empresa preferir a VPN dela ou um
+servidor interno, é a hora de saber.
 
 ---
 
@@ -122,7 +118,7 @@ E mostre. É uma consulta de dez segundos e vale mais que qualquer afirmação.
 
 Uma conversa de BP sem pedido fica no ar. Escolha um ou dois, não os quatro:
 
-1. **Caminho para o acesso externo** — sair do ngrok para algo suportado.
+1. **Caminho para o acesso externo** — validar o Cloudflare Tunnel + Access (ou trocar pela VPN da empresa).
 2. **Uma segunda pessoa** que saiba subir e manter, mesmo que superficialmente.
    Ataca o risco de dependência de uma pessoa só.
 3. **Parecer sobre onde o banco deveria morar** — hoje é arquivo local.

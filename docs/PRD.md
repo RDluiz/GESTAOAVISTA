@@ -138,7 +138,7 @@ Não acessa o sistema. Recebe e-mails de cobrança gerados por ele.
 
 - **Venda transacional / emissão de nota / estoque físico** (o sistema acompanha, não emite).
 - **Autenticação integrada ao AD** da Oncoprod (lacuna conhecida — os usuários são cadastrados manualmente no `web_users.db`).
-- **Acesso externo oficial** (o ngrok existia como solução de contorno; a decisão atual é só local/rede interna).
+- **Porta aberta para a internet**: a API escuta só em `127.0.0.1`; quem está fora entra pelo Cloudflare Tunnel + Access apontando para `http://127.0.0.1:8000` (decisão de 07/12/2026; Tailscale como alternativa).
 - **Microsoft Graph**: `email_adapter.py` tem o esqueleto (GraphApiAdapter), mas `iter_messages` lança `NotImplementedError` — integração futura não usada.
 - **Multi-cliente/tenancy**: não existe; é ferramenta de uma empresa.
 - **Dado pessoal de paciente**: o sistema **não importa** CPF/médico/CRM/e-mail/telefone das planilhas de origem (15 colunas de dado pessoal ficam de fora); grava apenas pessoa jurídica (CNPJ de órgão, nome de hospital) e `qtd_pacientes` agregado por contrato.

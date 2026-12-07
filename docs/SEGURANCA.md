@@ -13,12 +13,14 @@
   - admin criado com senha aleatória impressa UMA vez no log, se não houver admin;
   - usuário novo criado por admin nasce com troca obrigatória (senha inicial temporária).
 - `.env` no `.gitignore` (já era); `.env.example` versionado sem valores.
-- Token ngrok **removido do .env** e blocos de ngrok **removidos dos .bat**.
-  ⚠️ **Ação pendente sua (2 min):** revogar o token no painel do ngrok
-  (dashboard.ngrok.com → Your Authtoken → Revoke). Remover do arquivo não
-  revoga o lado do ngrok.
-- **`[CORRIGIDO em 11/08/2026]`** `start_local.bat`/`start_ngrok.bat` ainda
-  imprimiam `LOGIN: admin / Gestao@2026` fixo no console, divergente do
+- Token do túnel de terceiro **removido do .env** (10/08/2026); o
+  `audit_gate.py` reprova o `.env` se ele voltar. **`[07/12/2026]`** os
+  scripts de subida antigos (túnel de terceiro, TLS local e `--reload`)
+  foram apagados: a subida é `iniciar_rapido.bat` (uso diário),
+  `start_local.bat` e `start_dev.bat` (este com `--reload`, só para
+  programar).
+- **`[CORRIGIDO em 11/08/2026]`** `start_local.bat` (e o script do túnel, hoje
+  apagado) imprimiam `LOGIN: admin / Gestao@2026` fixo no console, divergente do
   mecanismo real (senha aleatória gerada no boot, impressa uma vez no log) —
   removido; o script agora só orienta a olhar o log.
 
@@ -34,7 +36,9 @@
   `Strict-Transport-Security` (ativa quando houver HTTPS).
 - CSP no `index.html` (script-src 'self', frame-ancestors 'none', etc.) —
   mitiga o roubo do JWT do localStorage por XSS.
-- `start_https.bat`: sobe o uvicorn com TLS se `cert.pem`/`key.pem` existirem.
+- TLS: a API escuta só em `127.0.0.1`, em HTTP; o HTTPS fica na borda do
+  Cloudflare Tunnel + Access (decisão de 07/12/2026). O script de TLS local
+  foi apagado em 07/12/2026.
 
 ### Pilar 8 — Error reporting
 - ErrorBoundary global + captura de `error`/`unhandledrejection` + botão
@@ -74,15 +78,14 @@
 
 ## O que ainda NÃO existe e como chegar lá
 
-### HTTPS real na LAN (recomendado antes de qualquer acesso externo)
-1. `mkcert -install` (https://github.com/FiloSottile/mkcert) na máquina do servidor;
-2. `mkcert -cert-file cert.pem -key-file key.pem localhost 192.168.x.x`;
-3. Instalar a CA raiz do mkcert nas máquinas dos consultores (uma vez);
-4. Rodar `web/start_https.bat` (ou uvicorn com `--ssl-keyfile/--ssl-certfile`);
-5. Ajustar `vite.config.js` proxy target para `https://localhost:8000`.
-- Com HTTPS ativo: evoluir o token do localStorage para **cookie HttpOnly +
-  Secure + SameSite=Strict** + token CSRF (mudança maior no front — fazer como
-  fase própria).
+### HTTPS (na borda do túnel)
+- Desde 07/12/2026 a API e o Vite escutam só em `127.0.0.1`: não há acesso
+  pela LAN, e o roteiro antigo de HTTPS na LAN (mkcert, certificado por IP)
+  foi abandonado. Quem está fora entra pelo Cloudflare Tunnel + Access, que
+  termina o TLS na borda com certificado de domínio (onde o HSTS vale).
+- Com o HTTPS da borda ativo: evoluir o token do localStorage para **cookie
+  HttpOnly + Secure + SameSite=Strict** + token CSRF (mudança maior no front —
+  fazer como fase própria).
 
 ### WAF / Bot Fight / borda (quando houver acesso externo OFICIAL)
 - Publicar atrás de **Cloudflare** (proxy) ou **nginx** com:
@@ -91,7 +94,8 @@
   - TLS Full (Strict) com HSTS (`max-age=31536000; includeSubDomains`);
   - bloqueio de países fora do Brasil, se aplicável.
 - Alternativa corporativa: VPN — elimina a borda pública por completo.
-- **Não usar ngrok de novo** (túnel de terceiro sem controle de rede).
+- **Nenhum túnel sem controle de acesso**: só Cloudflare Tunnel + Access (ou
+  Tailscale); nunca porta aberta no roteador.
 
 ### Cookies/CSRF (evolução)
 - Hoje: JWT em localStorage + header `Authorization` (sem CSRF via cookie —
@@ -104,8 +108,6 @@
 
 ---
 
-## Ação manual pendente (2 minutos)
-1. **Revogar o token do ngrok** no painel (mesmo sem usar o túnel — o token
-   já foi considerado comprometido em 31/07/2026).
-2. Definir `ENABLE_DOCS=1` no `.env` somente quando quiser usar o Swagger
+## Ação manual pendente
+1. Definir `ENABLE_DOCS=1` no `.env` somente quando quiser usar o Swagger
    local; deixar desligado no dia a dia.

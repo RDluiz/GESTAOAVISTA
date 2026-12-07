@@ -1,7 +1,7 @@
 # Diagnóstico — Fase 0 (estado atual) + resultado das fases 1–3
 
 > Sistema: **GESTÃO A VISTA** (Oncoprod) — ferramenta interna de gestão de vendas, contratos, reservas, títulos e monitoramento de licitações públicas (PNCP).
-> Data: 10/08/2026. Método: leitura de código + agentes de mapeamento (backend, frontend, raiz) + verificação pontual (slowapi, CORS, ngrok).
+> Data: 10/08/2026. Método: leitura de código + agentes de mapeamento (backend, frontend, raiz) + verificação pontual (slowapi, CORS, túnel externo de terceiro).
 >
 > **ATUALIZAÇÃO (10/08/2026, pós-implementação):** as Fases 1–3 foram executadas
 > no mesmo dia — ver `docs/ENTREGA_FINAL.md`. Status dos pilares mudou:
@@ -40,13 +40,13 @@
 | 3 | RBAC | **Inexistente** | Sem matriz; `require_admin`/`require_admin_ou_supervisor` (esta nunca usada); ~metade das rotas é global; escopo derivado do front (`?consultor=`) |
 | 4 | Multi-tenancy | **N/A** (1 empresa) → **análogo: escopo por consultor** | Existe parcial (filtros pandas), mas fail-open e inconsistente (~40 rotas globais) |
 | 5 | RLS | **Inexistente** | SQLite não tem RLS; isolamento só em memória (pandas) |
-| 6 | Segredos | **Parcial** | `.env` no .gitignore (bom) · SECRET_KEY rotacionada (bom) · **senhas seed hardcoded em `user.py:61-71` + ressete no boot** · token ngrok no `.env` |
+| 6 | Segredos | **Parcial** | `.env` no .gitignore (bom) · SECRET_KEY rotacionada (bom) · **senhas seed hardcoded em `user.py:61-71` + ressete no boot** · token do túnel externo no `.env` |
 | 7 | Modularidade/flags | **Inexistente** | Módulos são arquivos grandes; sem catálogo de módulos nem feature flags |
 | 8 | Error reporting | **Inexistente** | Zero ErrorBoundary; ~15 `.catch(()=>{})` silenciosos; 3+ unhandled rejections; 401 → hard redirect |
 | 9 | Testes | **Parcial** | 108 testes de caracterização (backend puro) — sem CI, sem testes de auth/escopo/rotas, sem E2E |
 | 10 | Auditoria de segurança | **Inexistente** | Sem gate de deploy; dependências fixadas sem scanner de CVE |
 | 11 | WAF/Bot/Rate limiting | **Parcial** | Rate limit só no login (5/min/IP) — **quebrado**: `app.state.limiter=None` → excesso devolve 500 em vez de 429; sem bot/waf |
-| 12 | HTTPS/HSTS | **Inexistente** | Tudo em HTTP local; ngrok usava HTTPS mas expunha a app; cookies sem Secure/HttpOnly (token em localStorage) |
+| 12 | HTTPS/HSTS | **Inexistente** | Tudo em HTTP local; o túnel externo usava HTTPS mas expunha a app; cookies sem Secure/HttpOnly (token em localStorage) |
 
 ---
 
@@ -62,7 +62,7 @@
 **Impacto:** senhas alteradas por usuários são revertidas na reinicialização; qualquer pessoa que leia o código (ou os `.bat`, que estampam `Login: admin / Gestao@2026`) entra com a senha padrão.
 
 ### R3 — Exposição externa não intencional (MÉDIA × MUITO ALTO)
-**O que:** ngrok instalado; token no `.env`; `start_ngrok.bat` e `start-loop.bat` reabrem túnel (UI + API, `allowedHosts: all`) a cada inicialização; Swagger público em `/api/docs` (especificação completa da API).
+**O que:** túnel externo de terceiro instalado; token no `.env`; o script do túnel e o `start-loop.bat` (ambos apagados em 07/12/2026) reabrem túnel (UI + API, `allowedHosts: all`) a cada inicialização; Swagger público em `/api/docs` (especificação completa da API).
 **Impacto:** sistema interno com dados comerciais visível na internet — shadow IT, risco para a reunião com o BP de TI.
 
 ### R4 — Destruição de dados por qualquer usuário logado (MÉDIA × MUITO ALTO)
@@ -102,7 +102,7 @@
 ### Fase 1 — Parar o sangramento (crítico)
 | Item | O que |
 |---|---|
-| 1.1 | **Segredos**: remover senhas do seed (`user.py`); gerar aleatórias no boot e forçar troca no 1º login; remover senha dos `.bat`; revogar token ngrok e remover script de autostart |
+| 1.1 | **Segredos**: remover senhas do seed (`user.py`); gerar aleatórias no boot e forçar troca no 1º login; remover senha dos `.bat`; revogar o token do túnel externo e remover script de autostart |
 | 1.2 | **Escopo fail-closed**: `filtros.py` — se consultor setado mas sem UFs/clientes → retorna **vazio** (hoje retorna tudo); logar quando coluna ausente |
 | 1.3 | **Escopo derivado do token**: `get_user_ufs`/`get_user_setor` no backend aplicam o escopo do usuário, ignorando `?consultor=` quando o usuário tem setor fixo |
 | 1.4 | **Fechar rotas globais**: `relatorio/`, `vendas/busca`, resumo/obs de títulos, ajustes, clientes_unificados — aplicar escopo por UF/consultor |
