@@ -1,8 +1,46 @@
 # Segurança — estado atual e roteiro (pilares 6, 11, 12)
 
+> **Atualizado em 07/12/2026** (Fases 3 e 3B: pronto para o acesso dos
+> consultores pelo túnel — seção logo abaixo).
+>
 > **Atualizado em 11/08/2026** (correções da auditoria independente pós-fases
 > 1-3 — ver `docs/VERIFICACAO.md`). Itens novos desde 10/08 marcados abaixo;
 > o resto desta seção é a entrega original de 10/08, ainda válida.
+
+## Fases 3 e 3B (07/12/2026) — pronto para o acesso pelo túnel
+
+Decisão do Luiz (07/12/2026): os consultores entram pelo **Cloudflare Tunnel +
+Access** — o login do Access acontece antes de a requisição chegar à API —, com
+o `cloudflared` apontando para `http://127.0.0.1:8000`. Tailscale é a
+alternativa. Nunca porta aberta no roteador. O ngrok (túnel de terceiro, sem
+controle de acesso) foi desligado em 10/08/2026; os scripts de subida antigos
+(ngrok, TLS local e `--reload`) foram apagados em 07/12/2026.
+
+| Tema | Como está | Onde |
+|:--|:--|:--|
+| Rede | API e Vite escutam só em `127.0.0.1`; nada em `0.0.0.0`. O `--reload` só existe no `start_dev.bat` (nunca em produção). | `web/*.bat` |
+| Versão da senha | O token leva `sv` = `senha_versao`: trocar ou redefinir a senha derruba os tokens antigos. Token sem `sv` é recusado. Coluna criada no boot com zip antes. | `deps.usuario_do_token`, `models/user.py` |
+| Teto da sessão | A renovação (`/api/auth/refresh`) é recusada depois de `SESSAO_MAX_HORAS` (padrão 12 h) desde o login; o token de acesso vale 60 min. | `.env`, `routers/auth.py` |
+| Sair | `POST /api/auth/logout` incrementa `sessao_versao` e derruba os tokens do usuário em **todos os aparelhos** (celular, outro computador), não só no navegador que pediu; a sessão de outros usuários não muda. A tela chama a rota antes de apagar o token local; sem resposta, sai do mesmo jeito. Token sem `ss` (anterior à 3B) vale até o primeiro Sair. Coluna criada no boot com zip antes (`Backups/backup_antes_sessao_versao_*.zip`). | `routers/auth.py`, `hooks/useAuth.jsx` |
+| Troca de senha pendente | Quem deve trocar a senha leva 403 em todas as rotas com login, menos troca de senha, `/me` e Sair. | `deps.ROTAS_COM_TROCA_PENDENTE` |
+| IP do limite de login | `PROXY_CONFIAVEL` no `.env`: `nenhum` (padrão) usa o IP da conexão e não lê cabeçalho nenhum; `cloudflare` lê só o `CF-Connecting-IP` (a borda da Cloudflare sobrescreve o que o cliente mandar), e só da conexão local. Outro valor não sobe a API. `X-Forwarded-For` nunca é lido, e a API sobe com `--no-proxy-headers`: sem a flag, o uvicorn 0.40 troca o IP da conexão pelo `X-Forwarded-For` de quem conecta de 127.0.0.1 (medido em 07/12/2026). | `app/config.py`, `app/limiter.py` |
+| `/api/health` | Anônimo devolve só `{"status"}`; contagens, banco, versão e backup só com token de admin sem troca pendente. | `main.py` |
+| Erro inesperado | O cliente vê "Erro interno (id xxxxxxxx)"; o texto da exceção fica só no log do servidor, com o mesmo id. Validação (4xx) mantém a mensagem. | `app/erro_seguro.py` |
+| Token de teste | `scripts/token_teste.py`: confirmação digitada, até 15 min, só na tela (nunca em arquivo), não se renova; `--invalidar` derruba antes da hora. | `scripts/token_teste.py` |
+| Outlook | Importar reservas do Outlook e consultar se ele existe: só admin (403 aos outros); as telas nem mostram o botão. | `routers/reservas.py` |
+| Endereço da API nas telas | Sempre relativo (`/api`): pelo túnel, `localhost` é o computador do consultor. | `web/frontend/src` |
+
+### Para ligar o túnel
+1. `PROXY_CONFIAVEL=cloudflare` no `.env` e reiniciar a API pelo `iniciar_rapido.bat`.
+2. `cloudflared` com o serviço apontando para `http://127.0.0.1:8000` e uma
+   política do Access só com os e-mails dos consultores.
+3. Conferir que dois consultores errando a senha não se bloqueiam (o limite
+   conta por `CF-Connecting-IP`).
+
+### Pendência fora do código (07/12/2026)
+- O ngrok ainda estava instalado nesta máquina, com um token no arquivo de
+  configuração dele (`%LOCALAPPDATA%\ngrok\ngrok.yml`). Revogar o token no
+  painel do ngrok e desinstalar o programa.
 
 ## O que JÁ está implementado (10/08/2026, com adições de 11/08)
 
