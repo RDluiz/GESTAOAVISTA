@@ -44,7 +44,7 @@ from typing import Callable, Iterable
 
 import pandas as pd
 
-from .fuso import utc_para_brasilia
+from .fuso import inicio_dos_ultimos_dias_utc, utc_para_brasilia
 from .apresentacao import (analisar as analisar_apresentacao,
                            analisar_inequivoco as analisar_apresentacao_inequivoca,
                            casar as casar_apresentacao)
@@ -4189,7 +4189,8 @@ def listar_novidades(db, ufs_permitidas: list[str] | None = None,
                      cliente: str | None = None, apenas_nao_lidas: bool = True,
                      dias: int = 30, limite: int = 500,
                      esferas: list[str] | None = None,
-                     clientes_permitidos: list[str] | None = None) -> pd.DataFrame:
+                     clientes_permitidos: list[str] | None = None,
+                     agora=None) -> pd.DataFrame:
     """Achados que surgiram depois de o alvo já ter sido varrido antes.
 
     É a resposta a "ontem não estava, hoje está": um alvo varrido ontem sem
@@ -4201,8 +4202,13 @@ def listar_novidades(db, ufs_permitidas: list[str] | None = None,
     if apenas_nao_lidas:
         where.append("visto = 0")
     else:
-        where.append("primeira_vez_em >= DATE('now', ?)")
-        params.append(f"-{int(dias)} days")
+        # CORRIGIDO em 07/12/2026: era DATE('now', '-N days'), que conta em
+        # dias UTC — das 21h à meia-noite de Brasília a janela começava às 21h.
+        # Agora a borda é 00:00 de Brasília de (hoje − N), convertida para UTC
+        # como a coluna (`services/fuso.py::inicio_dos_ultimos_dias_utc`, que
+        # documenta a regra). `agora` vem de fora só nos testes.
+        where.append("primeira_vez_em >= ?")
+        params.append(inicio_dos_ultimos_dias_utc(dias, agora))
 
     if cliente:
         frag, ps = _clausula_cliente(db, cliente)

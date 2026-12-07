@@ -20,7 +20,7 @@ como sempre. Campo novo gravado por CURRENT_TIMESTAMP que for para a tela
 entra na lista e passa por aqui.
 """
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 
 def _carregar_fuso():
@@ -120,6 +120,25 @@ def converter_campos(registros, *campos):
     if isinstance(registros, list):
         return [_um(r) for r in registros]
     return _um(registros)
+
+
+def inicio_dos_ultimos_dias_utc(dias: int, agora: datetime | None = None) -> str:
+    """Começo da janela "últimos N dias", no formato do CURRENT_TIMESTAMP (UTC).
+
+    Regra (07/12/2026): contagem por dia de Brasília. A janela começa às 00:00
+    de Brasília do dia (hoje − N), em que hoje é o dia de Brasília, e vai até
+    agora: "último 1 dia" = ontem inteiro + hoje. Antes, DATE('now','-N days')
+    contava em dias UTC: das 21h à meia-noite a janela começava às 21h de
+    Brasília e deixava de fora quase um dia inteiro. Devolve texto
+    'AAAA-MM-DD HH:MM:SS' em UTC, comparável com a coluna gravada pelo SQLite.
+    """
+    if agora is None:
+        agora = datetime.now(FUSO_BRASILIA)
+    elif agora.tzinfo is None:
+        agora = agora.replace(tzinfo=FUSO_BRASILIA)
+    hoje = agora.astimezone(FUSO_BRASILIA).date()
+    inicio = datetime.combine(hoje - timedelta(days=int(dias)), time.min, tzinfo=FUSO_BRASILIA)
+    return inicio.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def converter_colunas(df, *colunas):
