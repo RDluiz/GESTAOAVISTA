@@ -31,7 +31,7 @@ import re
 import shutil
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent
@@ -279,11 +279,86 @@ def copiar_para_externo(zip_path: Path) -> bool | None:
     return True
 
 
+# Restos de backup morto no meio — ADICIONADO em 07/12/2026 (Fase 2B). O
+# `finally` de rodar() apaga o .parcial e o tmp_ quando há exceção, mas não roda
+# quando o processo morre de uma vez: queda de energia, taskkill, ou a API
+# encerrada com o backup do boot no meio (a thread é daemon). Em 07/12 às 08:37
+# sobraram assim um .parcial vazio e uma cópia de 966 MB do dados.db, com -wal e
+# -shm. O backup seguinte apaga esses restos: só os de processo que já morreu (a
+# tarefa do Windows e o boot da API podem rodar juntos) ou com mais de um dia
+# (o Windows reaproveita o número do processo). O tmp_dados.db antigo, sem
+# número de processo no nome, não é reconhecido e fica.
+_RESTO = re.compile(r"^(?:backup_(?P<s1>\d{8}_\d{6})_(?P<p1>\d+)\.zip\.parcial"
+                    r"|tmp_(?P<s2>\d{8}_\d{6})_(?P<p2>\d+)_.+)$")
+
+
+def _processo_vivo(pid: int) -> bool:
+    """Pergunta ao sistema sem tocar no processo (no Windows, os.kill(pid, 0)
+    ENCERRA o processo). Na dúvida, responde vivo: o resto fica para depois."""
+    import os
+    if pid == os.getpid():
+        return True
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.get_last_error() == 5  # acesso negado: o processo existe
+        try:
+            codigo = wintypes.DWORD()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(codigo)):
+                return True
+            return codigo.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def limpar_restos_interrompidos(agora: datetime = None) -> list:
+    """Apaga o .parcial e os tmp_ (com -wal/-shm) de backup que morreu no meio."""
+    agora = agora or datetime.now()
+    apagados = []
+    for p in sorted(PASTA_BACKUP.iterdir()) if PASTA_BACKUP.exists() else []:
+        m = _RESTO.match(p.name)
+        if not m or not p.is_file():
+            continue
+        try:
+            inicio = datetime.strptime(m.group("s1") or m.group("s2"), "%Y%m%d_%H%M%S")
+        except ValueError:
+            inicio = agora
+        if agora - inicio <= timedelta(days=1) and _processo_vivo(int(m.group("p1") or m.group("p2"))):
+            continue
+        try:
+            tamanho = p.stat().st_size
+            p.unlink()
+        except OSError as e:
+            _log("AVISO", f"resto de backup interrompido não apagado: {p.name}: {e}")
+            continue
+        apagados.append(p.name)
+        _log("AVISO", f"resto de backup interrompido apagado: {p.name} ({tamanho:,} bytes)")
+    return apagados
+
+
 def rodar(manter: int = MANTER_PADRAO):
     import os
     import zipfile
 
     PASTA_BACKUP.mkdir(exist_ok=True)
+    try:
+        limpar_restos_interrompidos()
+    except Exception as e:  # a limpeza nunca derruba o backup
+        _log("AVISO", f"limpeza de restos de backup falhou: {e}")
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     zip_path = PASTA_BACKUP / f"backup_{stamp}.zip"
     # CORRIGIDO em 04/12/2026: o zip nasce com nome provisório (".parcial",

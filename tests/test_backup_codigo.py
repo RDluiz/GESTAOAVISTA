@@ -9,10 +9,13 @@
    Os testes do fim do arquivo rodam o `rodar()` real com bancos temporários.
 """
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import threading
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -256,3 +259,72 @@ def test_destino_externo_inexistente_e_erro_sem_derrubar_o_backup_local(
     assert len(_zips(sistema / "Backups")) == 1
     assert not desligado.exists()  # a pasta não é criada no lugar errado
     assert "[ERRO] cópia externa" in _log_backup(sistema)
+
+
+# Interrupção à força — ADICIONADO em 07/12/2026 (Fase 2B). Em 07/12 às 08:37
+# o backup morreu de uma vez (sem exceção, sem `finally`) e deixou em Backups/
+# um .parcial vazio e a cópia de 966 MB do dados.db, com -wal e -shm. O teste
+# mata de verdade um processo no meio do backup (os._exit), confere que os
+# restos ficaram e que o backup seguinte os apaga.
+
+_FILHO = """
+import os, sqlite3, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+import backup_auto
+raiz = Path(sys.argv[1])
+backup_auto.RAIZ = raiz
+backup_auto.PASTA_BACKUP = raiz / "Backups"
+backup_auto.ARQUIVO_STATUS = raiz / "Backups" / "status.json"
+
+def morre_no_meio(origem, destino):
+    src = sqlite3.connect(str(origem))
+    dst = sqlite3.connect(str(destino))
+    src.backup(dst)
+    dst.execute("PRAGMA integrity_check").fetchone()
+    os._exit(9)  # morte sem `finally`, como a de 07/12 às 08:37
+
+backup_auto.backup_sqlite_consistente = morre_no_meio
+backup_auto.rodar(manter=7)
+"""
+
+
+def test_backup_morto_no_meio_deixa_resto_e_o_seguinte_apaga(sistema):
+    con = sqlite3.connect(sistema / "dados.db")
+    con.execute("PRAGMA journal_mode=WAL")  # como o dados.db de produção
+    con.close()
+    r = subprocess.run([sys.executable, "-c", _FILHO, str(sistema), str(RAIZ)],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 9, r.stderr
+    pasta = sistema / "Backups"
+    restos = sorted(p.name for p in pasta.iterdir())
+    assert any(n.endswith(".zip.parcial") for n in restos), restos
+    assert any(n.startswith("tmp_") and n.endswith("_dados.db") for n in restos), restos
+
+    assert backup_auto.rodar(manter=7) == 0
+
+    assert sorted(p.name for p in pasta.iterdir() if p.name != "status.json") == _zips(pasta)
+    (zip_bom,) = _zips(pasta)
+    with zipfile.ZipFile(pasta / zip_bom) as zf:
+        assert zf.testzip() is None
+    assert "resto de backup interrompido apagado" in _log_backup(sistema)
+
+
+def test_resto_de_backup_ainda_rodando_fica(sistema):
+    """A tarefa do Windows e o boot da API podem rodar juntos: o temporário de
+    um processo vivo é dele. Com mais de um dia é resto (o Windows reaproveita
+    o número do processo)."""
+    pasta = sistema / "Backups"
+    pasta.mkdir()
+    vivo = os.getppid()
+    agora = datetime.now().strftime("%Y%m%d_%H%M%S")
+    do_outro = [pasta / f"tmp_{agora}_{vivo}_dados.db",
+                pasta / f"backup_{agora}_{vivo}.zip.parcial"]
+    antigo = pasta / f"tmp_20261101_023700_{vivo}_dados.db"
+    for p in do_outro + [antigo]:
+        p.write_bytes(b"x")
+
+    assert backup_auto.rodar(manter=7) == 0
+
+    assert all(p.exists() for p in do_outro)
+    assert not antigo.exists()
