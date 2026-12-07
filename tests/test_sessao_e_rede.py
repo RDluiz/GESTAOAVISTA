@@ -707,3 +707,43 @@ def test_script_invalidar_derruba_os_tokens_do_usuario(usuarios, tmp_path):
     r = _script(usuarios, tmp_path, "CHEFE", "--invalidar", entrada="CHEFE\n")
     assert r.returncode == 0, r.stderr
     assert usuario_do_token(t) is None
+
+
+# ── 9. Fase 3B (item e): endereço relativo e Outlook só do admin ────────────
+# Pelo túnel, "localhost" é o computador do consultor: um endereço fixo da API
+# no código da tela só funcionava no próprio servidor.
+FRONT = WEB / "frontend"
+
+
+def test_tela_nao_tem_endereco_fixo_da_api():
+    achados = [f"{arq.relative_to(FRONT).as_posix()}:{n}"
+               for arq in sorted((FRONT / "src").rglob("*")) if arq.suffix in (".js", ".jsx")
+               for n, linha in enumerate(arq.read_text(encoding="utf-8").splitlines(), 1)
+               if re.search(r"localhost:8000|127\.0\.0\.1:8000", linha)]
+    assert achados == []
+
+
+def test_proxy_do_vite_aponta_para_onde_a_api_escuta():
+    # a API escuta só em 127.0.0.1; "localhost" pode resolver para ::1 (IPv6)
+    vite = (FRONT / "vite.config.js").read_text(encoding="utf-8")
+    assert "target: 'http://127.0.0.1:8000'" in vite
+    assert "localhost:8000" not in vite
+
+
+def test_importacao_do_outlook_so_aparece_para_admin():
+    reservas = (FRONT / "src" / "pages" / "ReservasPage.jsx").read_text(encoding="utf-8")
+    assert "{isAdmin && outlookDisponivel === true && (" in reservas
+    relatorio = (FRONT / "src" / "pages" / "RelatorioPage.jsx").read_text(encoding="utf-8")
+    assert "{isAdmin && outlookDisp && (" in relatorio
+    consulta = relatorio.index("api.get('/reservas/outlook_disponivel')")
+    assert "if (isAdmin) {" in relatorio[consulta - 300:consulta]
+
+
+@pytest.mark.parametrize("metodo, url", [("POST", "/api/reservas/importar_outlook"),
+                                         ("GET", "/api/reservas/outlook_disponivel")])
+def test_outlook_de_reservas_e_403_para_consultor(cliente, metodo, url):
+    # ACEITE da Fase 3B (e). O 403 sai antes do corpo da rota: com admin,
+    # este teste abriria o Outlook desta máquina (COM) — por isso só consultor.
+    r = cliente.request(metodo, url, headers=_auth(_token("ANA")))
+    assert r.status_code == 403
+    assert r.json()["detail"] == "Acesso restrito a administradores."

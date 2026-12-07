@@ -100,6 +100,9 @@ ROTAS_ADMIN = [
     ("DELETE", "/api/vendas/", "apaga todas as vendas"),
     ("PUT", "/api/auth/users/{user_id}", "muda papel/setor/situação de conta"),
     ("POST", "/api/auth/users/{user_id}/redefinir-senha", "gera senha temporária"),
+    # Fase 3B (item e, 07/12/2026): o Outlook é o desta máquina (COM)
+    ("POST", "/api/reservas/importar_outlook", "importa/substitui reservas lendo o Outlook do servidor"),
+    ("GET", "/api/reservas/outlook_disponivel", "abre o Outlook do servidor via COM"),
 ]
 
 

@@ -828,11 +828,13 @@ def importar_outlook(
 
 @router.get("/outlook_disponivel")
 def outlook_disponivel(
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_admin),
 ):
     """
     Testa se win32com/Outlook está disponível nesta máquina.
     O frontend usa isso para mostrar ou esconder o botão de importação do Outlook.
+    07/12/2026 (Fase 3B, item e): só admin, como a importação (antes qualquer
+    usuário logado consultava).
     """
     try:
         import win32com.client  # noqa: F401

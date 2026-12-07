@@ -16,7 +16,9 @@ export default defineConfig({
     allowedHosts: 'all',
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // 07/12/2026 (Fase 3B, item e): a API escuta só em 127.0.0.1;
+        // "localhost" pode resolver para ::1 (IPv6) e o proxy não chegar.
+        target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       }
     }

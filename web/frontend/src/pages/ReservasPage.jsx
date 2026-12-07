@@ -9,7 +9,10 @@ import ChipsBar from '../components/ChipsBar'
 import { Database, Trash2, RefreshCw, AlertCircle, CheckCircle2, Info, Monitor, X, DollarSign, Clock, Hash, AlertTriangle } from 'lucide-react'
 
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
+// 07/12/2026 (Fase 3B, item e): caminho relativo, como as outras telas. O
+// endereço fixo (localhost, porta 8000) só funcionava no próprio servidor:
+// pelo túnel, "localhost" é o computador do consultor.
+const API_BASE = '/api'
 
 const COL_ALERTA = 'ALERTA INADIMPLÊNCIA'
 

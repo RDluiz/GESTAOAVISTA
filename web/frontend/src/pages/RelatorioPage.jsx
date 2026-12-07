@@ -7,6 +7,7 @@ import { useConsultor } from '../hooks/useConsultor'
 import { usePersistedState } from '../hooks/usePersistedState'
 import { norm, matchStr, encontrarColuna } from '../utils/search'
 import { useImportDate } from '../hooks/useImportDate'
+import { useAuth } from '../hooks/useAuth'
 import { RefreshCw, AlertTriangle, X, FileText, TrendingUp, CheckSquare, DollarSign, DownloadCloud, Loader2, CheckCircle, Inbox , Clock, Copy, Check, Eye } from 'lucide-react'
 import { parseBRL, fmtBRL, fmtBRLM, toDate, isoLocal, hojeMeiaNoite } from '../utils/format'
 
@@ -139,6 +140,8 @@ const FILTROS_PADRAO = { ...FILTROS_VAZIOS, reservaAtual: true }
 
 export default function RelatorioPage() {
   const { consultor: consultorSalvo, mapaCarregado } = useConsultor()
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
   const [data, setData]             = useState(null)
   const [loading, setLoading]       = useState(false)
   const [error, setError]           = useState('')
@@ -249,9 +252,13 @@ export default function RelatorioPage() {
 
   useEffect(() => {
     api.get('/vendas/anos').then(r => setAnos(r.data.anos ?? [])).catch(() => {})
-    api.get('/reservas/outlook_disponivel')
-      .then(r => setOutlookDisp(r.data.disponivel))
-      .catch(() => setOutlookDisp(false))
+    // 07/12/2026 (Fase 3B, item e): importar do Outlook é só do admin (o
+    // servidor responde 403 aos outros); para os outros, nem consulta.
+    if (isAdmin) {
+      api.get('/reservas/outlook_disponivel')
+        .then(r => setOutlookDisp(r.data.disponivel))
+        .catch(() => setOutlookDisp(false))
+    }
     carregar()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -439,7 +446,7 @@ export default function RelatorioPage() {
             {copiado ? <Check size={15} /> : <Copy size={15} />}
             {copiado ? 'Copiado!' : `Copiar Empenho/Órgão${selecionadas.length > 0 ? ` (${selecionadas.length})` : ''}`}
           </button>
-          {outlookDisp && (
+          {isAdmin && outlookDisp && (
             <button onClick={() => document.getElementById('outlook-modal').classList.remove('hidden')}
               className="flex items-center gap-2 px-3 lg:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg transition">
               <DownloadCloud size={15} />
