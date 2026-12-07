@@ -44,6 +44,7 @@ from typing import Callable, Iterable
 
 import pandas as pd
 
+from .fuso import utc_para_brasilia
 from .apresentacao import (analisar as analisar_apresentacao,
                            analisar_inequivoco as analisar_apresentacao_inequivoca,
                            casar as casar_apresentacao)
@@ -3659,6 +3660,11 @@ def flags_leves(flags: dict) -> dict:
         if f.get("fornecedor"):
             leve["fornecedor"] = f["fornecedor"]
         leve["chave"] = chave
+        # 07/12/2026: `data_varredura` é CURRENT_TIMESTAMP (UTC); o cartão do
+        # contrato mostra o dia, que das 21h à meia-noite de Brasília já seria
+        # o seguinte. Só a cópia leve (a da tela) muda; as flags ficam em UTC.
+        if leve.get("data_varredura"):
+            leve["data_varredura"] = utc_para_brasilia(leve["data_varredura"])
         leve["itens_total"] = len(f.get("itens") or [])
         leve["historico_total"] = int(f.get("historico_total") or len(f.get("historico") or []))
         saida[chave] = leve

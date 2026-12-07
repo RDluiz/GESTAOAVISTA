@@ -74,10 +74,15 @@ def _setores_validos() -> list[str]:
 
 @router.get("/users", response_model=list[UserOut])
 def get_users(_admin=Depends(require_admin)):
+    from services.fuso import utc_para_brasilia
     validos = {s.upper() for s in _setores_validos()}
     out = []
     for u in list_users():
         u = dict(u)
+        # 07/12/2026: `created_at` nasce do DEFAULT datetime('now') (UTC) do
+        # web_users.db; a tela mostra o dia, no horário de Brasília.
+        if u.get("created_at"):
+            u["created_at"] = utc_para_brasilia(u["created_at"])
         u["setor_valido"] = (
             u.get("role") != "consultor"
             or (bool(u.get("setor")) and str(u["setor"]).strip().upper() in validos)

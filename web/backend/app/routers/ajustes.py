@@ -7,6 +7,7 @@ from typing import Optional
 from app.deps import get_current_user, require_admin, get_backend, get_user_ufs
 from app.erro_seguro import mensagem_erro_segura
 from app.filtros import aplicar_filtro_consultor
+from services.fuso import converter_colunas
 
 logger = logging.getLogger("oncoprod.ajustes")
 
@@ -46,6 +47,9 @@ def listar_ajustes(
                     df, setor, col_uf="uf", col_cliente="cliente")
             else:
                 df = df.iloc[:0]
+        # 07/12/2026: `data_ajuste` nasce do DEFAULT CURRENT_TIMESTAMP (UTC); a
+        # tela mostra o horário de Brasília. A conta do estoque não muda.
+        df = converter_colunas(df, "data_ajuste")
         df = df.fillna("").astype(str)
         return {"total": len(df), "dados": df.to_dict(orient="records")}
     except Exception as e:

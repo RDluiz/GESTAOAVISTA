@@ -16,6 +16,7 @@ from app.deps import (get_backend, get_current_user, get_user_setor, get_user_uf
                       require_admin, require_admin_ou_supervisor)
 from app.erro_seguro import mensagem_erro_segura
 from app.mapa import get_consultor_clientes
+from services.fuso import converter_campos, converter_colunas
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
 logger = logging.getLogger("oncoprod.pncp")
@@ -108,7 +109,11 @@ class VarrerRequest(BaseModel):
 def resumo_pncp(current_user: dict = Depends(get_current_user), backend=Depends(get_backend)):
     """Contadores de alvos por status + data da última varredura."""
     try:
-        return _svc().resumo(backend.db, get_user_ufs(current_user), _clientes(current_user))
+        # 07/12/2026: `ultima_varredura` é CURRENT_TIMESTAMP (UTC); a tela mostra
+        # o horário de Brasília (services/fuso.py).
+        return converter_campos(
+            _svc().resumo(backend.db, get_user_ufs(current_user), _clientes(current_user)),
+            "ultima_varredura")
     except Exception as e:
         logger.exception("Erro em resumo_pncp")
         return {"erro": str(e), "concorrente": 0, "nosso": 0, "indefinido": 0,
@@ -580,6 +585,9 @@ def listar_novidades(
         cont = df.attrs.get("contagem_esfera", {})
         if df.empty:
             return {"total": 0, "novidades": [], "contagem_esfera": cont}
+        # 07/12/2026: "Detectado em" (`primeira_vez_em`) e a varredura são
+        # CURRENT_TIMESTAMP (UTC); a tela mostra o horário de Brasília.
+        df = converter_colunas(df, "primeira_vez_em", "data_varredura")
         return {"total": len(df), "novidades": df.fillna("").to_dict(orient="records"),
                 "contagem_esfera": cont}
     except Exception as e:
@@ -617,9 +625,11 @@ def monitor_orgaos(
 ):
     """O que está sendo monitorado, agrupado por órgão."""
     try:
-        return {"orgaos": _svc().monitor_por_orgao(
+        # 07/12/2026: `ultima_varredura` de cada órgão: UTC -> Brasília.
+        return {"orgaos": converter_campos(_svc().monitor_por_orgao(
             backend.db, ufs_permitidas=get_user_ufs(current_user),
-            cliente=cliente, limite=limite, clientes_permitidos=_clientes(current_user))}
+            cliente=cliente, limite=limite, clientes_permitidos=_clientes(current_user)),
+            "ultima_varredura")}
     except Exception as e:
         logger.exception("Erro em monitor_orgaos")
         return {"orgaos": [], "erro": str(e)}
@@ -632,7 +642,8 @@ def contar_dados(
 ):
     """Quanto há gravado do PNCP. Alimenta a tela de manutenção."""
     try:
-        return _svc().contar_dados(backend.db)
+        # 07/12/2026: UTC -> Brasília, como em /resumo.
+        return converter_campos(_svc().contar_dados(backend.db), "ultima_varredura")
     except Exception as e:
         logger.exception("Erro em contar_dados")
         return {"erro": str(e), "cruzamentos": 0, "alvos": 0, "uasg": 0, "ultima_varredura": ""}

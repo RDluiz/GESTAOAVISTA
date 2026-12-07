@@ -11,6 +11,7 @@ from app.deps import (get_current_user, require_admin, get_backend, get_user_ufs
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
 from services.cmm_consumo import calcular_bases_cmm, resumos_por_cliente, norm_cliente
+from services.fuso import converter_colunas
 from database import chave_cnpj
 
 router = APIRouter(prefix="/api/cmm", tags=["cmm"])
@@ -228,6 +229,10 @@ def _get_cmm_base(backend, user_ufs=None):
         logger.warning("carregar_contratos_gerencial() veio vazio para o CMM — não cacheando, tenta de novo na próxima chamada.")
         return pd.DataFrame()
     else:
+        # 07/12/2026: salvo sem data, o estoque da secretaria leva
+        # CURRENT_TIMESTAMP (UTC), e a conta da tela usa o DIA: das 21h à
+        # meia-noite de Brasília já seria o seguinte. Data digitada fica igual.
+        df = converter_colunas(df, "estoque_secretaria_data")
         df_vendas = _carregar_vendas_cmm(backend)
         if df_vendas is not None and not df_vendas.empty:
             try:

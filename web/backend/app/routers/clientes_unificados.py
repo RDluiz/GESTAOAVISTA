@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from app.deps import get_current_user, require_admin, get_backend, get_user_ufs
 from app.erro_seguro import mensagem_erro_segura
+from services.fuso import converter_colunas
 
 logger = logging.getLogger("oncoprod.clientes_unificados")
 
@@ -37,6 +38,9 @@ def listar(
                 df = df[df[c_uf].astype(str).str.upper().str.strip().isin(ufs)]
             else:
                 df = df.iloc[:0]
+        # 07/12/2026: `data_criacao` nasce do DEFAULT CURRENT_TIMESTAMP (UTC);
+        # a tela mostra o horário de Brasília.
+        df = converter_colunas(df, "data_criacao")
         df = df.fillna("").astype(str)
         return {"total": len(df), "dados": df.to_dict(orient="records")}
     except Exception as e:
