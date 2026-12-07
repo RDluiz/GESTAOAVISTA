@@ -15,12 +15,15 @@ roteador:
    CF-Connecting-IP, e só da conexão local (o cloudflared). X-Forwarded-For
    nunca é lido, e o uvicorn sobe com --no-proxy-headers.
 6. /api/health anônimo devolve só {"status"}; contagens e backup, só ao admin.
+   Fase 4 (07/12/2026): a situação da atualização automática pelo GitHub
+   (inclusive o arquivo alterado que a travou) também só ao admin.
 8. Token de teste: scripts/token_teste.py (confirmação, até 15 min, só na tela).
 O item 7 (erro sem texto cru) está em test_erro_sem_texto_cru.py.
 
 Fase 3B a+b (07/12/2026): os scripts de subida antigos (--reload, túnel de
 terceiro, TLS local) foram apagados; nenhum .bat nem doc cita .bat inexistente.
 """
+import json
 import os
 import re
 import secrets
@@ -651,6 +654,31 @@ def test_health_anonimo_so_status_e_admin_com_detalhes(cliente, mapa_isolado, mo
     admin = cliente.get("/api/health", headers=_auth(_token("CHEFE"))).json()
     assert admin["status"] == "ok"
     assert {"vendas", "contratos", "db_mb", "backup", "version", "db"} <= set(admin)
+
+
+def test_health_mostra_a_atualizacao_e_o_arquivo_que_travou_so_ao_admin(
+        cliente, mapa_isolado, monkeypatch, tmp_path):
+    from app import main
+    monkeypatch.setattr(main.app.state, "backend", SimpleNamespace(db=mapa_isolado), raising=False)
+    monkeypatch.setattr(main, "_status_backup", lambda: {"status": "ok"})
+    status = tmp_path / "atualizacao_codigo.json"
+    monkeypatch.setattr(main, "_STATUS_ATUALIZACAO", status)
+
+    def admin():
+        return cliente.get("/api/health", headers=_auth(_token("CHEFE"))).json()
+
+    assert admin()["atualizacao"] == {"resultado": "sem_dados"}
+    status.write_text(json.dumps({
+        "quando": "2026-12-07T18:30:51", "resultado": "alterado", "arquivos": ["web/x.py"],
+        "aviso": "atualizacao automatica PULADA: arquivo do codigo alterado nesta pasta: web/x.py"}),
+        encoding="utf-8")
+    a = admin()
+    assert a["atualizacao"]["arquivos"] == ["web/x.py"] and "web/x.py" in a["atualizacao"]["aviso"]
+    assert a["status"] == "ok"  # aviso da atualização não é banco nem backup fora do ar
+    assert cliente.get("/api/health").json() == {"status": "ok"}
+    assert cliente.get("/api/health", headers=_auth(_token("ANA"))).json() == {"status": "ok"}
+    status.write_text("{quebrado", encoding="utf-8")
+    assert admin()["atualizacao"]["resultado"] == "erro"
 
 
 # ── 8. token de teste ───────────────────────────────────────────────────────

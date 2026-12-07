@@ -80,8 +80,13 @@ docs/*.pdf
 *dados.db-wal
 *dados.db-shm
 
-# Config sensível (migrar para .env futuramente)
-# config.json  <- manter no repo mas sem credenciais reais
+# config.json FORA do git desde 07/12/2026 (Fase 4): cada máquina tem o seu.
+# A tela de Configurações regrava o arquivo (e grava ali RG/CPF do signatário
+# da notificação); rastreado, ele travava a atualização automática
+# (scripts/atualizar_codigo.py). Modelo versionado: config.example.json. Se o
+# arquivo faltar, o boot recria a última versão que esteve no git
+# (config/settings.py, garantir_config_json).
+/config.json
 
 # Backups automáticos (backup_auto.py) e relatório do audit gate
 Backups/

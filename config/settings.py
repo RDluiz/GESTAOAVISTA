@@ -117,6 +117,55 @@ def salvar_config(nova_config):
         return False
 
 
+def garantir_config_json(pasta=None):
+    """Recria o config.json que sumiu, com a última versão que esteve no git.
+
+    07/12/2026 (Fase 4): o config.json saiu do git — cada máquina tem o seu, e
+    a tela de Configurações regrava o arquivo, o que travava a atualização
+    automática (scripts/atualizar_codigo.py). Na máquina que só recebe, o
+    commit que tira o arquivo do git chega pelo atualizador ANTIGO, e o git
+    APAGA o config.json que estava limpo (medido em repositório de teste). O
+    boot do código novo passa por aqui e recria o arquivo com o conteúdo do
+    último commit em que ele existiu — o mesmo que a máquina tinha.
+
+    Só age se o arquivo NÃO existe: config.json presente nunca é tocado. Sem
+    git, sem histórico ou com JSON inválido, não cria nada e o sistema segue
+    com os padrões do código, como sempre fez sem config.json. O
+    config.example.json é só modelo: copiá-lo trocaria os padrões do código
+    por valores fictícios.
+
+    Devolve o commit que tirou o arquivo do git (o conteúdo é o do commit
+    anterior a ele), ou None se não recriou.
+    """
+    import subprocess
+
+    raiz = pathlib.Path(pasta) if pasta else _dir_local()
+    alvo = raiz / "config.json"
+    if alvo.exists() or not (raiz / ".git").exists():
+        return None
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        r = subprocess.run(["git", "log", "-1", "--format=%H", "--diff-filter=D", "--", "config.json"],
+                           cwd=raiz, capture_output=True, timeout=15, env=env)
+        commit = r.stdout.decode("ascii", "replace").strip()
+        if r.returncode != 0 or not commit:
+            return None
+        r = subprocess.run(["git", "show", f"{commit}^:config.json"],
+                           cwd=raiz, capture_output=True, timeout=15, env=env)
+        if r.returncode != 0:
+            return None
+        json.loads(r.stdout.decode("utf-8"))  # só recria JSON válido
+        with open(alvo, "xb") as f:  # "x": se outro processo criou antes, não sobrescreve
+            f.write(r.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    logging.getLogger(__name__).warning(
+        f"config.json ausente: recriado com a última versão que esteve no git "
+        f"(a de antes do commit {commit[:7]}, que o tirou).")
+    return commit
+
+
+garantir_config_json()
 CONFIG = carregar_config()
 
 

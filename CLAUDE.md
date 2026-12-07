@@ -14,12 +14,14 @@ Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.m
 - Antes de qualquer operação que grave no `dados.db` (scripts de `scripts/`, importação, backfill), avise "banco ocupado"; ao terminar, "banco livre". Um clique na tela durante a escrita causa `database is locked`.
 - Teste e experimento nunca apontam para o `dados.db` (use a fixture `db_vazio`). Ler dado real para medir ou conferir é aceitável; escrever, só com pedido explícito.
 - `dados_antes_emagrecer.db` e `Backups/*.zip` são cópias, não o banco ativo.
+- `config.json` também é dado local: fora do git desde 07/12/2026 (a tela de Configurações o regrava); o modelo versionado é `config.example.json`. Se faltar, o boot recria a última versão que esteve no git (`config/settings.py::garantir_config_json`).
 
 ## Comandos
 
 ```bash
-# Dependências (versões exatas testadas: requirements-lock.txt)
-pip install -r web/backend/requirements.txt -r requirements-dev.txt
+# Dependências: as versões exatas testadas (o atualizador e o web/install.bat instalam por aqui)
+pip install -r requirements-lock.txt
+python scripts/gerar_lock.py              # depois de mudar uma versão: pytest + audit_gate limpos, e regera o lock
 playwright install chromium               # só para a importação do MobileLink
 cd web/frontend && npm install
 
@@ -42,7 +44,7 @@ cd web/frontend && npm run build          # gera dist/, servido na porta 8000 qu
 
 Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `TOKEN=$(python scripts/token_teste.py admin)` (da raiz; pede o nome do usuário como confirmação, vale no máximo 15 min, não se renova e só sai na tela) — use direto na chamada, nunca em arquivo; `--invalidar` derruba antes da hora (junto com a sessão do navegador desse usuário). Regras no topo do script. Desde 07/12/2026 o token leva a versão da senha: o antigo `create_access_token({'sub': ...})` é recusado.
 
-Atalhos em `web/`: `iniciar_rapido.bat` (uso diário: compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`, `start_local.bat` (API + Vite, sem `--reload`) e `start_dev.bat` (com `--reload`, só para programar — nunca em produção). Tudo escuta só em 127.0.0.1; acesso de fora só pelo Cloudflare Tunnel + Access apontando para `http://127.0.0.1:8000` (decisão de 07/12/2026; com o túnel no ar, `PROXY_CONFIAVEL=cloudflare` no `.env`). O X-Forwarded-For nunca é lido: a API sobe com `--no-proxy-headers` (`app/limiter.py`).
+Atalhos em `web/`: `iniciar_rapido.bat` (uso diário: atualiza o código pelo GitHub com `scripts/atualizar_codigo.py` — só na `main`, só avanço limpo; o que travar vira AVISO no log e no `/api/health` do admin —, compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`, `start_local.bat` (API + Vite, sem `--reload`) e `start_dev.bat` (com `--reload`, só para programar — nunca em produção). Tudo escuta só em 127.0.0.1; acesso de fora só pelo Cloudflare Tunnel + Access apontando para `http://127.0.0.1:8000` (decisão de 07/12/2026; com o túnel no ar, `PROXY_CONFIAVEL=cloudflare` no `.env`). O X-Forwarded-For nunca é lido: a API sobe com `--no-proxy-headers` (`app/limiter.py`).
 
 ## Arquitetura
 

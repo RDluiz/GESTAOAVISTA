@@ -320,6 +320,10 @@ async def _saude_completa():
     info["backup"] = _status_backup()
     if info["backup"]["status"] != "ok":
         info["status"] = "degraded"
+    # Fase 4 (07/12/2026): situação da atualização automática pelo GitHub. Não
+    # mexe no "status": atualização parada não é banco nem backup fora do ar
+    # (e a máquina de programação vive "divergente" até publicar).
+    info["atualizacao"] = _status_atualizacao()
     return info
 
 
@@ -378,6 +382,28 @@ def _status_backup() -> dict:
     if dados.get("ultima_falha"):
         resultado["ultima_falha"] = dados["ultima_falha"]
     return resultado
+
+
+# Gravado por scripts/atualizar_codigo.py a cada abertura do sistema.
+_STATUS_ATUALIZACAO = Path(__file__).resolve().parents[3] / "logs" / "atualizacao_codigo.json"
+
+
+def _status_atualizacao() -> dict:
+    """Última atualização automática do código: resultado, quando e, se
+    parou, o AVISO com o arquivo alterado que a travou (Fase 4, 07/12/2026).
+    Só o admin chega aqui (ver health): nome de arquivo não vai ao anônimo."""
+    import json as _json
+
+    if not _STATUS_ATUALIZACAO.exists():
+        return {"resultado": "sem_dados"}
+    try:
+        dados = _json.loads(_STATUS_ATUALIZACAO.read_text(encoding="utf-8"))
+        if not isinstance(dados, dict):
+            raise ValueError("não é um objeto JSON")
+    except Exception as e:
+        return {"resultado": "erro",
+                "mensagem": "status ilegível. " + erro_interno(e, "status da atualização")}
+    return dados
 
 
 # ── Modo rápido: telas compiladas na mesma porta (SERVIR_TELAS=1) ──

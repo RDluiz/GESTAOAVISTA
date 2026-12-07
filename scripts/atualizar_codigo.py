@@ -5,8 +5,10 @@ tabela, do iniciar_rapido_consulta.bat). Serve à máquina que só RECEBE códig
 o Luiz programa numa máquina, manda para o GitHub com o PUBLICAR.bat, e as
 outras pegam a versão nova sozinhas ao abrir o sistema.
 
-Só código. Banco (dados.db), web_users.db, .env, Backups/ e logs/ ficam fora
-do git e nunca são tocados aqui: cada máquina continua com os próprios dados.
+Só código. Banco (dados.db), web_users.db, .env, config.json, Backups/ e logs/
+ficam fora do git e nunca são tocados aqui: cada máquina continua com os
+próprios dados. O config.json saiu do git em 07/12/2026 (Fase 4): a tela de
+Configurações regrava o arquivo, e rastreado ele travava esta atualização.
 
 Regras (todas a favor de "abrir o sistema de qualquer jeito"):
 - Só atualiza se a pasta está na branch `main` e sem arquivo rastreado
@@ -17,14 +19,20 @@ Regras (todas a favor de "abrir o sistema de qualquer jeito"):
 - Sem internet, sem git, GitHub fora ou login vencido: avisa e segue com a
   versão que já está na pasta. Nunca pede senha no terminal (travaria a
   abertura) e o processo SEMPRE termina com código 0.
-- Se requirements.txt do backend mudou, roda o pip install. As telas não
-  precisam de nada aqui: o precisa_build.py, logo depois, recompila sozinho.
+- Se o requirements-lock.txt ou o requirements.txt do backend mudou, instala
+  as versões EXATAS do lock (nunca as faixas do requirements.txt). As telas
+  não precisam de nada aqui: o precisa_build.py, logo depois, recompila sozinho.
+- Fase 4 (07/12/2026): o que impede a atualização vira AVISO no log, com o
+  nome do arquivo alterado, e cada abertura grava logs/atualizacao_codigo.json,
+  que o /api/health mostra ao admin. Antes, "alterado" desligava a
+  atualização em silêncio — a máquina parava no tempo sem ninguém saber.
 
 Uso: python scripts/atualizar_codigo.py [--branch main] [--sem-pip]
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -33,6 +41,9 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 REQUIREMENTS = "web/backend/requirements.txt"
+LOCK = "requirements-lock.txt"
+STATUS = "atualizacao_codigo.json"  # em logs/; lido pelo /api/health (só admin)
+MAX_ARQUIVOS = 20
 TIMEOUT_REDE = 60
 
 
@@ -43,6 +54,10 @@ def _git(raiz: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProce
         ["git", *args], cwd=raiz, capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=timeout, env=env,
     )
+
+
+def _pip(*args: str) -> int:
+    return subprocess.run([sys.executable, "-m", "pip", *args]).returncode
 
 
 def _log(raiz: Path, msg: str) -> None:
@@ -56,59 +71,106 @@ def _log(raiz: Path, msg: str) -> None:
         pass  # log é conveniência; não pode impedir a abertura
 
 
+def _registrar(raiz: Path, resultado: str, aviso: str | None = None, **extra) -> None:
+    """Resultado desta abertura em logs/atualizacao_codigo.json (o /api/health
+    mostra ao admin). Cada abertura sobrescreve: o aviso some sozinho quando
+    o bloqueio é desfeito. Com aviso, ele também vai para o log."""
+    if aviso:
+        _log(raiz, "AVISO: " + aviso)
+    dados = {"quando": datetime.now().isoformat(timespec="seconds"), "resultado": resultado}
+    if aviso:
+        dados["aviso"] = aviso
+    dados.update(extra)
+    try:
+        pasta = raiz / "logs"
+        pasta.mkdir(exist_ok=True)
+        tmp = pasta / (STATUS + ".tmp")
+        tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, pasta / STATUS)
+    except OSError:
+        pass  # idem: o status é conveniência
+
+
+def _arquivos_alterados(raiz: Path) -> list[str]:
+    """Arquivos RASTREADOS alterados — os que travam o avanço. Não rastreado
+    (dados.db, .env, config.json, logs/) não conta. quotepath=off: nome com
+    acento aparece legível, não em octal."""
+    saida = _git(raiz, "-c", "core.quotepath=off", "status", "--porcelain",
+                 "--untracked-files=no").stdout
+    return [linha[3:].strip() for linha in saida.splitlines() if linha.strip()]
+
+
 def atualizar(raiz: Path = RAIZ, branch: str = "main", rodar_pip: bool = True) -> str:
     """Devolve um código curto do que aconteceu (usado nos testes)."""
     if not (raiz / ".git").exists():
+        _registrar(raiz, "sem_git")
         return "sem_git"
     try:
         atual = _git(raiz, "rev-parse", "--abbrev-ref", "HEAD")
     except (OSError, subprocess.SubprocessError):
-        _log(raiz, "git nao encontrado neste computador; abrindo a versao atual.")
+        _registrar(raiz, "sem_git", "git nao encontrado neste computador; abrindo a versao atual.")
         return "sem_git"
     if atual.stdout.strip() != branch:
+        _registrar(raiz, "outra_branch", branch=atual.stdout.strip())
         return "outra_branch"  # máquina de programação: não mexe
     if _git(raiz, "remote", "get-url", "origin").returncode != 0:
+        _registrar(raiz, "sem_remote")
         return "sem_remote"
-    if _git(raiz, "status", "--porcelain", "--untracked-files=no").stdout.strip():
-        _log(raiz, "ha codigo alterado nesta pasta; atualizacao automatica PULADA "
-                   "para nao misturar versoes.")
+    alterados = _arquivos_alterados(raiz)
+    if alterados:
+        lista = ", ".join(alterados[:MAX_ARQUIVOS])
+        if len(alterados) > MAX_ARQUIVOS:
+            lista += f" (+{len(alterados) - MAX_ARQUIVOS})"
+        _registrar(raiz, "alterado",
+                   f"atualizacao automatica PULADA: arquivo do codigo alterado nesta pasta: "
+                   f"{lista}. Desfaca a alteracao (ou leve-a para a maquina de programacao) "
+                   "para voltar a receber as versoes novas.",
+                   arquivos=alterados[:MAX_ARQUIVOS])
         return "alterado"
 
     try:
         busca = _git(raiz, "fetch", "--quiet", "origin", branch, timeout=TIMEOUT_REDE)
     except subprocess.TimeoutExpired:
-        _log(raiz, "GitHub nao respondeu a tempo; abrindo a versao atual.")
+        _registrar(raiz, "sem_rede", "GitHub nao respondeu a tempo; abrindo a versao atual.")
         return "sem_rede"
     if busca.returncode != 0:
-        _log(raiz, "nao consegui falar com o GitHub (internet ou login); abrindo a "
-                   "versao atual. " + busca.stderr.strip()[:200])
+        _registrar(raiz, "sem_rede", "nao consegui falar com o GitHub (internet ou login); "
+                   "abrindo a versao atual. " + busca.stderr.strip()[:200])
         return "sem_rede"
 
     antes = _git(raiz, "rev-parse", "HEAD").stdout.strip()
     remoto = _git(raiz, "rev-parse", f"origin/{branch}").stdout.strip()
     if antes == remoto:
         print("[atualizacao] codigo ja esta na versao mais nova.")
+        _registrar(raiz, "em_dia", versao=antes[:7])
         return "em_dia"
     if _git(raiz, "merge-base", "--is-ancestor", antes, remoto).returncode != 0:
-        _log(raiz, "esta pasta tem commits que o GitHub nao tem; atualizacao "
-                   "automatica PULADA. Rode o PUBLICAR.bat na maquina de programacao "
-                   "ou peca ajuda.")
+        _registrar(raiz, "divergente", "esta pasta tem commits que o GitHub nao tem; "
+                   "atualizacao automatica PULADA. Rode o PUBLICAR.bat na maquina de "
+                   "programacao ou peca ajuda.")
         return "divergente"
 
     mudados = _git(raiz, "diff", "--name-only", antes, remoto).stdout.split()
     junta = _git(raiz, "merge", "--ff-only", "--quiet", remoto)
     if junta.returncode != 0:
-        _log(raiz, "falha ao aplicar a versao nova; abrindo a anterior. "
+        _registrar(raiz, "falhou", "falha ao aplicar a versao nova; abrindo a anterior. "
                    + junta.stderr.strip()[:200])
         return "falhou"
     _log(raiz, f"codigo atualizado {antes[:7]} -> {remoto[:7]} ({len(mudados)} arquivos).")
 
-    if rodar_pip and REQUIREMENTS in mudados:
-        _log(raiz, "bibliotecas do backend mudaram; instalando...")
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r",
-                            str(raiz / REQUIREMENTS)])
-        if r.returncode != 0:
-            _log(raiz, "pip install falhou; o sistema pode nao abrir. Rode web\\install.bat.")
+    aviso = None
+    if rodar_pip and {LOCK, REQUIREMENTS} & set(mudados):
+        # Fase 4: só versão testada. O lock é o fecho das dependências da
+        # máquina onde a suíte passou (scripts/gerar_lock.py); a faixa do
+        # requirements.txt deixaria cada máquina com uma versão diferente.
+        if not (raiz / LOCK).exists():
+            aviso = (f"as bibliotecas mudaram, mas a versao nova veio sem o {LOCK}; nada "
+                     "instalado (so se instala versao testada). Avise a maquina de programacao.")
+        else:
+            _log(raiz, f"bibliotecas do backend mudaram; instalando as versoes do {LOCK}...")
+            if _pip("install", "-q", "-r", str(raiz / LOCK)) != 0:
+                aviso = "pip install falhou; o sistema pode nao abrir. Rode web\\install.bat."
+    _registrar(raiz, "atualizado", aviso, de=antes[:7], para=remoto[:7])
     return "atualizado"
 
 
@@ -120,7 +182,7 @@ def main() -> int:
     try:
         atualizar(branch=a.branch, rodar_pip=not a.sem_pip)
     except Exception as e:  # nada aqui pode impedir o sistema de abrir
-        _log(RAIZ, f"erro inesperado na atualizacao ({e}); abrindo a versao atual.")
+        _registrar(RAIZ, "erro", f"erro inesperado na atualizacao ({e}); abrindo a versao atual.")
     return 0
 
 

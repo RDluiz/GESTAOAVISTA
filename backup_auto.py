@@ -175,7 +175,7 @@ PASTAS_CODIGO = ["services", "web/backend", "web/frontend/src", "tests",
                  "scripts", "docs", "config"]
 EXT_CODIGO = {".py", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".json",
               ".md", ".ini", ".cfg", ".toml", ".txt", ".sql", ".bat", ".ps1"}
-ARQS_RAIZ_CODIGO = [".gitignore", ".gitattributes", ".env.example", "pytest.ini",
+ARQS_RAIZ_CODIGO = [".gitignore", ".gitattributes", ".env.example", "config.example.json", "pytest.ini",
                     "requirements-dev.txt", "requirements-lock.txt",
                     "web/frontend/package.json", "web/frontend/package-lock.json",
                     "web/frontend/vite.config.js", "web/frontend/index.html",

@@ -3,14 +3,14 @@
         "nome": "GESTÃO A VISTA",
         "versao": "15.4",
         "desenvolvedor": "Equipe GESTÃO A VISTA",
-        "contato": "luiz.diniz@oncoprod.com.br"
+        "contato": "contato@exemplo.com.br"
     },
     "email": {
-        "alvo": "luiz.diniz@oncoprod.com.br",
+        "alvo": "relatorios@exemplo.com.br",
         "pasta_outlook": "Relatórios",
         "texto_anexo": "RESERVA",
         "aba_origem": "RELATÓRIO RESERVAS",
-        "email_cobranca": "luiz.diniz@oncoprod.com.br",
+        "email_cobranca": "cobranca@exemplo.com.br",
         "intro_cobranca": "Prezado(a),\n\nGostaríamos de informar que constam em aberto os seguintes títulos referentes ao seu fornecimento:",
         "rodape_cobranca": "Solicitamos a regularização dos valores acima o quanto antes, a fim de evitar eventuais restrições.\n\nEm caso de dúvidas, estamos à disposição.\n\nAtenciosamente,"
     },
@@ -30,8 +30,7 @@
             "ESPELHO"
         ],
         "bloquear_dominios": [
-            "@oncoprod.com.br",
-            "@gruposc.com.br"
+            "@exemplo.com.br"
         ]
     },
     "caminhos": {
@@ -42,46 +41,13 @@
         "job_diario": "./Job Diário"
     },
     "consultores": {
-        "ALYNE": [
+        "CONSULTOR_A": [
             "SP"
         ],
-        "ANA": [
-            "AM",
-            "RO",
-            "AC",
-            "RR",
-            "PA",
-            "AP"
-        ],
-        "DIANE": [
-            "RS",
-            "PR",
-            "SC"
-        ],
-        "LUIZ": [
-            "PB",
-            "RN",
-            "CE",
-            "PI",
-            "MA"
-        ],
-        "CLOVES": [
-            "DF",
-            "GO",
-            "MS",
-            "MT",
-            "TO"
-        ],
-        "KARINE": [
+        "CONSULTOR_B": [
             "RJ",
             "ES",
             "MG"
-        ],
-        "UILMA": [
-            "PE",
-            "BA",
-            "SE",
-            "AL"
         ]
     },
     "interface": {

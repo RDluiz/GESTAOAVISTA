@@ -1,11 +1,38 @@
 # Segurança — estado atual e roteiro (pilares 6, 11, 12)
 
-> **Atualizado em 07/12/2026** (Fases 3 e 3B: pronto para o acesso dos
-> consultores pelo túnel — seção logo abaixo).
+> **Atualizado em 07/12/2026** (Fase 4, Parte A: atualização automática pelo
+> GitHub; Fases 3 e 3B: pronto para o acesso dos consultores pelo túnel —
+> seções logo abaixo).
 >
 > **Atualizado em 11/08/2026** (correções da auditoria independente pós-fases
 > 1-3 — ver `docs/VERIFICACAO.md`). Itens novos desde 10/08 marcados abaixo;
 > o resto desta seção é a entrega original de 10/08, ainda válida.
+
+## Fase 4, Parte A (07/12/2026) — atualização automática pelo GitHub
+
+As máquinas que só recebem código rodam `scripts/atualizar_codigo.py` ao abrir o
+sistema (`web/iniciar_rapido.bat`): só na `main`, só avanço limpo, sem pedir
+senha. A Parte B — aplicar só commit assinado por uma chave da lista de
+confiança — espera a assinatura dos commits estar configurada.
+
+| Tema | Como está | Onde |
+|:--|:--|:--|
+| `config.json` | Fora do git (`/config.json` no `.gitignore`): cada máquina tem o seu. Modelo versionado, sem dado real: `config.example.json`. A tela de Configurações regrava o arquivo (e grava ali RG e CPF do signatário da notificação); rastreado, ele travava a atualização. | `.gitignore`, `config.example.json` |
+| Histórico do `config.json` | **Não** reescrito (decisão pendente do Luiz). A única versão (28/08/2026) não tem senha, token nem chave, mas tem 3 e-mails, 2 domínios e os nomes dos consultores com as UFs. O mesmo e-mail e os domínios continuam como padrão no código (`config/settings.py`, `routers/config.py`, `outlook_service.py`, tela de Configurações). | — |
+| Transição | O commit que tira o arquivo do git chega pelo atualizador ANTIGO. Com o `config.json` limpo, o git o **apaga**; o boot do código novo recria a última versão que esteve no git (`git show <commit que tirou>^:config.json`). Arquivo presente nunca é tocado, e o modelo nunca é copiado (os valores fictícios passariam por cima dos padrões do código). | `config/settings.py::garantir_config_json` |
+| Arquivo alterado | Vira AVISO no `logs/atualizacao_codigo.log` com o nome do arquivo (até 20), e cada abertura grava `logs/atualizacao_codigo.json`. O `/api/health` mostra o bloco `atualizacao` só ao admin; o aviso some na primeira abertura sem bloqueio. Não muda o `status`: a máquina de programação fica "divergente" até publicar. | `scripts/atualizar_codigo.py`, `main.py` |
+| Bibliotecas | Quando o `requirements-lock.txt` ou o `requirements.txt` do backend chega mudado: `pip install -r requirements-lock.txt` — as versões exatas onde a suíte passou, nunca as faixas. Sem o lock, não instala nada e avisa. O `web/install.bat` instala pelo mesmo lock (antes: 6 pacotes sem versão). | `scripts/atualizar_codigo.py`, `web/install.bat` |
+| Lock | Sai de `python scripts/gerar_lock.py`: o fecho das dependências instaladas, com transitivas e extras; recusa pacote faltando ou fora da faixa. O de 11/08/2026 vinha de outro ambiente (Linux) e trocaria `starlette` 0.50 → 1.6 e `uvicorn` 0.40 → 0.52, rebaixaria o `bcrypt` para 3.2 e instalaria `python-jose` e `passlib`, que não se usam mais. | `scripts/gerar_lock.py`, `requirements-lock.txt` |
+
+### Máquina que só recebe, parada em "alterado" por causa do `config.json`
+Acontece onde o app regravou o arquivo antes desta mudança: o atualizador
+antigo pula todas as versões novas, em silêncio. Uma vez, com o sistema
+fechado, na pasta do sistema:
+1. `git status --short` — seguir só se o único arquivo listado for `config.json`.
+2. `copy config.json %TEMP%\config.json.guardado`
+3. `git checkout -- config.json`
+4. `python scripts\atualizar_codigo.py` (aplica a versão nova; o arquivo some).
+5. `copy /Y %TEMP%\config.json.guardado config.json` e abrir o sistema.
 
 ## Fases 3 e 3B (07/12/2026) — pronto para o acesso pelo túnel
 

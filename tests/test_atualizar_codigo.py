@@ -3,8 +3,14 @@
 Usa repositórios git temporários: um "GitHub" (bare), a máquina que publica e
 a máquina que só recebe. Nada aqui toca o repositório real nem a rede.
 Pula se o git não estiver instalado.
+
+Fase 4, Parte A (07/12/2026): arquivo alterado vira AVISO com o nome, no log e
+em logs/atualizacao_codigo.json (o /api/health mostra ao admin); o config.json
+sai do git sem se perder na máquina que só recebe; bibliotecas só pelo
+requirements-lock.txt.
 """
 import importlib.util
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -117,5 +123,116 @@ def test_main_sempre_retorna_zero(monkeypatch):
         raise RuntimeError("boom")
     monkeypatch.setattr(ac, "atualizar", explode)
     monkeypatch.setattr(ac, "_log", lambda *a: None)
+    # Fase 4: o erro também vai para o status do health (sem o monkeypatch, o
+    # teste gravaria "boom" no logs/ de verdade da pasta do sistema).
+    registros = []
+    monkeypatch.setattr(ac, "_registrar", lambda raiz, resultado, *a, **k: registros.append(resultado))
     monkeypatch.setattr("sys.argv", ["atualizar_codigo.py"])
     assert ac.main() == 0
+    assert registros == ["erro"]
+
+
+# ── Fase 4, Parte A (07/12/2026) ────────────────────────────────────────────
+
+def _status(rec):
+    return json.loads((rec / "logs" / "atualizacao_codigo.json").read_text(encoding="utf-8"))
+
+
+def test_arquivo_alterado_vira_aviso_com_o_nome_e_some_quando_desfeito(maquinas):
+    # Antes: "alterado" era uma linha genérica no log e mais nada — a máquina
+    # parava de receber código em silêncio, sem dizer qual arquivo travou.
+    pub, rec = maquinas
+    commitar(pub, "relatório.py", "v1\n")  # nome com acento sai legível, não em octal
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec, rodar_pip=False) == "atualizado"
+    (rec / "relatório.py").write_text("mexido\n", encoding="utf-8")
+    commitar(pub, "outro.py", "x\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec, rodar_pip=False) == "alterado"
+    log = (rec / "logs" / "atualizacao_codigo.log").read_text(encoding="utf-8")
+    assert "AVISO" in log and "relatório.py" in log
+    st = _status(rec)
+    assert st["resultado"] == "alterado" and st["arquivos"] == ["relatório.py"]
+    assert "relatório.py" in st["aviso"] and st["quando"]
+    # desfeita a alteração, a próxima abertura atualiza e o aviso some
+    git(rec, "checkout", "--", "relatório.py")
+    assert ac.atualizar(rec, rodar_pip=False) == "atualizado"
+    st = _status(rec)
+    assert st["resultado"] == "atualizado" and "aviso" not in st
+
+
+def test_config_json_sai_do_git_sem_se_perder_e_nao_trava_mais(maquinas):
+    # A tela de Configurações regrava o config.json (CRLF, outra ordem): com
+    # ele rastreado, a máquina que só recebe ficava "alterado" para sempre.
+    # O commit que tira o arquivo do git chega pelo atualizador ANTIGO, e o
+    # git APAGA o config.json que estava limpo; o boot do código novo
+    # (config/settings.py) recria a última versão que esteve no git.
+    from config.settings import garantir_config_json
+    pub, rec = maquinas
+    original = '{\n    "email": {"alvo": "a@b"}\n}\n'
+    commitar(pub, "config.json", original)
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec, rodar_pip=False) == "atualizado"
+    git(pub, "rm", "-q", "--cached", "config.json")
+    (pub / ".gitignore").write_text("/config.json\n", encoding="utf-8")
+    # como no commit real: o modelo parecido entra junto e o git mostra
+    # "R config.json -> config.example.json" — a busca do commit tem de achar
+    # a saída do config.json mesmo assim
+    (pub / "config.example.json").write_text(original.replace("a@b", "x@exemplo.com.br"),
+                                             encoding="utf-8")
+    git(pub, "add", ".gitignore", "config.example.json")
+    git(pub, "commit", "-q", "-m", "config fora do git")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec, rodar_pip=False) == "atualizado"
+    assert not (rec / "config.json").exists()  # o git apagou (limpo)
+    assert garantir_config_json(rec)
+    assert (rec / "config.json").read_text(encoding="utf-8") == original
+    # daqui em diante o app regrava à vontade e a atualização segue
+    (rec / "config.json").write_bytes(b'{\r\n    "email": {"alvo": "outro@b"}\r\n}\r\n')
+    commitar(pub, "app.py", "v2\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec, rodar_pip=False) == "atualizado"
+    assert (rec / "app.py").read_text(encoding="utf-8") == "v2\n"
+    assert garantir_config_json(rec) is None  # presente: nunca é tocado
+    assert b"outro@b" in (rec / "config.json").read_bytes()
+
+
+def _commitar_em(pasta, rel, conteudo):
+    (pasta / rel).parent.mkdir(parents=True, exist_ok=True)
+    commitar(pasta, rel, conteudo)
+
+
+def test_bibliotecas_novas_vem_so_do_lock(maquinas, monkeypatch):
+    # Antes: `pip install -r web/backend/requirements.txt`, que tem só faixas
+    # de versão — cada máquina podia instalar uma versão que nunca rodou aqui.
+    pub, rec = maquinas
+    chamadas, retorno = [], [0]
+    monkeypatch.setattr(ac, "_pip", lambda *args: chamadas.append(args) or retorno[0])
+    lock = str(rec / "requirements-lock.txt")
+    _commitar_em(pub, "requirements-lock.txt", "fastapi==1.0\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec) == "atualizado"
+    assert chamadas == [("install", "-q", "-r", lock)]
+    # mudou só o requirements.txt: instala o lock do mesmo jeito
+    _commitar_em(pub, "web/backend/requirements.txt", "fastapi>=1.0\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec) == "atualizado"
+    assert chamadas[-1] == ("install", "-q", "-r", lock) and len(chamadas) == 2
+    assert "aviso" not in _status(rec)
+    # pip falhou: o código novo fica, e o aviso vai para o log e o health
+    retorno[0] = 1
+    _commitar_em(pub, "requirements-lock.txt", "fastapi==1.1\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec) == "atualizado"
+    assert "pip" in _status(rec)["aviso"]
+
+
+def test_sem_lock_nao_instala_versao_sem_teste(maquinas, monkeypatch):
+    pub, rec = maquinas
+    chamadas = []
+    monkeypatch.setattr(ac, "_pip", lambda *args: chamadas.append(args) or 0)
+    _commitar_em(pub, "web/backend/requirements.txt", "fastapi>=1.0\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec) == "atualizado"
+    assert chamadas == []
+    assert "requirements-lock.txt" in _status(rec)["aviso"]
