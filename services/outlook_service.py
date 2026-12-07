@@ -82,15 +82,56 @@ def aviso_planilha_nao_lida(callback_status, dt, fname, motivo, lista: list) -> 
     planilha ou planilha sem a linha de cabeçalho com EMPENHO sumiam em silêncio
     (`continue` / `except: pass`) — a importação dizia "concluída" sem aquele dia.
     """
-    aviso = f"{dt} | {fname}: planilha não lida ({str(motivo)[:200]})"
+    return _registrar_aviso(callback_status, lista, "Reservas pelo Outlook",
+                            f"{dt} | {fname}: planilha não lida ({str(motivo)[:200]})")
+
+
+def _registrar_aviso(callback_status, lista: list, onde: str, aviso: str) -> str:
+    """O aviso vai para a lista, para o log e para a tela (⚠ no andamento)."""
     lista.append(aviso)
-    logger.warning("Reservas pelo Outlook: %s", aviso)
+    logger.warning("%s: %s", onde, aviso)
     if callback_status:
         try:
             callback_status(f"⚠ {aviso}")
         except Exception:
             pass
     return aviso
+
+
+def aviso_anexo_nao_lido(callback_status, quando, fname, motivo, lista: list) -> str:
+    """Anexo da auditoria que não pôde ser salvo ou lido vira aviso (⚠).
+
+    07/12/2026 (Fase 2B): antes o erro sumia (`except Exception: pass`) — um PDF
+    corrompido ou protegido não deixava rastro e o empenho dele não era procurado.
+    """
+    motivo = (str(motivo) or type(motivo).__name__)[:200]
+    return _registrar_aviso(callback_status, lista, "Auditoria",
+                            f"{quando} | {fname}: anexo não lido ({motivo})")
+
+
+def procurar_ne_nos_anexos(anexos, temp_dir, ler, achar, callback_status, quando, avisos):
+    """Procura o empenho nos anexos .pdf/.docx (até 2 MB) de um e-mail da auditoria.
+
+    Devolve (empenho, origem) do primeiro anexo em que `achar` encontra, ou
+    (None, None). Anexo que não salva ou não lê vira aviso ⚠ (tela + log) e a
+    leitura segue nos demais. Saiu de dentro de `realizar_auditoria` em
+    07/12/2026 (Fase 2B) para ter teste sem Outlook.
+    """
+    for att in anexos:
+        if not att.FileName.lower().endswith(('.pdf', '.docx')) or att.Size > 2000000:
+            continue
+        fpath = os.path.join(temp_dir, att.FileName)
+        try:
+            att.SaveAsFile(fpath)
+            cand = achar(ler(fpath))
+            if cand:
+                return cand, f"Anexo ({att.FileName})"
+        except Exception as e:
+            aviso_anexo_nao_lido(callback_status, quando, att.FileName, e, avisos)
+        finally:
+            if os.path.exists(fpath):
+                os.remove(fpath)
+    return None, None
 
 
 class OutlookService:
@@ -110,20 +151,25 @@ class OutlookService:
         return utils.buscar_padrao_ne(texto)
 
     def ler_conteudo_anexo(self, path):
+        """Texto das 2 primeiras páginas do PDF ou dos 20 primeiros parágrafos do DOCX.
+
+        CORRIGIDO em 07/12/2026 (Fase 2B): o erro de leitura (anexo corrompido,
+        protegido por senha) era engolido e virava texto vazio — o anexo sumia
+        sem rastro. Agora sobe; `procurar_ne_nos_anexos` o transforma em aviso ⚠
+        e segue para o próximo anexo.
+        """
         txt = ""
-        try:
-            if path.endswith('.pdf'):
-                import pdfplumber
-                with pdfplumber.open(path) as pdf:
-                    max_pages = min(len(pdf.pages), 2)
-                    for i in range(max_pages):
-                        t = pdf.pages[i].extract_text()
-                        if t: txt += t + "\n"
-            elif path.endswith('.docx'):
-                from docx import Document
-                doc = Document(path)
-                txt = "\n".join([p.text for p in doc.paragraphs[:20]])
-        except Exception: pass
+        if path.endswith('.pdf'):
+            import pdfplumber
+            with pdfplumber.open(path) as pdf:
+                max_pages = min(len(pdf.pages), 2)
+                for i in range(max_pages):
+                    t = pdf.pages[i].extract_text()
+                    if t: txt += t + "\n"
+        elif path.endswith('.docx'):
+            from docx import Document
+            doc = Document(path)
+            txt = "\n".join([p.text for p in doc.paragraphs[:20]])
         return txt
 
     @com_apartment
@@ -429,6 +475,7 @@ class OutlookService:
             
             empenhos_faltantes = [] 
             faltantes_seen = set()
+            anexos_nao_lidos = []
             audit_stats = {
                 "pastas_total": 0,
                 "pastas_ok": 0,
@@ -605,22 +652,16 @@ class OutlookService:
                             continue
 
                         if not ne_encontrada and item.Attachments.Count > 0:
-                            for att in item.Attachments:
-                                fname = att.FileName.lower()
-                                if fname.endswith(('.pdf', '.docx')):
-                                    if att.Size > 2000000: continue 
-                                    fpath = os.path.join(temp_dir, att.FileName)
-                                    try:
-                                        att.SaveAsFile(fpath)
-                                        txt = self.ler_conteudo_anexo(fpath)
-                                        cand = _buscar_padrao_ne_config(txt, _termos_busca)
-                                        if cand:
-                                            ne_encontrada = cand
-                                            origem = f"Anexo ({att.FileName})"
-                                            break
-                                    except Exception: pass
-                                    finally:
-                                        if os.path.exists(fpath): os.remove(fpath)
+                            try:
+                                quando = f"{item.ReceivedTime.strftime('%d/%m/%Y')} | {subj[:80]}"
+                            except Exception:
+                                quando = subj[:80]
+                            cand, origem_anexo = procurar_ne_nos_anexos(
+                                item.Attachments, temp_dir, self.ler_conteudo_anexo,
+                                lambda txt: _buscar_padrao_ne_config(txt, _termos_busca),
+                                callback_status, quando, anexos_nao_lidos)
+                            if cand:
+                                ne_encontrada, origem = cand, origem_anexo
 
                         if ne_encontrada:
                             audit_stats["emails_com_ne"] += 1
@@ -701,8 +742,12 @@ class OutlookService:
                 + f"no_periodo={audit_stats['emails_no_periodo']} | "
                 + f"com_ne={audit_stats['emails_com_ne']} | "
                 + f"uf_inferida={audit_stats['emails_uf_inferida']} | "
-                + f"faltantes={audit_stats['emails_ne_faltante']}"
+                + f"faltantes={audit_stats['emails_ne_faltante']} | "
+                + f"anexos_nao_lidos={len(anexos_nao_lidos)}"
             )
+            if anexos_nao_lidos:
+                callback_status(f"⚠ {len(anexos_nao_lidos)} anexo(s) não lido(s): o empenho "
+                                "desses anexos não foi procurado (lista acima).")
 
             if not empenhos_faltantes: return pd.DataFrame()
             return pd.DataFrame(empenhos_faltantes)
