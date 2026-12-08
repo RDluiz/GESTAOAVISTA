@@ -1,5 +1,8 @@
 # Segurança — estado atual e roteiro (pilares 6, 11, 12)
 
+> **Atualizado em 08/12/2026** (Fase 4A-2: RG/CPF só do admin, padrões sem
+> e-mail da empresa, auditoria das dependências).
+>
 > **Atualizado em 07/12/2026** (Fase 4, Parte A: atualização automática pelo
 > GitHub; Fases 3 e 3B: pronto para o acesso dos consultores pelo túnel —
 > seções logo abaixo).
@@ -7,6 +10,15 @@
 > **Atualizado em 11/08/2026** (correções da auditoria independente pós-fases
 > 1-3 — ver `docs/VERIFICACAO.md`). Itens novos desde 10/08 marcados abaixo;
 > o resto desta seção é a entrega original de 10/08, ainda válida.
+
+## Fase 4A-2 (08/12/2026) — correções antes da Parte B
+
+| Tema | Como está | Onde |
+|:--|:--|:--|
+| RG e CPF do signatário | Só o admin vê. `GET /api/config/` já era só do admin (agora travado por teste). O ofício de suspensão (`POST /api/titulos/notificacao-extrajudicial/gerar`, aberto a todo usuário nos clientes do próprio setor) saía com "RG … / CPF …" na assinatura; o de consultor e supervisor sai com nome e cargo, o do admin completo. | `routers/titulos.py`, `tests/test_rg_cpf_so_admin.py` |
+| E-mails e domínios da empresa no código | Os padrões ficaram vazios (`config/settings.py`, `routers/config.py`, tela de Configurações); os reais, só no `config.json` local. Sem a conta do Outlook ("Email Alvo"), as importações de títulos e de reservas param e avisam — antes, com o e-mail vazio, `endswith("")` casava com qualquer conta. Ofício sem e-mail não imprime "E-mail:" vazio. Continuam no código: razão social, CNPJ, endereço e telefone (padrões do ofício) e a lista `_SEED_ANTIGO` de `models/user.py`, com os e-mails dos usuários antigos. | `config/settings.py`, `services/outlook_service.py`, `tests/test_padroes_neutros.py` |
+| Dependências | Auditoria de 08/12/2026: 107 vulnerabilidades em 14 pacotes do lock (tabela completa em `logs/auditoria_dependencias_20261208.md`, fora do git). Pela API exposta: starlette (inclusive `StaticFiles` no Windows), python-multipart, anyio, PyJWT. A correção pede FastAPI ≥ 0.133. Testada em venv temporário; o lock e a produção esperam o OK do Luiz. | `requirements-lock.txt` |
+| Token de teste | `scripts/token_teste.py` lê a `sessao_versao`: depois de um "Sair" o token nascia recusado (`ss=0`). | `scripts/token_teste.py` |
 
 ## Fase 4, Parte A (07/12/2026) — atualização automática pelo GitHub
 
@@ -18,7 +30,7 @@ confiança — espera a assinatura dos commits estar configurada.
 | Tema | Como está | Onde |
 |:--|:--|:--|
 | `config.json` | Fora do git (`/config.json` no `.gitignore`): cada máquina tem o seu. Modelo versionado, sem dado real: `config.example.json`. A tela de Configurações regrava o arquivo (e grava ali RG e CPF do signatário da notificação); rastreado, ele travava a atualização. | `.gitignore`, `config.example.json` |
-| Histórico do `config.json` | **Não** reescrito (decisão pendente do Luiz). A única versão (28/08/2026) não tem senha, token nem chave, mas tem 3 e-mails, 2 domínios e os nomes dos consultores com as UFs. O mesmo e-mail e os domínios continuam como padrão no código (`config/settings.py`, `routers/config.py`, `outlook_service.py`, tela de Configurações). | — |
+| Histórico do `config.json` | **Não** reescrito (decisão pendente do Luiz). A única versão (28/08/2026) não tem senha, token nem chave, mas tem 3 e-mails, 2 domínios e os nomes dos consultores com as UFs. Desde a Fase 4A-2 esse e-mail e os domínios não são mais padrão no código: ficam só no `config.json` local. | — |
 | Transição | O commit que tira o arquivo do git chega pelo atualizador ANTIGO. Com o `config.json` limpo, o git o **apaga**; o boot do código novo recria a última versão que esteve no git (`git show <commit que tirou>^:config.json`). Arquivo presente nunca é tocado, e o modelo nunca é copiado (os valores fictícios passariam por cima dos padrões do código). | `config/settings.py::garantir_config_json` |
 | Arquivo alterado | Vira AVISO no `logs/atualizacao_codigo.log` com o nome do arquivo (até 20), e cada abertura grava `logs/atualizacao_codigo.json`. O `/api/health` mostra o bloco `atualizacao` só ao admin; o aviso some na primeira abertura sem bloqueio. Não muda o `status`: a máquina de programação fica "divergente" até publicar. | `scripts/atualizar_codigo.py`, `main.py` |
 | Bibliotecas | Quando o `requirements-lock.txt` ou o `requirements.txt` do backend chega mudado: `pip install -r requirements-lock.txt` — as versões exatas onde a suíte passou, nunca as faixas. Sem o lock, não instala nada e avisa. O `web/install.bat` instala pelo mesmo lock (antes: 6 pacotes sem versão). | `scripts/atualizar_codigo.py`, `web/install.bat` |

@@ -274,9 +274,16 @@ class DatabaseManager:
                         campos = {k: row.get(k) for k in CAMPOS_INFO_CONTRATO if k not in ("contrato", "descricao") and k in row}
                         if ex:
                             sets = ", ".join([f"{k} = ?" for k in campos.keys()])
-                            params = list(campos.values()) + [ex[0]]
+                            # CORRIGIDO em 07/12/2026 (Fase 4A-2): esta restauração
+                            # roda a CADA subida e regravava data_atualizacao mesmo
+                            # sem mudança nenhuma — a data virava "a última vez que
+                            # a API subiu". Agora só atualiza a linha em que algum
+                            # campo difere do JSON (IS NOT trata NULL dos dois lados).
+                            difere = " OR ".join([f"{k} IS NOT ?" for k in campos.keys()])
+                            params = list(campos.values()) + [ex[0]] + list(campos.values())
                             if sets:
-                                cur.execute(f"UPDATE contratos_info_extra SET {sets}, data_atualizacao=CURRENT_TIMESTAMP WHERE id=?", params)
+                                cur.execute(f"UPDATE contratos_info_extra SET {sets}, data_atualizacao=CURRENT_TIMESTAMP "
+                                            f"WHERE id=? AND ({difere})", params)
                         else:
                             cols = ["cnpj_orgao", "contrato", "descricao"] + list(campos.keys())
                             placeholders = ", ".join(["?"] * len(cols))

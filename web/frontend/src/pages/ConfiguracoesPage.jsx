@@ -698,7 +698,7 @@ export default function ConfiguracoesPage() {
                 Domínios a Bloquear <span className="text-gray-400 font-normal">(separados por ;)</span>
               </label>
               <input value={form.bloquear_dominios} onChange={e => setF('bloquear_dominios', e.target.value)}
-                placeholder="@oncoprod.com.br; @gruposc.com.br"
+                placeholder="ex.: @empresa.com.br; @grupo.com.br"
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
             </div>
             <div>
@@ -746,7 +746,7 @@ export default function ConfiguracoesPage() {
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Email Remetente</label>
               <input value={form.email_cobranca} onChange={e => setF('email_cobranca', e.target.value)}
-                placeholder="cobranca@oncoprod.com.br"
+                placeholder="ex.: cobranca@empresa.com.br"
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
               <p className="text-xs text-gray-400 mt-1">Email que aparece como remetente das cobranças</p>
             </div>

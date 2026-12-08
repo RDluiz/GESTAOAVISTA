@@ -18,13 +18,16 @@ logger = logging.getLogger("oncoprod.config")
 # Caminho absoluto do config.json — sobe 4 níveis a partir deste arquivo
 _CONFIG_PATH = pathlib.Path(__file__).resolve().parents[4] / "config.json"
 
+# 07/12/2026 (Fase 4A-2): sem e-mail nem domínio da empresa nos padrões;
+# os reais ficam só no config.json local (fora do git). Sem eles, a tela
+# mostra os campos em branco.
 _DEFAULTS = {
     "email": {
-        "alvo":            "luiz.diniz@oncoprod.com.br",
+        "alvo":            "",
         "pasta_outlook":   "Relatorios",
         "texto_anexo":     "RESERVA",
         "aba_origem":      "RELATORIO RESERVAS",
-        "email_cobranca":  "cobranca@oncoprod.com.br",
+        "email_cobranca":  "",
         "intro_cobranca":  "Prezado(a),\n\nGostaríamos de informar que constam em aberto os seguintes títulos referentes ao seu fornecimento:",
         "rodape_cobranca": "Solicitamos a regularização dos valores acima o quanto antes, a fim de evitar eventuais restrições.\n\nEm caso de dúvidas, estamos à disposição.\n\nAtenciosamente,",
     },
@@ -135,7 +138,7 @@ def get_config(
             "AGENDAMENTO", "PROGRAMACAO", "COTACAO", "ORCAMENTO",
             "PEDIDO DE COMPRA", "SOLICITACAO DE CERTIDOES", "ESPELHO"
         ]),
-        "bloquear_dominios": _get(raw, "pastas", "bloquear_dominios", default=["@oncoprod.com.br", "@gruposc.com.br"]),
+        "bloquear_dominios": _get(raw, "pastas", "bloquear_dominios", default=[]),
         "termos_busca_auditoria": _get(raw, "auditoria", "termos_busca", default=["NE", "EMPENHO", "NED", "AFM", "OF"]),
         "consultores": cfg_mod.MAPA_CONSULTORES,
         # Lido via get_config_notificante() (não via _DEFAULTS local) porque

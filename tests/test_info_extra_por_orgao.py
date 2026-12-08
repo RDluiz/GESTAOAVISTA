@@ -233,6 +233,32 @@ def test_restauracao_do_json_respeita_o_orgao(tmp_path):
     assert len(_linhas_extra(caminho)) == 2
 
 
+def test_restauracao_so_regrava_a_linha_que_difere_do_json(tmp_path):
+    # 07/12/2026 (Fase 4A-2): a restauração roda em toda subida. Linha igual
+    # ao JSON fica como está (data inclusive); linha que difere (o banco
+    # voltou de um backup mais velho que o JSON) recebe o valor e data nova.
+    caminho = tmp_path / "dados.db"
+    db = database.DatabaseManager(str(caminho))
+    _contrato(db, CNPJ_SP, "001/2025", "XOLAIR 150MG", "SP")
+    _contrato(db, CNPJ_PE, "001/2025", "XOLAIR 150MG", "PE")
+    db.salvar_info_contrato("001/2025", "XOLAIR 150MG", "cmm_override", "10", cnpj_orgao=CNPJ_SP)
+    db.salvar_info_contrato("001/2025", "XOLAIR 150MG", "cmm_override", "20", cnpj_orgao=CNPJ_PE)
+    with sqlite3.connect(str(caminho)) as conn:
+        conn.execute("UPDATE contratos_info_extra SET data_atualizacao = '2000-01-01 00:00:00'")
+        conn.execute("UPDATE contratos_info_extra SET cmm_override = 99 WHERE cnpj_orgao = ?",
+                     (database.chave_cnpj(CNPJ_SP),))
+    conn.close()
+
+    database.DatabaseManager(str(caminho))          # a subida restaura do JSON
+
+    sp, pe = (next(r for r in _linhas_extra(caminho) if r["cnpj_orgao"] == database.chave_cnpj(c))
+              for c in (CNPJ_SP, CNPJ_PE))
+    assert sp["cmm_override"] == 10.0
+    assert sp["data_atualizacao"] != "2000-01-01 00:00:00"
+    assert pe["cmm_override"] == 20.0
+    assert pe["data_atualizacao"] == "2000-01-01 00:00:00"
+
+
 # ── Migração do esquema antigo ───────────────────────────────────────────
 
 
@@ -384,6 +410,13 @@ def test_migracao_faz_backup_do_banco_antes(tmp_path):
 def test_migracao_roda_duas_vezes_sem_duplicar(tmp_path):
     caminho = _banco_antigo(tmp_path / "prod", CONTRATOS_REAIS, EXTRAS_REAIS, json_legado=JSON_LEGADO)
     database.DatabaseManager(str(caminho))
+    # 07/12/2026 (Fase 4A-2): data antiga fixa = a 2ª subida em outro segundo,
+    # sempre. Antes o teste dependia do relógio: cada subida regravava
+    # data_atualizacao, e ele falhava quando as duas subidas caíam em segundos
+    # diferentes (~1 vez em 3 na suíte completa).
+    with sqlite3.connect(str(caminho)) as conn:
+        conn.execute("UPDATE contratos_info_extra SET data_atualizacao = '2000-01-01 00:00:00'")
+    conn.close()
     depois_da_1a = _linhas_extra(caminho)
     json_1a = (tmp_path / "prod" / "contratos_info_extra_backup.json").read_text(encoding="utf-8")
 

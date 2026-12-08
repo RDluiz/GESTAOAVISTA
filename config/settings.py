@@ -186,13 +186,17 @@ def _env_or_config(env_key, config_path, default):
 
 
 def get_config_email():
-    """Retorna configuracoes de e-mail."""
+    """Retorna configuracoes de e-mail.
+
+    07/12/2026 (Fase 4A-2): os padrões de e-mail ficaram vazios; os reais
+    moram só no config.json local (fora do git). Sem a conta ("alvo"), as
+    importações do Outlook param e avisam (services/outlook_service.py)."""
     return {
-        "alvo":           _env_or_config("EMAIL_ALVO",         ["email", "alvo"],           "luiz.diniz@oncoprod.com.br"),
+        "alvo":           _env_or_config("EMAIL_ALVO",         ["email", "alvo"],           ""),
         "pasta_outlook":  _env_or_config("NOME_PASTA_OUTLOOK", ["email", "pasta_outlook"],  "Relatorios"),
         "texto_anexo":    _env_or_config("TEXTO_ANEXO",        ["email", "texto_anexo"],    "RESERVA"),
         "aba_origem":     _env_or_config("NOME_ABA_ORIGEM",    ["email", "aba_origem"],     "RELATORIO RESERVAS"),
-        "email_cobranca":  _env_or_config("EMAIL_COBRANCA",     ["email", "email_cobranca"],  "cobranca@oncoprod.com.br"),
+        "email_cobranca":  _env_or_config("EMAIL_COBRANCA",     ["email", "email_cobranca"],  ""),
         "intro_cobranca":  _env_or_config("INTRO_COBRANCA",     ["email", "intro_cobranca"],
             "Prezado(a),\n\nGostaríamos de informar que constam em aberto os seguintes títulos referentes ao seu fornecimento:"),
         "rodape_cobranca": _env_or_config("RODAPE_COBRANCA",    ["email", "rodape_cobranca"],
@@ -442,8 +446,10 @@ def get_config_suspensao():
         "telefone": _env_or_fresh_config(
             "SUSP_TELEFONE", ["notificante", "suspensao", "telefone"],
             "(11) 2185-3435 // 8134 // 7601 // 3431 // 3429 // 3441"),
+        # Vazio por padrão desde 07/12/2026 (Fase 4A-2): o real fica no
+        # config.json local; sem ele, o ofício sai sem a linha "E-mail:".
         "email": _env_or_fresh_config(
-            "SUSP_EMAIL", ["notificante", "suspensao", "email"], "licitacoes@oncoprod.com.br"),
+            "SUSP_EMAIL", ["notificante", "suspensao", "email"], ""),
         "signatario_nome": _env_or_fresh_config("SUSP_SIGN_NOME", ["notificante", "suspensao", "signatario_nome"], ""),
         "signatario_cargo": _env_or_fresh_config("SUSP_SIGN_CARGO", ["notificante", "suspensao", "signatario_cargo"], ""),
         "signatario_rg": _env_or_fresh_config("SUSP_SIGN_RG", ["notificante", "suspensao", "signatario_rg"], ""),
@@ -503,7 +509,9 @@ ASSUNTOS_IGNORAR = CONFIG.get("pastas", {}).get("ignorar_assuntos", [
     "AGENDAMENTO", "PROGRAMACAO", "COTACAO", "ORCAMENTO",
     "PEDIDO DE COMPRA", "SOLICITACAO DE CERTIDOES", "ESPELHO"
 ])
-DOMINIOS_BLOQUEIO = CONFIG.get("pastas", {}).get("bloquear_dominios", ["@oncoprod.com.br", "@gruposc.com.br"])
+# Sem padrão desde 07/12/2026 (Fase 4A-2): os domínios reais ficam no
+# config.json local ("pastas" → "bloquear_dominios").
+DOMINIOS_BLOQUEIO = CONFIG.get("pastas", {}).get("bloquear_dominios", [])
 
 # --- CAMINHOS ---
 _base_path = get_base_dir()

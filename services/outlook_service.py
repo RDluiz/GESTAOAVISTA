@@ -30,6 +30,13 @@ from config import (
 )
 from . import utils
 
+# 07/12/2026 (Fase 4A-2): o e-mail da conta (EMAIL_ALVO) saiu do padrão do
+# código; o real fica só no config.json local. Vazio, o `endswith("")` das
+# buscas da conta abaixo casava com QUALQUER pasta do Outlook, e a importação
+# seguiria na primeira conta, em silêncio. Agora para e avisa.
+SEM_CONTA_OUTLOOK = ("E-mail da conta do Outlook não configurado: preencha \"Email Alvo\" em "
+                     "Configurações → Configuração de Email / Outlook.")
+
 
 def com_apartment(func):
     """Garante CoInitialize/CoUninitialize emparelhados no método decorado.
@@ -883,7 +890,9 @@ class OutlookService:
         except Exception as e:
             return None, None, f"Não foi possível conectar ao Outlook: {e}"
 
-        # 1. Localiza a conta luiz.diniz@oncoprod.com.br
+        # 1. Localiza a conta EMAIL_ALVO (Configurações → Email Alvo)
+        if not EMAIL_ALVO.strip():
+            return None, None, SEM_CONTA_OUTLOOK
         _cb(f"Localizando conta {EMAIL_ALVO}...")
         conta = None
         for f in outlook.Folders:
@@ -1078,6 +1087,8 @@ class OutlookService:
             return [], f"Não foi possível conectar ao Outlook: {e}"
 
         # Localiza conta (match exato primeiro, depois endswith)
+        if not EMAIL_ALVO.strip():
+            return [], SEM_CONTA_OUTLOOK
         conta = None
         for f in outlook.Folders:
             if str(f.Name).lower() == EMAIL_ALVO.lower():
@@ -1271,6 +1282,8 @@ class OutlookService:
         try:
             import win32com.client
             outlook = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+            if not EMAIL_ALVO.strip():
+                return SEM_CONTA_OUTLOOK
             conta = next((f for f in outlook.Folders if f.Name.lower() == EMAIL_ALVO.lower()), None)
             if conta is None:
                 conta = next((f for f in outlook.Folders if f.Name.lower().endswith(EMAIL_ALVO.lower())), None)

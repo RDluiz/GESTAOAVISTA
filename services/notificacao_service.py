@@ -559,7 +559,8 @@ def gerar_docx_suspensao(dados: dict) -> bytes:
             (f"CNPJ: {cnpj}", False),
             (f"Escritório Central em {cidade_origem} — Licitações:", False),
             (f"Telefone: {susp.get('telefone', '')}", False),
-            (f"E-mail: {susp.get('email', '')}", False),
+            # sem e-mail configurado (padrão vazio desde 07/12/2026), sem a linha
+            (f"E-mail: {susp['email']}" if susp.get("email") else "", False),
         ]
         primeiro = True
         for texto, negrito in linhas:

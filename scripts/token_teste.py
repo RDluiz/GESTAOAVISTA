@@ -53,7 +53,11 @@ def _ler_usuario(caminho: Path, nome: str) -> dict | None:
         if "senha_versao" not in colunas:
             raise SystemExit("web_users.db ainda sem senha_versao: reinicie a API com o "
                              "código da Fase 3 (a migração cria a coluna) e rode de novo.")
-        row = conn.execute("SELECT username, role, senha_versao FROM users "
+        # CORRIGIDO em 07/12/2026 (Fase 4A-2): lia só a senha_versao, e o token
+        # saía com ss=0; depois de um "Sair" do usuário (sessao_versao>0) ele
+        # nascia recusado. Banco sem a coluna = 0, como em deps.usuario_do_token.
+        campos = "username, role, senha_versao" + (", sessao_versao" if "sessao_versao" in colunas else "")
+        row = conn.execute(f"SELECT {campos} FROM users "
                            "WHERE username = ? AND ativo = 1", (nome,)).fetchone()
         return dict(row) if row else None
     finally:

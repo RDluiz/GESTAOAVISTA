@@ -853,6 +853,21 @@ def notificacao_extrajudicial_preview(
     }
 
 
+# RG e CPF de quem assina o Ofício de Suspensão: só o admin vê (Fase 4A-2,
+# item c, 07/12/2026). Esta rota serve qualquer usuário logado, e o ofício
+# saía com "RG … / CPF …" na assinatura também para consultor e supervisor.
+# Agora o deles sai com nome e cargo (o modelo omite a linha sem os dois).
+_DOCUMENTOS_DO_SIGNATARIO = ("signatario_rg", "signatario_cpf")
+
+
+def _sem_documentos_do_signatario(notificante: dict, current_user: dict) -> dict:
+    if current_user.get("role") == "admin":
+        return notificante
+    suspensao = {k: v for k, v in (notificante.get("suspensao") or {}).items()
+                 if k not in _DOCUMENTOS_DO_SIGNATARIO}
+    return {**notificante, "suspensao": suspensao}
+
+
 @router.post("/notificacao-extrajudicial/gerar")
 def notificacao_extrajudicial_gerar(
     body: NotificacaoGerarRequest,
@@ -882,7 +897,7 @@ def notificacao_extrajudicial_gerar(
         )
 
     valor_total = sum(float(t.valor or 0) for t in body.titulos)
-    notificante_cfg = get_config_notificante()
+    notificante_cfg = _sem_documentos_do_signatario(get_config_notificante(), current_user)
     dados = {
         "cliente": body.cliente,
         "uf": body.uf,

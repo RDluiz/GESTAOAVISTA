@@ -726,6 +726,22 @@ def test_script_gera_token_curto_sem_gravar_nada(usuarios, tmp_path):
     assert list(pasta.iterdir()) == [] and usuarios.read_bytes() == antes
 
 
+def test_script_gera_token_que_vale_depois_de_um_sair(usuarios, tmp_path):
+    # CORRIGIDO em 07/12/2026 (Fase 4A-2, item e): o script lia só a
+    # senha_versao e punha ss=0 no token. Depois de um "Sair" do usuário
+    # (sessao_versao=1), o token nascia recusado (401) — foi o que impediu
+    # conferir o health de admin depois do push da Fase 4 A.
+    from app.deps import usuario_do_token
+    from app.models.user import encerrar_sessoes
+    from app.security import decode_token
+    encerrar_sessoes("CHEFE")
+    r = _script(usuarios, tmp_path, "CHEFE", entrada="CHEFE\n")
+    assert r.returncode == 0, r.stderr
+    token = r.stdout.strip()
+    assert decode_token(token)["ss"] == 1
+    assert usuario_do_token(token)["username"] == "CHEFE"
+
+
 def test_script_invalidar_derruba_os_tokens_do_usuario(usuarios, tmp_path):
     from app.deps import usuario_do_token
     t = _token("CHEFE")
