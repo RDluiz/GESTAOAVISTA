@@ -188,3 +188,31 @@ controle de acesso) foi desligado em 10/08/2026; os scripts de subida antigos
 ## Ação manual pendente
 1. Definir `ENABLE_DOCS=1` no `.env` somente quando quiser usar o Swagger
    local; deixar desligado no dia a dia.
+2. **Publicar e reiniciar** (08/12/2026): `git push` da `main` — o commit da
+   Fase 4A-2 está só nesta máquina, e até lá o health mostra "divergente" — e
+   reiniciar a API para valer a Fase 4A-2.
+3. **Dependências** (auditoria de 08/12/2026; tabela completa em
+   `logs/auditoria_dependencias_20261208.md`): escolher onde aplicar a
+   atualização mínima — no Python global (o `urllib3` 2.8.0 quebra a faixa do
+   `selenium`, que também mora lá), sem o `urllib3`, ou num venv só do sistema
+   (resolve os conflitos; muda os `.bat`). A mesma troca de lock leva o `httpx`
+   (o `TestClient` exige) e ajusta a leitura de `tests/test_escopo_rotas.py:110`
+   (`ModelField.required` sumiu no FastAPI 0.133).
+4. **Assinatura dos commits** (pré-requisito da Parte B da Fase 4), no Windows:
+   1. `ssh-keygen -t ed25519 -C "assinatura-commits" -f $env:USERPROFILE\.ssh\assinatura_git` (com senha).
+   2. `git config --global gpg.format ssh`, `git config --global user.signingkey ~/.ssh/assinatura_git.pub`,
+      `git config --global commit.gpgsign true` e
+      `git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers`. Nesse
+      arquivo, uma linha com o e-mail do git (`git config user.email`), um espaço e o
+      conteúdo de `assinatura_git.pub`.
+   3. GitHub: Settings → SSH and GPG keys → New SSH key → Key type **Signing Key** →
+      colar o conteúdo do `.pub`.
+   4. Testar num repositório descartável: `git commit --allow-empty -m "teste"` e
+      `git log --show-signature -1` → `Good "git" signature … ED25519`. No GitHub, os
+      commits novos aparecem como "Verified".
+   5. Os commits antigos ficam sem assinatura (o histórico não é reescrito). A Parte B
+      guarda o commit atual da `main` como âncora de confiança e exige assinatura só
+      dos posteriores; a lista de chaves do atualizador fica fora do repositório.
+5. **Decidir** se saem do código também a razão social, o CNPJ, o endereço e o
+   telefone da empresa (padrões do ofício, `config/settings.py`) e os e-mails da
+   lista `_SEED_ANTIGO` (`web/backend/app/models/user.py`).

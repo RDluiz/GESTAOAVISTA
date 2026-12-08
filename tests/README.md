@@ -3,12 +3,15 @@
 ## Rodar
 
 ```bat
-pip install -r web/backend/requirements.txt -r requirements-dev.txt
+pip install -r requirements-lock.txt
+pip install httpx==0.28.1
 python -m pytest
 ```
 
-Da raiz do projeto (`RESERVA_WEB`). São 1.570 testes em 68 arquivos, e a suíte
-leva cerca de 1 minuto (medido em 03/11/2026). Nenhum teste grava em dado real:
+Da raiz do projeto (`RESERVA_WEB`). São cerca de 2.770 testes em 133 arquivos, e a
+suíte leva cerca de 2,5 minutos (medido em 08/12/2026). As versões vêm do lock; o
+`httpx` vai à parte porque o `TestClient` o exige e o lock ainda não o traz
+(pendente com a atualização das dependências, `docs/SEGURANCA.md`). Nenhum teste grava em dado real:
 todo teste usa banco temporário que o pytest apaga no fim, e o `conftest.py`
 desvia os logs para uma pasta temporária. A única leitura de dado real é a de
 `test_ficha_lab.py`, que confere até 50 linhas do `dados.db` quando ele existe
@@ -47,7 +50,7 @@ atual, nunca escritos de cabeça. Se adicionar casos, faça igual: rode a funç�
 veja o que ela devolve, e só então escreva a asserção. Teste escrito de memória
 codifica o seu palpite, não o sistema.
 
-## Mapa da suíte (03/11/2026)
+## Mapa da suíte (03/11/2026; segurança e atualização acrescentadas em 08/12/2026)
 
 | Área | Arquivos |
 |:--|:--|
@@ -60,8 +63,8 @@ codifica o seu palpite, não o sistema.
 | Prospecção e Oportunidades | `test_prospeccao_*.py` (2), `test_teto_segue_a_origem.py`, `test_oportunidades_*.py` (2) |
 | Mercado, PCA e dados abertos | `test_dados_publicos.py`, `test_mercado_cobertura.py`, `test_rateio_compras.py`, `test_classificacao_pca.py`, `test_classificacao_print.py` |
 | KPI de processos | `test_kpi_*.py` (5) |
-| Segurança e escopo | `test_rbac_rotas.py`, `test_isolamento.py`, `test_escopo_usuarios.py`, `test_escopo_antes_da_copia.py` |
-| Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py` |
+| Segurança e escopo | `test_rbac_rotas.py`, `test_isolamento.py`, `test_escopo_usuarios.py`, `test_escopo_antes_da_copia.py`, `test_sessao_e_rede.py` (sessão, Sair, health, token de teste), `test_rg_cpf_so_admin.py`, `test_padroes_neutros.py` |
+| Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py`, `test_atualizar_codigo.py`, `test_config_fora_do_git.py`, `test_dependencias_lock.py` |
 | Telas (código do front) | `test_frontend_*.py` (5, inclui `test_frontend_status_sem_vencedor.py`), `test_chips_reservas_autocorrecao.py`, `test_ordenacao_e_filtros.py`, `test_ficha_lab.py` |
 
 A maioria dos arquivos abre com uma docstring que conta o bug ou o pedido que o

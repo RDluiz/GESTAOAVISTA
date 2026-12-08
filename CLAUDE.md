@@ -14,7 +14,7 @@ Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.m
 - Antes de qualquer operação que grave no `dados.db` (scripts de `scripts/`, importação, backfill), avise "banco ocupado"; ao terminar, "banco livre". Um clique na tela durante a escrita causa `database is locked`.
 - Teste e experimento nunca apontam para o `dados.db` (use a fixture `db_vazio`). Ler dado real para medir ou conferir é aceitável; escrever, só com pedido explícito.
 - `dados_antes_emagrecer.db` e `Backups/*.zip` são cópias, não o banco ativo.
-- `config.json` também é dado local: fora do git desde 07/12/2026 (a tela de Configurações o regrava); o modelo versionado é `config.example.json`. Se faltar, o boot recria a última versão que esteve no git (`config/settings.py::garantir_config_json`).
+- `config.json` também é dado local: fora do git desde 07/12/2026 (a tela de Configurações o regrava); o modelo versionado é `config.example.json`. Se faltar, o boot recria a última versão que esteve no git (`config/settings.py::garantir_config_json`). Os e-mails e domínios reais da empresa só existem nele: desde 08/12/2026 os padrões do código são vazios, e sem a conta do Outlook ("Email Alvo") as importações param e avisam.
 
 ## Comandos
 
@@ -22,10 +22,11 @@ Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.m
 # Dependências: as versões exatas testadas (o atualizador e o web/install.bat instalam por aqui)
 pip install -r requirements-lock.txt
 python scripts/gerar_lock.py              # depois de mudar uma versão: pytest + audit_gate limpos, e regera o lock
+pip install httpx==0.28.1                 # venv só do lock: o TestClient exige e o lock ainda não traz (pendente: docs/SEGURANCA.md)
 playwright install chromium               # só para a importação do MobileLink
 cd web/frontend && npm install
 
-# Testes — sempre da raiz (pytest.ini: testpaths=tests, -q --tb=short). ~1.570 testes, ~1 min.
+# Testes — sempre da raiz (pytest.ini: testpaths=tests, -q --tb=short). ~2.770 testes, ~2,5 min (08/12/2026).
 python -m pytest
 python -m pytest tests/test_reservas.py
 python -m pytest tests/test_reservas.py::nome_do_teste -v
@@ -42,7 +43,7 @@ cd web/frontend && npm run dev            # http://localhost:5174, proxy /api ->
 cd web/frontend && npm run build          # gera dist/, servido na porta 8000 quando SERVIR_TELAS=1
 ```
 
-Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `TOKEN=$(python scripts/token_teste.py admin)` (da raiz; pede o nome do usuário como confirmação, vale no máximo 15 min, não se renova e só sai na tela) — use direto na chamada, nunca em arquivo; `--invalidar` derruba antes da hora (junto com a sessão do navegador desse usuário). Regras no topo do script. Desde 07/12/2026 o token leva a versão da senha: o antigo `create_access_token({'sub': ...})` é recusado.
+Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `TOKEN=$(python scripts/token_teste.py admin)` (da raiz; pede o nome do usuário como confirmação, vale no máximo 15 min, não se renova e só sai na tela) — use direto na chamada, nunca em arquivo; `--invalidar` derruba antes da hora (junto com a sessão do navegador desse usuário). Regras no topo do script. Desde 07/12/2026 o token leva a versão da senha: o antigo `create_access_token({'sub': ...})` é recusado. Leva também a versão da sessão: um "Sair" do usuário derruba os tokens dele.
 
 Atalhos em `web/`: `iniciar_rapido.bat` (uso diário: atualiza o código pelo GitHub com `scripts/atualizar_codigo.py` — só na `main`, só avanço limpo; o que travar vira AVISO no log e no `/api/health` do admin —, compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`, `start_local.bat` (API + Vite, sem `--reload`) e `start_dev.bat` (com `--reload`, só para programar — nunca em produção). Tudo escuta só em 127.0.0.1; acesso de fora só pelo Cloudflare Tunnel + Access apontando para `http://127.0.0.1:8000` (decisão de 07/12/2026; com o túnel no ar, `PROXY_CONFIAVEL=cloudflare` no `.env`). O X-Forwarded-For nunca é lido: a API sobe com `--no-proxy-headers` (`app/limiter.py`).
 
@@ -77,6 +78,7 @@ Atalhos em `web/`: `iniciar_rapido.bat` (uso diário: atualiza o código pelo Gi
 - **Identidade dos registros:** vendas deduplicam por `hash_venda` (`services/utils.py`, versão no `app_meta`, índice UNIQUE + `INSERT OR IGNORE`); reservas por `COLUNAS_ESTAVEIS_RESERVA` (QTD e STATUS ficam fora de propósito). Travadas por `tests/test_chaves.py` e `tests/test_reservas.py`.
 - **Cache de itens comprimido (10/11/2026):** `pncp_itens_cache.itens` é BLOB zlib (linhas antigas ainda podem estar em texto). Toda leitura passa por `pncp_service.desempacotar_itens`; SQL com `json_each`/`json_array_length` sobre essa coluna não enxerga linha comprimida.
 - **`garantir_tabela(s)(db)`** dos serviços leva `@uma_vez_por_banco` (`services/ddl_unico.py`): leitura não abre conexão de DDL a cada requisição; quem escreve esquema de propósito passa `forcar=True`.
+- **RG e CPF do signatário** (config.json → `notificante` → `suspensao`): só o admin vê. `GET /api/config/` é `require_admin`, e o ofício de suspensão gerado por consultor ou supervisor sai sem os documentos (`routers/titulos.py::_sem_documentos_do_signatario`, `tests/test_rg_cpf_so_admin.py`). Rota nova que devolva o notificante faz o mesmo.
 - **Fuso:** `DATE('now')` do SQLite é UTC; o sistema trabalha no horário local. Já causou bug (ver `tests/*fuso*.py`).
 
 ## Testes
