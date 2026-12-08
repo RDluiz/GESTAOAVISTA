@@ -176,8 +176,9 @@ def test_nenhum_bat_abre_para_a_rede():
 def test_iniciar_rapido_continua_sem_reload_e_sem_host_aberto():
     api = [l for l in _linhas_que_rodam(WEB / "iniciar_rapido.bat") if "uvicorn app.main:app" in l]
     # Fase 3B (item c): --no-proxy-headers de propósito — ver o teste do uvicorn
-    # na seção 5.
-    assert api == ["python -m uvicorn app.main:app --port 8000 --no-proxy-headers"]
+    # na seção 5. Fase 4A-3 (08/12/2026): pelo Python do .venv da raiz ("%PY%"),
+    # não mais o Python compartilhado (tests/test_python_do_sistema.py).
+    assert api == ['"%PY%" -m uvicorn app.main:app --port 8000 --no-proxy-headers']
 
 
 # Fase 3B a+b (07/12/2026): o Luiz apagou à mão os scripts de subida antigos —

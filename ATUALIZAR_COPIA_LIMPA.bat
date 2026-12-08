@@ -9,6 +9,14 @@ set "DEST="
 set /p "DEST=Pasta da copia [Enter = %PADRAO%]: "
 if "%DEST%"=="" set "DEST=%PADRAO%"
 cd /d "%~dp0"
-python scripts\atualizar_copia_limpa.py "%DEST%"
+REM 08/12/2026 (Fase 4A-3): roda no Python do .venv da raiz, nunca no Python
+REM compartilhado da maquina (outros programas exigem outras versoes).
+set "PY=%~dp0.venv\Scripts\python.exe"
+if not exist "%PY%" (
+    echo [ERRO] Python do sistema nao encontrado em .venv. Rode web\install.bat uma vez.
+    pause
+    exit /b 1
+)
+"%PY%" scripts\atualizar_copia_limpa.py "%DEST%"
 echo.
 pause

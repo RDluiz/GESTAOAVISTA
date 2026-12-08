@@ -13,6 +13,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -202,22 +203,65 @@ def _commitar_em(pasta, rel, conteudo):
     commitar(pasta, rel, conteudo)
 
 
+def _venv_falso(pasta):
+    """Só o arquivo do Python do .venv: basta para o atualizador achá-lo."""
+    py = pasta / ".venv" / "Scripts" / "python.exe"
+    py.parent.mkdir(parents=True)
+    py.write_bytes(b"")
+    return py
+
+
+# ── Fase 4A-3 (08/12/2026): bibliotecas só no Python do .venv da raiz ───────
+# Antes iam para o sys.executable — o Python compartilhado da máquina, onde
+# selenium, streamlit e ttkbootstrap exigem outras versões das mesmas
+# bibliotecas (urllib3, pillow).
+
+def test_pip_roda_o_python_pedido_nunca_o_que_rodou_o_script(monkeypatch):
+    rodou = []
+    monkeypatch.setattr(ac.subprocess, "run",
+                        lambda cmd, *a, **k: rodou.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    py = Path("C:/sistema/.venv/Scripts/python.exe")
+    assert ac._pip(py, "install", "-q", "-r", "lock.txt") == 0
+    assert rodou == [[str(py), "-m", "pip", "install", "-q", "-r", "lock.txt"]]
+
+
+def test_python_do_sistema_e_o_do_venv_da_raiz(tmp_path):
+    assert ac.python_do_sistema(tmp_path) is None
+    assert ac.python_do_sistema(tmp_path) != Path(sys.executable)
+    assert ac.python_do_sistema(tmp_path / "x") is None
+    py = _venv_falso(tmp_path)
+    assert ac.python_do_sistema(tmp_path) == py
+
+
+def test_sem_venv_nada_vai_para_o_python_compartilhado(maquinas, monkeypatch):
+    pub, rec = maquinas
+    chamadas = []
+    monkeypatch.setattr(ac, "_pip", lambda *args: chamadas.append(args) or 0)
+    _commitar_em(pub, "requirements-lock.txt", "fastapi==1.0\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.atualizar(rec) == "atualizado"   # o código novo entra mesmo assim
+    assert chamadas == []
+    aviso = _status(rec)["aviso"]
+    assert ".venv" in aviso and "install.bat" in aviso
+
+
 def test_bibliotecas_novas_vem_so_do_lock(maquinas, monkeypatch):
     # Antes: `pip install -r web/backend/requirements.txt`, que tem só faixas
     # de versão — cada máquina podia instalar uma versão que nunca rodou aqui.
     pub, rec = maquinas
+    py = _venv_falso(rec)
     chamadas, retorno = [], [0]
     monkeypatch.setattr(ac, "_pip", lambda *args: chamadas.append(args) or retorno[0])
     lock = str(rec / "requirements-lock.txt")
     _commitar_em(pub, "requirements-lock.txt", "fastapi==1.0\n")
     git(pub, "push", "-q", "origin", "main")
     assert ac.atualizar(rec) == "atualizado"
-    assert chamadas == [("install", "-q", "-r", lock)]
+    assert chamadas == [(py, "install", "-q", "-r", lock)]
     # mudou só o requirements.txt: instala o lock do mesmo jeito
     _commitar_em(pub, "web/backend/requirements.txt", "fastapi>=1.0\n")
     git(pub, "push", "-q", "origin", "main")
     assert ac.atualizar(rec) == "atualizado"
-    assert chamadas[-1] == ("install", "-q", "-r", lock) and len(chamadas) == 2
+    assert chamadas[-1] == (py, "install", "-q", "-r", lock) and len(chamadas) == 2
     assert "aviso" not in _status(rec)
     # pip falhou: o código novo fica, e o aviso vai para o log e o health
     retorno[0] = 1

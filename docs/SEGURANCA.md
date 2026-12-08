@@ -188,16 +188,18 @@ controle de acesso) foi desligado em 10/08/2026; os scripts de subida antigos
 ## Ação manual pendente
 1. Definir `ENABLE_DOCS=1` no `.env` somente quando quiser usar o Swagger
    local; deixar desligado no dia a dia.
-2. **Publicar e reiniciar** (08/12/2026): `git push` da `main` — o commit da
-   Fase 4A-2 está só nesta máquina, e até lá o health mostra "divergente" — e
-   reiniciar a API para valer a Fase 4A-2.
-3. **Dependências** (auditoria de 08/12/2026; tabela completa em
-   `logs/auditoria_dependencias_20261208.md`): escolher onde aplicar a
-   atualização mínima — no Python global (o `urllib3` 2.8.0 quebra a faixa do
-   `selenium`, que também mora lá), sem o `urllib3`, ou num venv só do sistema
-   (resolve os conflitos; muda os `.bat`). A mesma troca de lock leva o `httpx`
-   (o `TestClient` exige) e ajusta a leitura de `tests/test_escopo_rotas.py:110`
-   (`ModelField.required` sumiu no FastAPI 0.133).
+2. **Publicar e reiniciar**: o push da Fase 4A-2 foi feito em 08/12/2026. O
+   commit da Fase 4A-3 está só nesta máquina (até o push, o health mostra
+   "divergente"). Reiniciar a API pelo `web\iniciar_rapido.bat` para valer as duas.
+3. **Dependências** — feito na Fase 4A-3 (08/12/2026): o sistema roda no
+   `.venv` da raiz com a atualização mínima (proposta A) mais o `httpx` e o
+   `pywin32`, que vinham do Python compartilhado sem estar no lock (o `pywin32`
+   é o Outlook pelo COM). Restam no pip-audit do `.venv`: pillow 11.3.0 (só
+   dependência do pdfplumber, que o sistema usa para texto e tabelas, sem
+   decodificar imagem), pip 24.2 (só instala), pygments e pytest (só testes) e
+   python-dotenv (a falha é no `set_key`, que o sistema não usa). Próximo passo,
+   se aprovado: pillow 13 e pip novo no `.venv`, onde já não conflitam com nada.
+   Falta trocar a tarefa agendada ONCOPROD_BACKUP para o Python do `.venv`.
 4. **Assinatura dos commits** (pré-requisito da Parte B da Fase 4), no Windows:
    1. `ssh-keygen -t ed25519 -C "assinatura-commits" -f $env:USERPROFILE\.ssh\assinatura_git` (com senha).
    2. `git config --global gpg.format ssh`, `git config --global user.signingkey ~/.ssh/assinatura_git.pub`,

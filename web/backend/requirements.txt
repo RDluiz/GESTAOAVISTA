@@ -48,6 +48,12 @@ python-docx>=1.1.0,<2.0.0
 # Valor por extenso em português (ex.: "três mil reais") no corpo da notificação.
 num2words>=0.5.10,<1.0.0
 
+# Outlook pelo COM (e-mails de reservas, titulos e KPI) e credencial do
+# MobileLink (win32com, pythoncom, win32cred). Vinha do Python compartilhado
+# da maquina sem estar declarado; no .venv do sistema so entra o que esta
+# aqui (Fase 4A-3, 08/12/2026).
+pywin32>=306,<400; sys_platform == "win32"
+
 # Versões exatas testadas nesta revisão (11/08/2026) — ver
 # requirements-lock.txt na raiz do projeto para o `pip freeze` completo do
 # ambiente onde a suíte de testes e o audit_gate.py rodaram limpos.

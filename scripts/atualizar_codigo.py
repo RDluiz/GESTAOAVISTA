@@ -26,6 +26,11 @@ Regras (todas a favor de "abrir o sistema de qualquer jeito"):
   nome do arquivo alterado, e cada abertura grava logs/atualizacao_codigo.json,
   que o /api/health mostra ao admin. Antes, "alterado" desligava a
   atualização em silêncio — a máquina parava no tempo sem ninguém saber.
+- Fase 4A-3 (08/12/2026): as bibliotecas vão para o Python do .venv da raiz
+  (o mesmo que os .bat usam), qualquer que seja o Python que rodou este
+  script. Antes iam para o `sys.executable`: o Python compartilhado da
+  máquina, onde selenium, streamlit e ttkbootstrap exigem outras versões.
+  Sem .venv, nada é instalado e o aviso manda rodar o install.bat da pasta web.
 
 Uso: python scripts/atualizar_codigo.py [--branch main] [--sem-pip]
 """
@@ -56,8 +61,14 @@ def _git(raiz: Path, *args: str, timeout: int = 30) -> subprocess.CompletedProce
     )
 
 
-def _pip(*args: str) -> int:
-    return subprocess.run([sys.executable, "-m", "pip", *args]).returncode
+def python_do_sistema(raiz: Path) -> Path | None:
+    """O Python do .venv da raiz, ou None se ele não existe (Fase 4A-3)."""
+    py = raiz / ".venv" / "Scripts" / "python.exe"
+    return py if py.is_file() else None
+
+
+def _pip(python: Path, *args: str) -> int:
+    return subprocess.run([str(python), "-m", "pip", *args]).returncode
 
 
 def _log(raiz: Path, msg: str) -> None:
@@ -163,12 +174,16 @@ def atualizar(raiz: Path = RAIZ, branch: str = "main", rodar_pip: bool = True) -
         # Fase 4: só versão testada. O lock é o fecho das dependências da
         # máquina onde a suíte passou (scripts/gerar_lock.py); a faixa do
         # requirements.txt deixaria cada máquina com uma versão diferente.
+        python = python_do_sistema(raiz)
         if not (raiz / LOCK).exists():
             aviso = (f"as bibliotecas mudaram, mas a versao nova veio sem o {LOCK}; nada "
                      "instalado (so se instala versao testada). Avise a maquina de programacao.")
+        elif python is None:
+            aviso = ("as bibliotecas mudaram, mas falta o Python do sistema (.venv); nada "
+                     "instalado no Python compartilhado. Rode web\\install.bat.")
         else:
             _log(raiz, f"bibliotecas do backend mudaram; instalando as versoes do {LOCK}...")
-            if _pip("install", "-q", "-r", str(raiz / LOCK)) != 0:
+            if _pip(python, "install", "-q", "-r", str(raiz / LOCK)) != 0:
                 aviso = "pip install falhou; o sistema pode nao abrir. Rode web\\install.bat."
     _registrar(raiz, "atualizado", aviso, de=antes[:7], para=remoto[:7])
     return "atualizado"

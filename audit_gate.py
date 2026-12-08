@@ -102,6 +102,11 @@ def auditar_segredos():
         if any(p in ("node_modules", "dist", "__pycache__")
                for p in arq.parts):
             continue
+        # Fase 4A-3 (08/12/2026): o .venv da raiz é o Python do sistema
+        # (bibliotecas de terceiros, refeitas pelo requirements-lock.txt), não
+        # código do projeto. Só ele: um .venv em outra pasta continua varrido.
+        if rel.startswith(".venv/"):
+            continue
         if rel in EXCLUIR_DA_VARREDURA:
             continue
         try:

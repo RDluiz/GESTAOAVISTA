@@ -23,9 +23,11 @@ REM ============================================
 echo  [1/4] Verificando requisitos...
 echo.
 
-where python >nul 2>&1
-if errorlevel 1 goto sem_python
-echo    - Python: OK
+REM 08/12/2026 (Fase 4A-3): o Python do sistema e o do .venv da raiz, nunca o
+REM compartilhado da maquina (outros programas exigem outras versoes).
+set "PY=%~dp0..\.venv\Scripts\python.exe"
+if not exist "%PY%" goto sem_python
+echo    - Python do sistema: OK
 
 where node >nul 2>&1
 if errorlevel 1 goto sem_node
@@ -36,13 +38,13 @@ REM  [2/4] Dependencias do Backend
 REM ============================================
 echo.
 echo  [2/4] Verificando dependencias do Backend...
-python -c "import fastapi, uvicorn, sqlalchemy" >nul 2>&1
+REM 08/12/2026 (Fase 4A-3): conferia tambem o sqlalchemy, que o sistema nao usa
+REM e o lock nao traz - no .venv a conferencia falharia sempre - e instalava pelas
+REM faixas do requirements.txt. Agora so as versoes do lock, no .venv.
+"%PY%" -c "import fastapi, uvicorn" >nul 2>&1
 if not errorlevel 1 goto backend_deps_ok
-echo  [INFO] Instalando dependencias Python...
-cd /d "%~dp0backend"
-if exist "requirements.txt" pip install -r requirements.txt
-if not exist "requirements.txt" pip install fastapi uvicorn PyJWT bcrypt truststore python-multipart sqlalchemy
-cd /d "%~dp0"
+echo  [INFO] Instalando dependencias Python - versoes do requirements-lock.txt...
+"%PY%" -m pip install -r "%~dp0..\requirements-lock.txt"
 :backend_deps_ok
 echo    - Backend: OK
 
@@ -70,12 +72,12 @@ echo  =============================================
 echo.
 
 REM --- Backend (porta 8000, so neste computador) ---
-python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" >nul 2>&1
+"%PY%" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')" >nul 2>&1
 if not errorlevel 1 goto backend_ok
 echo  [INICIANDO] Backend...
 REM --no-proxy-headers: o uvicorn nao troca o IP da conexao pelo X-Forwarded-For
 REM (PROXY_CONFIAVEL no .env, 07/12/2026).
-start "GESTAO-BACKEND" cmd /k "cd /d "%~dp0backend" && title GESTAO BACKEND && echo Backend em http://localhost:8000 && python -m uvicorn app.main:app %RELOAD% --port 8000 --host 127.0.0.1 --no-proxy-headers"
+start "GESTAO-BACKEND" cmd /k "cd /d "%~dp0backend" && title GESTAO BACKEND && echo Backend em http://localhost:8000 && "%PY%" -m uvicorn app.main:app %RELOAD% --port 8000 --host 127.0.0.1 --no-proxy-headers"
 echo  [AGUARDANDO] Backend iniciar (6 segundos)...
 ping -n 7 127.0.0.1 >nul
 goto frontend_start
@@ -84,7 +86,7 @@ echo  [OK] Backend ja esta rodando em http://localhost:8000
 
 :frontend_start
 REM --- Frontend (porta 5174, so neste computador) ---
-python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5174')" >nul 2>&1
+"%PY%" -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5174')" >nul 2>&1
 if not errorlevel 1 goto frontend_ok
 echo  [INICIANDO] Frontend...
 start "GESTAO-FRONTEND" cmd /k "cd /d "%~dp0frontend" && title GESTAO FRONTEND && npm run dev -- --host 127.0.0.1"
@@ -134,7 +136,7 @@ REM ============================================
 REM  Tratamento de erros
 REM ============================================
 :sem_python
-echo  [ERRO] Python nao encontrado!
+echo  [ERRO] Python do sistema nao encontrado em .venv! Rode o install.bat desta pasta.
 pause
 goto :eof
 

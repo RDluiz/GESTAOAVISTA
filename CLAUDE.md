@@ -19,14 +19,17 @@ Referências em `docs/`: `PRD.md` (regras de negócio e papéis), `arquitetura.m
 ## Comandos
 
 ```bash
-# Dependências: as versões exatas testadas (o atualizador e o web/install.bat instalam por aqui)
-pip install -r requirements-lock.txt
-python scripts/gerar_lock.py              # depois de mudar uma versão: pytest + audit_gate limpos, e regera o lock
-pip install httpx==0.28.1                 # venv só do lock: o TestClient exige e o lock ainda não traz (pendente: docs/SEGURANCA.md)
+# Dependências: o sistema roda no .venv da raiz (Fase 4A-3, 08/12/2026), nunca no Python global,
+# que é compartilhado com outros programas. O web/install.bat cria o .venv e instala o lock; o
+# atualizador também instala nele. Os comandos Python daqui em diante valem com o .venv ativado
+# (.venv\Scripts\activate) ou com .venv/Scripts/python.exe no lugar de python.
+python -m venv .venv                      # só se ainda não existir (o install.bat faz isto)
+.venv/Scripts/python.exe -m pip install -r requirements-lock.txt
+python scripts/gerar_lock.py              # depois de mudar uma versão: pytest + audit_gate limpos, e regera o lock (no .venv)
 playwright install chromium               # só para a importação do MobileLink
 cd web/frontend && npm install
 
-# Testes — sempre da raiz (pytest.ini: testpaths=tests, -q --tb=short). ~2.770 testes, ~2,5 min (08/12/2026).
+# Testes — sempre da raiz (pytest.ini: testpaths=tests, -q --tb=short). ~2.790 testes, ~2,5 min (08/12/2026).
 python -m pytest
 python -m pytest tests/test_reservas.py
 python -m pytest tests/test_reservas.py::nome_do_teste -v
@@ -45,7 +48,7 @@ cd web/frontend && npm run build          # gera dist/, servido na porta 8000 qu
 
 Não há linter configurado nem test runner JavaScript. O `.env` precisa de `SECRET_KEY` — sem ela o app não importa e `tests/test_rbac_rotas.py` é pulado inteiro. Swagger só com `ENABLE_DOCS=1`. Token para testar a API: `TOKEN=$(python scripts/token_teste.py admin)` (da raiz; pede o nome do usuário como confirmação, vale no máximo 15 min, não se renova e só sai na tela) — use direto na chamada, nunca em arquivo; `--invalidar` derruba antes da hora (junto com a sessão do navegador desse usuário). Regras no topo do script. Desde 07/12/2026 o token leva a versão da senha: o antigo `create_access_token({'sub': ...})` é recusado. Leva também a versão da sessão: um "Sair" do usuário derruba os tokens dele.
 
-Atalhos em `web/`: `iniciar_rapido.bat` (uso diário: atualiza o código pelo GitHub com `scripts/atualizar_codigo.py` — só na `main`, só avanço limpo; o que travar vira AVISO no log e no `/api/health` do admin —, compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`, `start_local.bat` (API + Vite, sem `--reload`) e `start_dev.bat` (com `--reload`, só para programar — nunca em produção). Tudo escuta só em 127.0.0.1; acesso de fora só pelo Cloudflare Tunnel + Access apontando para `http://127.0.0.1:8000` (decisão de 07/12/2026; com o túnel no ar, `PROXY_CONFIAVEL=cloudflare` no `.env`). O X-Forwarded-For nunca é lido: a API sobe com `--no-proxy-headers` (`app/limiter.py`).
+Atalhos em `web/`: `iniciar_rapido.bat` (uso diário: atualiza o código pelo GitHub com `scripts/atualizar_codigo.py` — só na `main`, só avanço limpo; o que travar vira AVISO no log e no `/api/health` do admin —, compila se preciso e serve tudo na 8000), `iniciar_rapido_consulta.bat` (sem rotinas diárias), `iniciar_agendador.bat`, `start_local.bat` (API + Vite, sem `--reload`) e `start_dev.bat` (com `--reload`, só para programar — nunca em produção). Tudo escuta só em 127.0.0.1; acesso de fora só pelo Cloudflare Tunnel + Access apontando para `http://127.0.0.1:8000` (decisão de 07/12/2026; com o túnel no ar, `PROXY_CONFIAVEL=cloudflare` no `.env`). O X-Forwarded-For nunca é lido: a API sobe com `--no-proxy-headers` (`app/limiter.py`). Todo `.bat` (raiz e `web/`) roda o Python do `.venv` da raiz e, sem ele, para e manda rodar o `web\install.bat` (Fase 4A-3, `tests/test_python_do_sistema.py`).
 
 ## Arquitetura
 

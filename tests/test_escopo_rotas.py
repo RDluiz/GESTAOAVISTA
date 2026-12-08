@@ -103,11 +103,38 @@ def _rotas_get():
             and r.path.startswith("/api/") and r.path not in FORA]
 
 
+def _obrigatorio(param) -> bool:
+    """O parâmetro de query é obrigatório?
+
+    CORRIGIDO em 08/12/2026 (Fase 4A-3): lia `param.required`, atributo do
+    ModelField interno do FastAPI, que sumiu na 0.133 (144 falhas aqui). A
+    leitura passa pelo FieldInfo do pydantic (`is_required()`, API pública),
+    de onde o FastAPI tirava o `required`. Reserva: sem `field_info` (FastAPI
+    antigo), vale o `required` de antes."""
+    info = getattr(param, "field_info", None)
+    if info is not None and hasattr(info, "is_required"):
+        return info.is_required()
+    return bool(param.required)
+
+
+def _faltando(resp) -> list[str]:
+    """Parâmetros de query que o FastAPI acusou como ausentes (HTTP 422)."""
+    if resp.status_code != 422:
+        return []
+    try:
+        erros = resp.json().get("detail") or []
+    except ValueError:
+        return []
+    return [str(e["loc"][-1]) for e in erros
+            if isinstance(e, dict) and e.get("type") == "missing"
+            and list(e.get("loc") or [])[:1] == ["query"]]
+
+
 def _url(rota) -> str:
     caminho = rota.path
     for p in rota.dependant.path_params:
         caminho = caminho.replace("{" + p.name + "}", str(VALORES.get(p.name, "x")))
-    obrig = [p.name for p in rota.dependant.query_params if p.required]
+    obrig = [p.name for p in rota.dependant.query_params if _obrigatorio(p)]
     if obrig:
         caminho += "?" + "&".join(f"{n}={VALORES.get(n, 'x')}" for n in obrig)
     return caminho
@@ -311,6 +338,10 @@ def _get(perfil: str, url: str):
 def test_rota_nao_devolve_dado_de_fora_do_escopo(cenario, rota, perfil):
     url = _url(rota)
     r = _get(perfil, url)
+    # Fase 4A-3 (08/12/2026): a URL tem de passar da validação do FastAPI. Com
+    # parâmetro obrigatório faltando, a rota devolve 422 sem dado nenhum, e o
+    # "não vazou" passaria sem ter olhado a rota.
+    assert not _faltando(r), f"GET {url}: faltou {_faltando(r)} (leitura do obrigatório quebrada?)"
     vazou = [m for m in PROIBIDOS[perfil] if m in _texto(r)]
     assert not vazou, f"{perfil} recebeu {vazou} em GET {url} (HTTP {r.status_code})"
 

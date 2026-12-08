@@ -3,6 +3,10 @@
 # Rodar com:     pytest
 
 pytest>=8.0.0
+# O TestClient da starlette exige o httpx (Fase 4A-3, 08/12/2026). Antes ele
+# vinha do Python compartilhado da maquina, instalado por outro programa, e
+# faltava em quem instalava so pelo lock.
+httpx>=0.27.0,<1.0.0
 
 # As dependencias de runtime continuam em requirements.txt e
 # web/backend/requirements.txt.

@@ -11,8 +11,9 @@ O que faz:
   3. Confere a integridade do banco copiado.
 
 O que NUNCA mexe no destino: .env (la ONCOPROD_DB/ONCOPROD_BASE estao
-desligados de proposito), Backups/, Temp/, logs/, node_modules/, dist/ e o
-LEIA-ME da copia.
+desligados de proposito), Backups/, Temp/, logs/, node_modules/, dist/,
+.venv/ (o Python do sistema: cada pasta cria o seu com o install.bat da
+pasta web; 08/12/2026, Fase 4A-3) e o LEIA-ME da copia.
 
 Regras de exclusao: as mesmas da copia limpa feita em 20/10/2026.
 """
@@ -25,7 +26,7 @@ ORIGEM = Path(__file__).resolve().parents[1]
 DIRS_QUALQUER = {"node_modules", "__pycache__", ".pytest_cache"}
 # Pastas ignoradas pelo caminho relativo (a partir da raiz)
 DIRS_RAIZ = {"Backups", "_to_delete", "Temp", "logs", "RESERVA_WEB_LIMPO",
-             "web/frontend/dist"}
+             "web/frontend/dist", ".venv"}
 # Arquivos ignorados em QUALQUER nivel
 ARQ_QUALQUER = [".fuse_hidden*", "*.timestamp-*.mjs", "*.lock", "~$*"]
 # Arquivos ignorados so na RAIZ (planilhas e documentos soltos)
@@ -37,7 +38,7 @@ ARQ_RAIZ = ["dados.db*", "web_users.db*", "C:*", "*.xlsx", "*.csv", "*.docx",
 PROTEGIDOS = {".env", "dados.db", "dados.db-wal", "dados.db-shm",
               "dados.db-journal", "web_users.db", "LEIA-ME_COPIA_LIMPA.txt",
               "Backups", "Temp", "logs", "web/frontend/node_modules",
-              "web/frontend/dist"}
+              "web/frontend/dist", ".venv"}
 
 
 def ignorado(rel: str, eh_dir: bool) -> bool:

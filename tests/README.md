@@ -3,15 +3,16 @@
 ## Rodar
 
 ```bat
-pip install -r requirements-lock.txt
-pip install httpx==0.28.1
-python -m pytest
+web\install.bat                          :: 1a vez: cria o .venv da raiz e instala o lock
+.venv\Scripts\python.exe -m pytest
 ```
 
-Da raiz do projeto (`RESERVA_WEB`). São cerca de 2.770 testes em 133 arquivos, e a
-suíte leva cerca de 2,5 minutos (medido em 08/12/2026). As versões vêm do lock; o
-`httpx` vai à parte porque o `TestClient` o exige e o lock ainda não o traz
-(pendente com a atualização das dependências, `docs/SEGURANCA.md`). Nenhum teste grava em dado real:
+Da raiz do projeto (`RESERVA_WEB`). São cerca de 2.790 testes em 134 arquivos, e a
+suíte leva cerca de 2,5 minutos (medido em 08/12/2026). As versões vêm do lock,
+instaladas no `.venv` da raiz (Fase 4A-3): o Python global da máquina é
+compartilhado com outros programas e não serve de referência — lá a suíte
+passava por causa de pacote que o lock não trazia (httpx). Os comandos abaixo
+valem com o `.venv` ativado. Nenhum teste grava em dado real:
 todo teste usa banco temporário que o pytest apaga no fim, e o `conftest.py`
 desvia os logs para uma pasta temporária. A única leitura de dado real é a de
 `test_ficha_lab.py`, que confere até 50 linhas do `dados.db` quando ele existe
@@ -64,7 +65,7 @@ codifica o seu palpite, não o sistema.
 | Mercado, PCA e dados abertos | `test_dados_publicos.py`, `test_mercado_cobertura.py`, `test_rateio_compras.py`, `test_classificacao_pca.py`, `test_classificacao_print.py` |
 | KPI de processos | `test_kpi_*.py` (5) |
 | Segurança e escopo | `test_rbac_rotas.py`, `test_isolamento.py`, `test_escopo_usuarios.py`, `test_escopo_antes_da_copia.py`, `test_sessao_e_rede.py` (sessão, Sair, health, token de teste), `test_rg_cpf_so_admin.py`, `test_padroes_neutros.py` |
-| Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py`, `test_atualizar_codigo.py`, `test_config_fora_do_git.py`, `test_dependencias_lock.py` |
+| Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py`, `test_atualizar_codigo.py`, `test_config_fora_do_git.py`, `test_dependencias_lock.py`, `test_python_do_sistema.py` (.venv, .bat e lock) |
 | Telas (código do front) | `test_frontend_*.py` (5, inclui `test_frontend_status_sem_vencedor.py`), `test_chips_reservas_autocorrecao.py`, `test_ordenacao_e_filtros.py`, `test_ficha_lab.py` |
 
 A maioria dos arquivos abre com uma docstring que conta o bug ou o pedido que o
