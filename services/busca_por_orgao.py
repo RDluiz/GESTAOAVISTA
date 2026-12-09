@@ -55,6 +55,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
+from .item_nao_medicamento import RE_EXCLUI_FORTE
 from .pncp_service import (
     PNCP_DISPONIVEL, _norm, _so_digitos, _data_iso, link_por_controle,
     grupos_de_uma_molecula, bate_grupo_tolerante, _RE_PALAVRA, _RE_PALAVRA_HIFEN,
@@ -97,14 +98,9 @@ _RE_FORMA = re.compile(
     r"INALATORI[OA]|NEBULIZA\w*|TRANSDERMICO|CANETA|SERINGA PREENCHIDA|"
     r"GOTAS|ENVELOPES?|SACHES?|INFUSAO|ENDOVENOS[OA]|"
     r"SUBCUTANE[OA]|INTRAMUSCULAR|INTRAVENOS[OA])\b")
-#: Exclusão FORTE — ganha de qualquer sinal, inclusive do descritor CATMAT:
-#: uso veterinário, produto químico com nº CAS (inseticida/saneante usa
-#: "Concentração"), descritor de MATERIAL ("material: polipropileno"),
-#: disco de antibiograma e reagente (usam "princípio ativo"/"dosagem").
-_RE_EXCLUI_FORTE = re.compile(
-    r"\b(USO VETERINARIO|VETERINARI[OA]|REFERENCIA QUIMICA|CAS \d|MATERIAL ?:|"
-    r"ANTIBIOGRAMA|REAGENTES?|DIAGNOSTICO|SOLUCAO PADRAO|PADRAO ANALITICO|INSETICIDA|HERBICIDA|LARVICIDA|"
-    r"RATICIDA|AGROTOXICO|SANEANTE|DESINFETANTE|DETERGENTE)\b")
+#: Exclusão FORTE — movida em 09/12/2026 para `item_nao_medicamento.py` (régua
+#: única das três telas; o texto da regex não mudou). O alias mantém o nome.
+_RE_EXCLUI_FORTE = RE_EXCLUI_FORTE
 #: Exclusão FRACA — material médico que carrega números e formas parecidas com
 #: medicamento ("SERINGA 10 ML", "EQUIPO PARA SOLUCAO"). Ganha só do sinal
 #: fraco (dose + forma, ou objeto do edital), nunca do descritor CATMAT —

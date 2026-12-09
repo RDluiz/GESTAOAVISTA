@@ -397,6 +397,7 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
     from concurrent.futures import ThreadPoolExecutor
 
     from .pncp_service import grupos_de_uma_molecula, bate_grupo_tolerante
+    from .item_nao_medicamento import item_nao_e_medicamento
 
     # Interruptor do D1 (portão C4): lido uma vez por chamada (não por
     # tarefa). `db_aceita_objeto` é um callable sem argumentos; quem chama
@@ -447,7 +448,17 @@ def confirmar_moleculas_nos_itens(client, candidatos: dict, edital_de, molecula_
                     _RE_PALAVRA.findall(texto_norm),
                     _RE_PALAVRA_HIFEN.findall(texto_norm))
 
-        descricoes = [_preparar(_norm(i.get("descricao"))) for i in itens]
+        # 09/12/2026: item que NÃO é medicamento (antibiograma, reagente, exame,
+        # veterinário, serviço) não confirma molécula — o pregão 4814/2026 da
+        # EBSERH-CE (materiais de laboratório) entrava por "Antibiograma
+        # princípio ativo: ciprofloxacino". Texto vazio mantém o ÍNDICE
+        # alinhado com `itens` (usado em `_completar_numeros_do_item`) e nunca
+        # casa (`_casa` exige texto). Régua única: item_nao_medicamento.py.
+        descricoes = [
+            _preparar("" if item_nao_e_medicamento(
+                i.get("descricao"), i.get("materialOuServico") or "M")
+                else _norm(i.get("descricao")))
+            for i in itens]
         # O objeto/título já estão na mão, na própria linha (D1). O título
         # entra com peso menor que o objeto — é só um resumo do objeto.
         corpos = [_preparar(_norm(linha.get("objeto"))) for _, linha, _ in pares]

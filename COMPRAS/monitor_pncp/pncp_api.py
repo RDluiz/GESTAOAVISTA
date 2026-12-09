@@ -119,6 +119,15 @@ def _grupos_tolerantes():
     except Exception:  # pragma: no cover - monitor instalado isolado
         return None, None
 
+def _item_nao_e_medicamento():
+    """`item_nao_e_medicamento` (régua única, 09/12/2026) ou None sem o projeto.
+    Import atrasado pelo mesmo motivo de `_grupos_tolerantes` (ciclo)."""
+    try:
+        from services.item_nao_medicamento import item_nao_e_medicamento
+        return item_nao_e_medicamento
+    except Exception:  # pragma: no cover - monitor instalado isolado
+        return None
+
 # ── Constantes verificadas contra a API ──────────────────────────────────────
 DEFAULT_TIMEOUT = 30
 DEFAULT_MAX_RETRIES = 3
@@ -1300,14 +1309,23 @@ class PNCPClient:
             # eles.
             _gd, _bt = _grupos_tolerantes()
             _keyword = normalize(item.get("_keyword") or "")
+            # 09/12/2026: item que não é medicamento (antibiograma, reagente,
+            # exame, veterinário, serviço) não confirma molécula. `_itens_total`
+            # continua contando TODOS (falha de leitura ≠ sem medicamento).
+            _nao_med = _item_nao_e_medicamento()
+            if _nao_med is not None:
+                produtos_med = [p for p in produtos if not _nao_med(
+                    p.get("descricao"), p.get("materialOuServico") or "M")]
+            else:  # pragma: no cover
+                produtos_med = produtos
             if _gd is not None and _bt is not None:
                 _grupos = _gd(_keyword)
-                casados = ([p for p in produtos
+                casados = ([p for p in produtos_med
                             if _bt(normalize(p.get("descricao")), _grupos)]
                            if _grupos else [])
             else:  # pragma: no cover - fallback sem o restante do projeto
                 _alvo = _keyword.split()
-                casados = [p for p in produtos
+                casados = [p for p in produtos_med
                            if _alvo and all(t in normalize(p.get("descricao")) for t in _alvo)]
             item["_itens_total"] = len(produtos)
             item["_itens"] = casados
