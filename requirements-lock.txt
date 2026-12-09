@@ -1,7 +1,7 @@
 # requirements-lock.txt — versões EXATAS que se instalam (gerado por
 # scripts/gerar_lock.py; não edite à mão).
 #
-# Gerado em 08/12/2026 com Python 3.13.0 (win32), na máquina onde a suíte
+# Gerado em 09/12/2026 com Python 3.13.0 (win32), na máquina onde a suíte
 # e o audit_gate passaram: o fecho de web/backend/requirements.txt e
 # requirements-dev.txt, com as dependências transitivas e os extras.
 #
@@ -40,7 +40,7 @@ packaging==25.0
 pandas==2.3.1
 pdfminer.six==20251230
 pdfplumber==0.11.9
-pillow==11.3.0
+pillow==13.0.0
 playwright==1.58.0
 pluggy==1.6.0
 pycparser==2.22
