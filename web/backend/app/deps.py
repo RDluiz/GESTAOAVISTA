@@ -172,6 +172,30 @@ def get_user_ufs(user: dict) -> list[str] | None:
     return [u.upper() for u in ufs]
 
 
+def clientes_proprios(user: dict) -> list[str] | None:
+    """Fase 5 (09/12/2026). Os clientes do consultor SEM UF, ou None se o
+    usuário não é desse tipo.
+
+    - None → admin/supervisor, consultor COM UF, ou consultor sem setor
+      cadastrado (fail-closed pelo `get_user_ufs`): o escopo é o de sempre.
+    - lista → consultor só de clientes (ex.: ROBERTA, `get_user_ufs == []`):
+      os clientes do consultor do TOKEN. Pode vir vazia (consultor sem cliente
+      alocado): quem recebe a lista vazia não vê nada.
+
+    Antes desta fase as telas de vendas, contratos, reservas, CMM, KPI e
+    auditoria recortavam por `isin(UFs)`: com `[]` não sobrava linha nenhuma,
+    e o consultor só de clientes via ZERO nelas. Nunca vem do `?consultor=`.
+    """
+    if user.get("role") in ("admin", "supervisor"):
+        return None
+    ufs = get_user_ufs(user)
+    if ufs is None or len(ufs) != 0:
+        return None
+    from app.mapa import get_consultor_clientes
+    setor = str(get_user_setor(user) or "").strip().upper()
+    return list(get_consultor_clientes().get(setor, []))
+
+
 def escopo_usuario(user: dict, consultor_param: str | None = None) -> tuple[str | None, list[str] | None]:
     """Resolve o escopo EFETIVO do usuário para uma requisição.
 

@@ -99,6 +99,15 @@ def _filtrar_escopo(df: pd.DataFrame, col_uf: str, col_cliente: str | None,
     que houver algum escopo a aplicar."""
     if df is None or df.empty:
         return df
+    if ufs is not None and len(ufs) == 0 and setor:
+        # Fase 5 (09/12/2026): consultor SEM UF (ex.: ROBERTA) — só os clientes
+        # dele. Fail-closed: sem coluna de cliente, ou sem cliente alocado, nada.
+        from app.mapa import get_consultor_clientes
+        from app.filtros import filtrar_so_clientes
+        meus = list(get_consultor_clientes().get(str(setor).strip().upper(), []))
+        if not col_cliente or col_cliente not in df.columns or not meus:
+            return df.iloc[:0]
+        return filtrar_so_clientes(df, meus, col_cliente)
     if ufs is not None:
         if not col_uf:
             return df.iloc[:0]
@@ -273,6 +282,34 @@ def _badge_vendas(backend, setor, ufs) -> dict:
 
 
 # ──────────────────────── auditoria ────────────────────────
+def _mapa_empenho_cliente(backend) -> dict:
+    """empenho normalizado → CLIENTE (vendas e reservas). Só para o consultor sem
+    UF (Fase 5), que é identificado pelos clientes e não por UF. Sem cache próprio:
+    é a leitura de duas colunas e só roda para esse perfil."""
+    from services.utils import normalizar_empenho_ne_vectorized
+    mapa: dict[str, str] = {}
+    db = backend.contratos.db
+    try:
+        with db._conn_scope() as conn:
+            v = pd.read_sql("SELECT DISTINCT empenho, cliente FROM vendas "
+                            "WHERE empenho IS NOT NULL AND empenho <> ''", conn)
+            r = pd.DataFrame()
+            if conn.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                            "AND name='cache_reservas'").fetchone():
+                r = pd.read_sql('SELECT DISTINCT "EMPENHO" AS empenho, '
+                                '"CLIENTE CONTRATO" AS cliente FROM cache_reservas', conn)
+        for base in (v, r):
+            if base is None or base.empty:
+                continue
+            chaves = normalizar_empenho_ne_vectorized(base["empenho"])
+            for k, c in zip(chaves, base["cliente"].astype(str).str.strip()):
+                if k and c and c.upper() not in ("", "NAN", "NONE"):
+                    mapa.setdefault(k, c)
+    except Exception:
+        logger.exception("mapa empenho→cliente")
+    return mapa
+
+
 def _mapa_empenho_uf(backend) -> dict:
     """empenho normalizado → UF, montado a partir de vendas e reservas.
 
@@ -368,6 +405,14 @@ def auditoria_no_escopo(backend, df: pd.DataFrame, setor, ufs) -> tuple[pd.DataF
     df = df.copy()
     df["UF"] = [a or b for a, b in zip(uf_por_empenho, uf_por_remetente)]
 
+    if ufs is not None and len(ufs) == 0 and setor:
+        # Fase 5: consultor sem UF — o achado é dele se o empenho casa com uma
+        # venda/reserva de cliente dele. Sem casar, não é atribuído (fail-closed).
+        if c_emp is None:
+            return df.iloc[:0], 0
+        mc = _mapa_empenho_cliente(backend)
+        df["ORGAO"] = [mc.get(k, "") for k in normalizar_empenho_ne_vectorized(df[c_emp])]
+        return _filtrar_escopo(df[df["ORGAO"] != ""], "UF", "ORGAO", setor, ufs), 0
     sem_uf = int((df["UF"] == "").sum())
     if setor or ufs is not None:
         # Achado sem UF identificada não é atribuído a ninguém — não entra na

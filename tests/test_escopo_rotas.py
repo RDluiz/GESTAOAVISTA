@@ -449,3 +449,89 @@ def test_gate_checa_rota_so_delete_sem_autenticacao():
         assert audit_gate.auditar_rotas() is False
     finally:
         app.router.routes[:] = antes
+
+
+# ── Fase 5 (09/12/2026): consultor sem UF vê os PRÓPRIOS clientes em todas as telas ──
+#
+# Medido em 09/12/2026 contra o código anterior: para a ROBERTA (lista de UFs
+# vazia) vendas, contratos, reservas, CMM, KPI e a auditoria devolviam ZERO —
+# o recorte por `isin(UFs)` com lista vazia não deixa linha nenhuma. DECISÃO do
+# Luiz (07/12/2026): ela passa a ver os clientes dela nessas telas, pela mesma
+# regra das telas do PNCP (aplicar_filtro_consultor: clientes do consultor do
+# TOKEN). O consultor COM UF e o admin não mudam.
+ROTAS_LISTA_FASE5 = [
+    "/api/vendas/",
+    "/api/vendas/agrupado",
+    "/api/contratos/",
+    "/api/reservas/",
+    "/api/cmm/",
+    "/api/cmm/por_produto",
+    "/api/kpi/checklist_itens",
+    "/api/kpi/procurar?q=RITUXIMABE",
+    "/api/kpi/qualidade",
+    "/api/auditoria/ultimo_resultado",
+]
+
+
+@pytest.mark.parametrize("url", ROTAS_LISTA_FASE5)
+def test_fase5_consultor_sem_uf_ve_os_proprios_clientes_nas_listas(cenario, url):
+    _limpar_caches()
+    texto = _texto(_get("ROBERTA", url))
+    assert ROB in texto, f"ROBERTA não vê o cliente dela em GET {url}"
+    vazou = [m for m in PROIBIDOS["ROBERTA"] if m in texto]
+    assert not vazou, f"ROBERTA recebeu {vazou} em GET {url}"
+
+
+@pytest.mark.parametrize("url", ROTAS_LISTA_FASE5)
+def test_fase5_consultor_com_uf_nao_muda_nas_listas(cenario, url):
+    _limpar_caches()
+    texto = _texto(_get("LUIZ", url))
+    assert PB in texto, f"LUIZ deixou de ver a UF dele em GET {url}"
+    vazou = [m for m in PROIBIDOS["LUIZ"] if m in texto]
+    assert not vazou, f"LUIZ recebeu {vazou} em GET {url}"
+
+
+def _dig(obj, caminho):
+    for parte in caminho.split("."):
+        obj = obj[int(parte)] if parte.isdigit() else obj[parte]
+    return obj
+
+
+#: (rota, caminho no JSON, valor esperado de UM cliente). Cada perfil tem UM
+#: cliente semeado com 1 linha; o admin vê os 3. São os TOTAIS: a lista pode
+#: mostrar o cliente certo e o total ainda somar o país (ou zero).
+TOTAIS_FASE5 = [
+    ("/api/vendas/por_mes", "total_geral", 100.0, 300.0),
+    ("/api/vendas/por_mes", "registros_analisados", 1, 3),
+    ("/api/contratos/stats", "total_contratos", 1, 3),
+    ("/api/contratos/stats", "vl_total", 1000.0, 3000.0),
+    ("/api/reservas/totais", "total", 1, 3),
+    ("/api/cmm/por_mes", "dados.0.total_valor", 100.0, 300.0),
+    ("/api/kpi/dashboard", "kpis.itens", 1, 3),
+]
+
+
+@pytest.mark.parametrize("url,caminho,um,tres", TOTAIS_FASE5)
+def test_fase5_totais_do_consultor_sem_uf_somam_so_os_clientes_dele(cenario, url, caminho, um, tres):
+    for perfil in ("ROBERTA", "LUIZ"):
+        _limpar_caches()
+        assert _dig(_get(perfil, url).json(), caminho) == um, f"{perfil} em {url} {caminho}"
+    _limpar_caches()
+    app.dependency_overrides[app_deps.get_current_user] = lambda: ADMIN
+    assert _dig(TestClient(app).get(url).json(), caminho) == tres, f"admin em {url} {caminho}"
+
+
+def test_fase5_chips_de_contratos_so_com_o_proprio_consultor(cenario):
+    _limpar_caches()
+    j = _get("ROBERTA", "/api/contratos/chips").json()
+    assert [c["nome"] for c in j["consultores"]] == ["ROBERTA"]
+
+
+def test_fase5_consultor_sem_uf_nao_amplia_com_parametro_da_url(cenario):
+    """O `?consultor=` e o `?uf=` da URL não ampliam o escopo da ROBERTA."""
+    for url in ("/api/vendas/?consultor=LUIZ", "/api/vendas/?uf=PB", "/api/contratos/?consultor=LUIZ",
+                "/api/reservas/?uf=PB", "/api/cmm/?consultor=LUIZ"):
+        _limpar_caches()
+        texto = _texto(_get("ROBERTA", url))
+        vazou = [m for m in PROIBIDOS["ROBERTA"] if m in texto]
+        assert not vazou, f"ROBERTA recebeu {vazou} em GET {url}"

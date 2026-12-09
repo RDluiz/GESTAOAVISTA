@@ -45,7 +45,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
+from app.deps import (get_backend, get_current_user, get_user_ufs, clientes_proprios, require_admin,
                       require_admin_ou_supervisor)
 from app.erro_seguro import erro_interno
 from app.upload_seguro import salvar_upload
@@ -189,7 +189,8 @@ def kpi_funil(de: str = Query("2025-01-01"), ate: str | None = Query(None),
     v = _vinculos(backend.db)
     if v.empty:
         return {"de": de, "ate": ate, "grupo": grupo, "total": None, "linhas": []}
-    return L.funil(v, de=de, ate=ate, grupo=grupo, por=por, ufs=get_user_ufs(current_user))
+    v, _ufs = _escopo_funil(current_user, v)
+    return L.funil(v, de=de, ate=ate, grupo=grupo, por=por, ufs=_ufs)
 
 
 @router.post("/religar")
@@ -340,6 +341,16 @@ def _moleculas_do_termo(v, termo: str) -> set:
     return out
 
 
+def _escopo_funil(current_user, v):
+    """Fase 5 (09/12/2026): (v, ufs) para L.funil. Consultor SEM UF: v só com os
+    clientes dele e ufs=None (o recorte por UF zeraria tudo). Os demais: como antes."""
+    proprios = clientes_proprios(current_user)
+    if proprios is not None:
+        from app.filtros import filtrar_so_clientes
+        return filtrar_so_clientes(v, proprios, "cliente"), None
+    return v, get_user_ufs(current_user)
+
+
 def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=None, clientes=None, db=None,
             produto=None):
     """Monta `filtrar(df, col_uf, col_cliente, col_reg, col_cnpj, col_uasg)`.
@@ -350,6 +361,9 @@ def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=No
     250005). `cliente` (texto) continua valendo como "nome contém".
     """
     ufs_user = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor sem UF → só os clientes dele
+    if proprios is not None:
+        ufs_user = None
     ufs_sel = _lista(ufs)
     ufs_reg = _ufs_da_regional(v, regional)
     consultor = (consultor or "").strip().upper()
@@ -389,6 +403,11 @@ def _filtro(current_user, v, regional=None, consultor=None, ufs=None, cliente=No
                 df = df[m]
                 if df.empty:
                     return df
+        if proprios is not None:
+            from app.filtros import filtrar_so_clientes
+            df = filtrar_so_clientes(df, proprios, col_cliente)
+            if df.empty:
+                return df
         uf = df[col_uf].astype(str).str.upper().str.strip()
         if ufs_user is not None:
             df, uf = df[uf.isin(set(ufs_user))], uf[uf.isin(set(ufs_user))]
@@ -575,7 +594,8 @@ def kpi_painel(regional: str | None = Query(None), consultor: str | None = Query
     vf = f(v, "uf", "cliente", "regional", col_cnpj="cnpj", col_produto="produto", col_mol="moleculas")
     dl = L.funil(vf, de=de, ate=ate, grupo="Dispensa", por=None)
     # Ganho→venda por modalidade: referência de TODAS as regionais (só o setor do usuário).
-    modal = L.funil(v, de=de, ate=ate, por="grupo", ufs=get_user_ufs(current_user))
+    _v_esc, _ufs_esc = _escopo_funil(current_user, v)
+    modal = L.funil(_v_esc, de=de, ate=ate, por="grupo", ufs=_ufs_esc)
     sem_venda = P.dl_sem_venda(db, v, de=de, filtrar=f)
     nc = NC.listar(_nc(db), limite=3, somente_abertos=True, filtrar=f)
     nc_todos = NC.listar(db, limite=0, filtrar=f)

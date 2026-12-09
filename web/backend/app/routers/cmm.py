@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import pandas as pd
-from app.deps import (get_current_user, require_admin, get_backend, get_user_ufs,
+from app.deps import (get_current_user, require_admin, get_backend, get_user_ufs, clientes_proprios,
                       require_admin_ou_supervisor)
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
+from app.filtros import filtrar_so_clientes
 from services.cmm_consumo import calcular_bases_cmm, resumos_por_cliente, norm_cliente
 from services.fuso import converter_colunas
 from database import chave_cnpj
@@ -309,10 +310,14 @@ def calcular_cmm(
     backend=Depends(get_backend),
 ):
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
     try:
         # Base inteira ja computada (CMM + ultima compra) e cacheada; aqui so
         # recortamos o escopo do usuário antes da cópia (etapa 4) e filtramos.
-        df = _get_cmm_base(backend, user_ufs)
+        # Consultor SEM UF: base inteira (as regras "vigente/último vencido" são
+        # por UF do contrato, iguais às que o admin vê) e o recorte por cliente
+        # vem logo abaixo, no mesmo ponto do filtro de setor.
+        df = _get_cmm_base(backend, None if proprios is not None else user_ufs)
     except Exception as e:
         logger.exception("Falha em carregar contratos do CMM")
         return {"erro": "Erro ao carregar contratos. " + erro_interno(e), "total": 0, "dados": []}
@@ -405,7 +410,15 @@ def calcular_cmm(
 
     # Filtro automático de setor (sempre aplicado antes dos filtros manuais)
     c_uf = next((c for c in df.columns if c.lower() in ("uf_cliente", "ufcliente", "uf", "estado")), None)
-    if user_ufs is not None and c_uf:
+    if proprios is not None:
+        # Fase 5 (09/12/2026): consultor SEM UF — só os clientes dele (fail-closed:
+        # sem coluna de cliente, ou sem cliente alocado, nada). O ?uf= só estreita.
+        df = filtrar_so_clientes(df, proprios, "orgao")
+        if uf and c_uf and not df.empty:
+            uf_upper = uf.strip().upper()
+            ufs_manual = set(get_mapa_consultores().get(uf_upper, [uf_upper]))
+            df = df[df[c_uf].astype(str).str.upper().str.strip().isin(ufs_manual)]
+    elif user_ufs is not None and c_uf:
         ufs_permitidas = set(user_ufs)
         if consultor:
             ufs_cons = set(get_mapa_consultores().get(consultor.upper(), []))
@@ -514,13 +527,16 @@ def crescimento_vendas(
     backend=Depends(get_backend),
 ):
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5
     try:
         df_vendas = backend.carregar_vendas()
         if df_vendas is None or df_vendas.empty:
             return {"total": 0, "dados": [], "agrupamento": agrupamento}
 
         # Filtro automático de setor por UF
-        if user_ufs is not None:
+        if proprios is not None:
+            df_vendas = filtrar_so_clientes(df_vendas, proprios, "cliente")  # Fase 5: consultor sem UF
+        elif user_ufs is not None:
             col_uf = next((c for c in df_vendas.columns if c.lower() in ("uf", "uf_cliente", "ufcliente", "estado")), None)
             if col_uf:
                 df_vendas = df_vendas[df_vendas[col_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
@@ -546,6 +562,7 @@ def vendas_por_mes(
     backend=Depends(get_backend),
 ):
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5
     try:
         df = backend.carregar_vendas()
         if df is None or df.empty:
@@ -561,7 +578,9 @@ def vendas_por_mes(
         col_uf = next((c for c in df.columns if c.lower() in ("uf", "uf_cliente", "ufcliente")), None)
 
         # Filtro automático de setor
-        if user_ufs is not None and col_uf:
+        if proprios is not None:
+            df = filtrar_so_clientes(df, proprios, "cliente")  # Fase 5: consultor sem UF
+        elif user_ufs is not None and col_uf:
             ufs_permitidas = set(user_ufs)
             if consultor and consultor.upper() not in ("TODOS", ""):
                 ufs_cons = set(get_mapa_consultores().get(consultor.upper(), []))
@@ -1152,19 +1171,27 @@ def cmm_por_produto(
     Filtro por cliente pesquisa em vendas.cliente E contrato.orgao via clientes_unificados.
     """
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
+    if proprios is not None:
+        consultor = None  # vale o token, nunca o ?consultor=
     # Memoizacao por assinatura: mesma combinacao de filtros -> resposta instantanea.
+    # Fase 5: a chave leva os CLIENTES do consultor sem UF — antes `[]` era a mesma
+    # chave para todo consultor sem UF, e um serviria o resultado do outro.
     _pp_sig = (tuple(sorted(user_ufs)) if user_ufs is not None else None,
+               tuple(sorted(str(c).upper() for c in proprios)) if proprios is not None else None,
                uf or "", consultor or "", lab or "", prod or "", cli or "", prioridade or "", vigente)
     with _pp_cache_lock:
         _cached = _pp_cache.get(_pp_sig)
     if _cached is not None:
         return _cached
-    df_vendas = _carregar_vendas_cmm(backend, user_ufs)
+    df_vendas = _carregar_vendas_cmm(backend, None if proprios is not None else user_ufs)
     if df_vendas is None or df_vendas.empty:
         return {"total": 0, "dados": [], "modo": "por_produto"}
 
     # Filtro automático de setor nas vendas
-    if user_ufs is not None:
+    if proprios is not None:
+        df_vendas = filtrar_so_clientes(df_vendas, proprios, "cliente")  # Fase 5: consultor sem UF
+    elif user_ufs is not None:
         c_uf = next((c for c in df_vendas.columns if c.lower() in ("uf", "uf_cliente", "ufcliente", "estado")), None)
         if c_uf:
             df_vendas = df_vendas[df_vendas[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
@@ -1172,20 +1199,22 @@ def cmm_por_produto(
     try:
         # Escopo no WHERE (etapa 4): antes lia os 32 mil contratos do banco a
         # cada chamada e filtrava a UF no pandas logo abaixo.
-        df_contratos = backend.contratos.db.carregar_contratos_gerencial(ufs=user_ufs)
+        df_contratos = backend.contratos.db.carregar_contratos_gerencial(ufs=None if proprios is not None else user_ufs)
     except Exception:
         df_contratos = pd.DataFrame()
 
     # Filtro automático de setor nos contratos
-    if user_ufs is not None and not df_contratos.empty:
+    if proprios is not None:
+        df_contratos = filtrar_so_clientes(df_contratos, proprios, "orgao")  # Fase 5: consultor sem UF
+    elif user_ufs is not None and not df_contratos.empty:
         c_uf = next((c for c in df_contratos.columns if c.lower() in ("uf_cliente", "ufcliente", "uf", "estado")), None)
         if c_uf:
             df_contratos = df_contratos[df_contratos[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
 
-    ufs_alvo = list(user_ufs) if user_ufs is not None else []
+    ufs_alvo = list(user_ufs) if (user_ufs is not None and proprios is None) else []
     if consultor and user_ufs is None:
         ufs_alvo = get_mapa_consultores().get(consultor.upper(), [])
-    if uf and user_ufs is None:
+    if uf and (user_ufs is None or proprios is not None):
         uf_upper = uf.strip().upper()
         mapa = get_mapa_consultores()
         ufs_alvo = mapa.get(uf_upper, [uf_upper])

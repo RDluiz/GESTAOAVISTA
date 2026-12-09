@@ -105,3 +105,20 @@ def aplicar_filtro_consultor(
     )
     sinalizar_fail_closed(f"colunas de escopo ausentes para '{consultor_up}'")
     return df.iloc[:0]  # DataFrame vazio (preserva schema)
+
+
+def filtrar_so_clientes(df: pd.DataFrame, clientes, col_cliente: str = "cliente") -> pd.DataFrame:
+    """Fase 5 (09/12/2026): fica só com as linhas dos `clientes` (consultor sem
+    UF). Compara pela mesma régua do resto do sistema (`norm`: sem acento,
+    maiúsculas, sem espaço nas pontas). FAIL-CLOSED: sem lista, ou sem a coluna
+    de cliente, devolve VAZIO — nunca o df inteiro."""
+    if df is None or getattr(df, "empty", True):
+        return df
+    alvo = {norm(c) for c in (clientes or []) if c}
+    col = {norm(c): c for c in df.columns}.get(norm(col_cliente))
+    if not alvo or col is None:
+        if col is None:
+            logger.warning("filtrar_so_clientes: coluna '%s' ausente — devolvendo VAZIO.", col_cliente)
+            sinalizar_fail_closed(f"coluna '{col_cliente}' ausente para consultor sem UF")
+        return df.iloc[:0]
+    return df[norm_series(df[col]).isin(alvo)]

@@ -2,7 +2,8 @@
 import logging
 from fastapi import APIRouter, Depends, Query
 import pandas as pd
-from app.deps import get_current_user, get_backend, get_user_ufs
+from app.deps import get_current_user, get_backend, get_user_ufs, clientes_proprios
+from app.filtros import filtrar_so_clientes
 from app.mapa import get_mapa_consultores, get_todos_clientes_alocados
 from app.filtros import aplicar_filtro_consultor
 from app.chips import calcular_chips_consultores
@@ -91,7 +92,26 @@ def _sem_internas(df):
     return descompactar_texto(df.drop(columns=[COL_BUSCA], errors="ignore"))
 
 
-def _fatia_escopo(df, user_ufs):
+#: nomes que a coluna do cliente/órgão tem nas tabelas de contratos
+_COLS_CLIENTE = ("orgao", "órgão", "cliente", "nome_cliente", "orgao_contrato")
+
+
+def _col_cliente(df):
+    return _col_by_name(_cols_lower(df), *_COLS_CLIENTE)
+
+
+def _so_dos_clientes(df, clientes):
+    """Fase 5 (09/12/2026): recorte do consultor SEM UF — só os clientes dele.
+    Fail-closed: sem coluna de cliente (ou sem cliente alocado), vazio."""
+    if df is None:
+        return None
+    col = _col_cliente(df)
+    if not col or not clientes:
+        return df.iloc[:0].copy()
+    return filtrar_so_clientes(df, clientes, col).copy()
+
+
+def _fatia_escopo(df, user_ufs, clientes=None):
     """Recorta a base pelo escopo do usuário ANTES de qualquer cópia.
 
     PLANO_ESCALA_100, etapa 4 (06/10/2026). Antes, toda requisição fazia
@@ -105,6 +125,8 @@ def _fatia_escopo(df, user_ufs):
     """
     if df is None:
         return None
+    if clientes is not None:
+        return _so_dos_clientes(df, clientes)
     if user_ufs is None:
         return df.copy()
     c_uf = _col_by_name(_cols_lower(df), "uf_cliente", "ufcliente", "uf cliente", "uf", "estado")
@@ -113,7 +135,7 @@ def _fatia_escopo(df, user_ufs):
     return df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
 
 
-def _carregar_contratos(user_ufs=None):
+def _carregar_contratos(user_ufs=None, clientes=None):
     """Carrega a base de contratos (do cache em memória ou da tabela SQL).
 
     Com `user_ufs`, devolve só a fatia do escopo do usuário (ver
@@ -127,7 +149,7 @@ def _carregar_contratos(user_ufs=None):
         if sig is not None:
             with _cache_lock:
                 if _contratos_cache["sig"] == sig and _contratos_cache["df"] is not None:
-                    return _fatia_escopo(_contratos_cache["df"], user_ufs)
+                    return _fatia_escopo(_contratos_cache["df"], user_ufs, clientes)
 
         df = b.contratos.db.carregar_dataframe("contratos")
         if df is not None and not df.empty:
@@ -144,13 +166,13 @@ def _carregar_contratos(user_ufs=None):
             with _cache_lock:
                 _contratos_cache["sig"] = sig
                 _contratos_cache["df"] = df.copy()
-            return df if user_ufs is None else _fatia_escopo(df, user_ufs)
+            return df if (user_ufs is None and clientes is None) else _fatia_escopo(df, user_ufs, clientes)
     except Exception as e:
         logger.warning(f"Erro ao carregar contratos: {e}")
     try:
         from app.deps import get_backend as _gb
         df = _gb().carregar_painel_contratos()
-        return df if user_ufs is None else _fatia_escopo(df, user_ufs)
+        return df if (user_ufs is None and clientes is None) else _fatia_escopo(df, user_ufs, clientes)
     except Exception as e:
         logger.warning(f"Fallback de carregar_painel_contratos falhou: {e}")
         return None
@@ -158,7 +180,7 @@ def _carregar_contratos(user_ufs=None):
 
 def _aplicar_filtros(df, uf=None, consultor=None, ano=None, mes=None, lab=None,
                      produto=None, principio_ativo=None, cliente=None, doc=None,
-                     vigencia=None, termo=None, user_ufs=None):
+                     vigencia=None, termo=None, user_ufs=None, clientes=None):
     """Aplica filtros opcionais em um DataFrame de contratos.
 
     user_ufs: lista de UFs permitidas para o usuário logado (filtro automático de setor).
@@ -289,7 +311,9 @@ def _aplicar_filtros(df, uf=None, consultor=None, ano=None, mes=None, lab=None,
     # Filtro automático de setor do usuário.
     # `is not None` (não `if user_ufs:`): lista vazia (consultor sem UFs no
     # mapa) também deve zerar o resultado — consultor sem escopo não vê nada.
-    if user_ufs is not None:
+    if clientes is not None:
+        df = _so_dos_clientes(df, clientes)  # Fase 5: consultor sem UF
+    elif user_ufs is not None:
         c_uf = _col_by_name(cl, "uf_cliente", "ufcliente", "uf cliente", "uf", "estado")
         if c_uf:
             df = df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
@@ -320,8 +344,9 @@ def listar_contratos(
 ):
     """Retorna o painel de contratos com filtros completos e paginação."""
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
     try:
-        df = _carregar_contratos(user_ufs)
+        df = _carregar_contratos(user_ufs, proprios)
     except Exception as e:
         logger.exception("Falha em listar contratos")
         return {"erro": erro_interno(e), "total": 0, "contratos": []}
@@ -332,7 +357,7 @@ def listar_contratos(
     df = _aplicar_filtros(df, uf=uf, consultor=consultor, ano=ano, mes=mes,
                           lab=lab, produto=produto, principio_ativo=principio_ativo,
                           cliente=cliente, doc=doc,
-                          vigencia=vigencia, termo=termo, user_ufs=user_ufs)
+                          vigencia=vigencia, termo=termo, user_ufs=user_ufs, clientes=proprios)
 
     if df.empty:
         return {"total": 0, "contratos": []}
@@ -373,12 +398,14 @@ def chips_contratos(
     """Retorna totais VL_TOTAL por UF e por consultor.
     Usa agg_contratos (materialized view) quando não há filtros complexos."""
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
     try:
         # Tenta agg_contratos para consultas sem filtros complexos.
         # Se há clientes específicos alocados (ex.: ROBERTA), o agg (só por UF)
         # não consegue reatribuí-los; nesse caso usa o caminho row-level.
         usar_agg = (not any([consultor, lab, produto, principio_ativo, cliente, doc, vigencia, mes])
-                    and not get_todos_clientes_alocados())
+                    and not get_todos_clientes_alocados()
+                    and proprios is None)  # Fase 5: o agg é só por UF, não recorta por cliente
         if usar_agg:
             ano_int = int(ano) if ano else None
             # Escopo no WHERE (etapa 4). Antes: `if user_ufs:` depois da leitura
@@ -402,14 +429,14 @@ def chips_contratos(
                 return {"consultores": consultores, "ufs": ufs}
 
         # Fallback: carrega a fatia do escopo do usuário
-        df = _carregar_contratos(user_ufs)
+        df = _carregar_contratos(user_ufs, proprios)
         if df is None or df.empty:
             return {"consultores": [], "ufs": []}
 
         df = _aplicar_filtros(df, uf=uf, consultor=consultor, ano=ano, mes=mes,
                               lab=lab, produto=produto, principio_ativo=principio_ativo,
                               cliente=cliente, doc=doc,
-                              vigencia=vigencia, user_ufs=user_ufs)
+                              vigencia=vigencia, user_ufs=user_ufs, clientes=proprios)
 
         cl = _cols_lower(df)
         col_uf = _col_by_name(cl, "ufcliente", "uf_cliente", "uf", "estado")
@@ -443,8 +470,9 @@ def resumo_financeiro(
 ):
     """Retorna totais financeiros agregados por UF."""
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
     try:
-        df = _carregar_contratos(user_ufs)
+        df = _carregar_contratos(user_ufs, proprios)
     except Exception as e:
         logger.exception("Falha em resumo financeiro")
         return {"erro": erro_interno(e)}
@@ -453,7 +481,9 @@ def resumo_financeiro(
         return {}
 
     # Aplica filtro de setor
-    if user_ufs is not None:
+    if proprios is not None:
+        df = _so_dos_clientes(df, proprios)  # Fase 5: consultor sem UF
+    elif user_ufs is not None:
         cl = _cols_lower(df)
         c_uf = _col_by_name(cl, "uf_cliente", "ufcliente", "uf cliente", "uf", "estado")
         if c_uf:
@@ -489,15 +519,16 @@ def stats_contratos(
     Respeita os filtros para que os cards reflitam os dados visíveis.
     """
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
     try:
-        df = _carregar_contratos(user_ufs)
+        df = _carregar_contratos(user_ufs, proprios)
         if df is None or df.empty:
             return {"total_contratos": 0, "vl_total": 0.0, "faturado_total": 0.0, "conversao_media": 0.0}
 
         df = _aplicar_filtros(df, uf=uf, consultor=consultor, ano=ano, mes=mes,
                               lab=lab, produto=produto, principio_ativo=principio_ativo,
                               cliente=cliente, doc=doc,
-                              vigencia=vigencia, user_ufs=user_ufs)
+                              vigencia=vigencia, user_ufs=user_ufs, clientes=proprios)
 
         cl = _cols_lower(df)
 
@@ -545,7 +576,8 @@ def vendas_do_contrato(
         # contrato do país sabendo o número. Agora o contrato precisa estar na
         # fatia do usuário, e as vendas devolvidas são recortadas pelas UFs dele.
         user_ufs = get_user_ufs(current_user)
-        df = _carregar_contratos(user_ufs)
+        proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
+        df = _carregar_contratos(user_ufs, proprios)
         if df is None or df.empty:
             return {"total": 0, "vendas": []}
 
@@ -563,7 +595,9 @@ def vendas_do_contrato(
         # Tenta via backend
         try:
             vendas = backend.buscar_vendas_por_termo(contrato_nro)
-            if isinstance(vendas, pd.DataFrame) and not vendas.empty and user_ufs is not None:
+            if isinstance(vendas, pd.DataFrame) and not vendas.empty and proprios is not None:
+                vendas = filtrar_so_clientes(vendas, proprios, "cliente")  # Fase 5: consultor sem UF
+            elif isinstance(vendas, pd.DataFrame) and not vendas.empty and user_ufs is not None:
                 from app.deps import aplicar_filtro_setor
                 c_uf_v = _col_by_name(_cols_lower(vendas), "uf", "uf_cliente", "estado")
                 vendas = aplicar_filtro_setor(vendas, c_uf_v or "uf", user_ufs)
@@ -592,6 +626,7 @@ def saldo_por_produto(
 ):
     """Relatório de saldo de contrato agrupado por produto."""
     user_ufs = get_user_ufs(current_user)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
     try:
         df = backend.gerar_relatorio_saldo_contrato_por_produto()
         if df is None or df.empty:
@@ -600,7 +635,9 @@ def saldo_por_produto(
         cl = _cols_lower(df)
 
         # Filtro automático de setor (aplicado antes dos filtros manuais)
-        if user_ufs is not None:
+        if proprios is not None:
+            df = _so_dos_clientes(df, proprios)  # Fase 5: consultor sem UF
+        elif user_ufs is not None:
             c_uf = _col_by_name(cl, "uf_cliente", "ufcliente", "uf", "estado")
             if c_uf:
                 df = df[df[c_uf].astype(str).str.upper().str.strip().isin(user_ufs)]

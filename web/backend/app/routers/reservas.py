@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query
 from fastapi.responses import StreamingResponse
 import pandas as pd
 
-from app.deps import get_current_user, require_admin, get_backend, get_user_ufs
+from app.deps import get_current_user, require_admin, get_backend, get_user_ufs, clientes_proprios
+from app.filtros import filtrar_so_clientes
 from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.upload_seguro import salvar_upload
 from app.mapa import get_mapa_consultores
@@ -46,7 +47,14 @@ def _col_uf_reservas(df):
             or cols_lower.get("estado"))
 
 
-def _fatia_escopo_reservas(df, user_ufs):
+def _col_cliente_reservas(df):
+    """A coluna de cliente que as rotas de reservas usam, na mesma ordem de busca."""
+    cols_lower = {c.lower(): c for c in df.columns}
+    return (cols_lower.get("cliente contrato") or cols_lower.get("cliente faturamento")
+            or cols_lower.get("orgão") or cols_lower.get("orgao") or cols_lower.get("cliente"))
+
+
+def _fatia_escopo_reservas(df, user_ufs, clientes=None):
     """Recorta pelo escopo do usuário ANTES da cópia (PLANO_ESCALA_100, etapa 4).
 
     As rotas continuam aplicando o filtro de setor (com interseção de UF
@@ -55,6 +63,13 @@ def _fatia_escopo_reservas(df, user_ufs):
     13 mil reservas do país a cada requisição de consultor. Sem coluna de UF,
     devolve a base inteira: as rotas têm um caminho próprio por cliente.
     """
+    if clientes is not None:
+        # Fase 5 (09/12/2026): consultor SEM UF — só os clientes dele. Fail-closed:
+        # sem coluna de cliente (ou sem cliente alocado), nada.
+        c_cli = _col_cliente_reservas(df)
+        if not c_cli or not clientes:
+            return df.iloc[:0].copy()
+        return filtrar_so_clientes(df, clientes, c_cli).copy()
     if user_ufs is None:
         return df.copy()
     c_uf = _col_uf_reservas(df)
@@ -77,7 +92,7 @@ def _base_reservas_vazia() -> bool:
 LIMITE_LISTAGEM = 5000
 
 
-def _carregar_reservas(backend, user_ufs=None):
+def _carregar_reservas(backend, user_ufs=None, clientes=None):
     """Retorna o DataFrame de cache_reservas, usando cache com assinatura.
 
     Com `user_ufs`, só a fatia do escopo do usuário (`_fatia_escopo_reservas`)."""
@@ -105,7 +120,7 @@ def _carregar_reservas(backend, user_ufs=None):
     if sig is not None:
         with _reservas_lock:
             if _reservas_cache["sig"] == sig and _reservas_cache["df"] is not None:
-                return _fatia_escopo_reservas(_reservas_cache["df"], user_ufs)
+                return _fatia_escopo_reservas(_reservas_cache["df"], user_ufs, clientes)
 
     df = db.carregar_dataframe("cache_reservas")
     # 32,8 → 5,9 MB. Quem serializa precisa chamar `descompactar_texto`.
@@ -114,7 +129,7 @@ def _carregar_reservas(backend, user_ufs=None):
     with _reservas_lock:
         _reservas_cache["sig"] = sig
         _reservas_cache["df"] = df
-    return _fatia_escopo_reservas(df, user_ufs)
+    return _fatia_escopo_reservas(df, user_ufs, clientes)
 
 
 # ── Lookup Contrato → Processo, cacheado por assinatura da tabela contratos ──
@@ -235,7 +250,8 @@ def chips_reservas(
     consultores_ok = bool(get_consultores_full())
 
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend, user_ufs)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
+    df = _carregar_reservas(backend, user_ufs, proprios)
     if df is None or df.empty:
         return {"consultores": [], "ufs": [], "consultores_ok": consultores_ok}
 
@@ -252,7 +268,7 @@ def chips_reservas(
     col_valor = cols_lower.get("valor total") or cols_lower.get("valor_total")
 
     # Filtro automático de setor
-    if user_ufs is not None:
+    if proprios is None and user_ufs is not None:  # (com `proprios` a fatia já é só dos clientes)
         df = df[df[col_uf].astype(str).str.upper().str.strip().isin(user_ufs)]
 
     # Totais por UF (soma de valor) para os chips de UF
@@ -288,20 +304,21 @@ def listar_reservas(
 ):
     """Retorna as reservas do cache_reservas com filtros opcionais."""
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend, user_ufs)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
+    df = _carregar_reservas(backend, user_ufs, proprios)
 
     if df is None or df.empty:
         # Com o recorte por escopo (etapa 4), "vazio" pode ser só "nada nas
         # UFs deste consultor". O aviso de banco vazio só vale se a base
         # inteira estiver vazia — senão a resposta é a mesma de antes do recorte.
-        if user_ufs is not None and not _base_reservas_vazia():
+        if (user_ufs is not None or proprios is not None) and not _base_reservas_vazia():
             return {"total": 0, "reservas": []}
         return {"total": 0, "reservas": [], "aviso": "Banco de reservas vazio. Importe um arquivo."}
 
     cols_lower = {c.lower(): c for c in df.columns}
 
     # Filtro automático de setor (antes dos filtros manuais)
-    if user_ufs is not None:
+    if proprios is None and user_ufs is not None:
         c_uf = (cols_lower.get("uf") or cols_lower.get("uf_cliente")
                 or cols_lower.get("uf contrato") or cols_lower.get("uf faturamento")
                 or cols_lower.get("estado"))
@@ -410,7 +427,8 @@ def totais_reservas(
 ):
     """Retorna agregações: total registros, soma valor, média dias em reserva."""
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend, user_ufs)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
+    df = _carregar_reservas(backend, user_ufs, proprios)
 
     if df is None or df.empty:
         return {"total": 0, "soma_valor": 0.0, "media_dias": 0}
@@ -418,7 +436,7 @@ def totais_reservas(
     cols_lower = {c.lower(): c for c in df.columns}
 
     # Mesmos filtros da listagem
-    if user_ufs is not None:
+    if proprios is None and user_ufs is not None:
         c_uf = (cols_lower.get("uf") or cols_lower.get("uf_cliente")
                 or cols_lower.get("uf contrato") or cols_lower.get("uf faturamento")
                 or cols_lower.get("estado"))
@@ -713,17 +731,18 @@ def meta_reservas(
     """Retorna metadados: total de registros, UFs disponíveis, data mais recente.
     Aplica os mesmos filtros de setor da listagem para consistência."""
     user_ufs = get_user_ufs(current_user)
-    df = _carregar_reservas(backend, user_ufs)
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes (None = não é)
+    df = _carregar_reservas(backend, user_ufs, proprios)
 
     if df is None or df.empty:
         # "tem_dados" fala da BASE, não do escopo (ver listar_reservas).
-        tem = user_ufs is not None and not _base_reservas_vazia()
+        tem = (user_ufs is not None or proprios is not None) and not _base_reservas_vazia()
         return {"total": 0, "ufs": [], "data_mais_recente": None, "tem_dados": tem}
 
     cols_lower = {c.lower(): c for c in df.columns}
 
     # Aplica filtro de setor do usuário (igual à listagem)
-    if user_ufs is not None:
+    if proprios is None and user_ufs is not None:
         c_uf = (cols_lower.get("uf") or cols_lower.get("uf_cliente")
                 or cols_lower.get("uf contrato") or cols_lower.get("uf faturamento")
                 or cols_lower.get("estado"))

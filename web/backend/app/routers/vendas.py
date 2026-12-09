@@ -5,10 +5,11 @@ G14 (chips de consultores/UFs) e Dashboard Comparativo.
 import logging
 import pandas as pd
 from fastapi import APIRouter, Depends, Query, HTTPException
-from app.deps import get_current_user, require_admin, get_backend, get_user_ufs, get_user_setor
+from app.deps import (get_current_user, require_admin, get_backend, get_user_ufs, get_user_setor,
+                      clientes_proprios)
 from app.erro_seguro import erro_interno, mensagem_erro_segura
 from app.mapa import get_mapa_consultores
-from app.filtros import aplicar_filtro_consultor
+from app.filtros import aplicar_filtro_consultor, filtrar_so_clientes
 from app.chips import calcular_chips_consultores
 from app.routers.meta import set_import_date
 
@@ -356,7 +357,7 @@ def _montar_filtros(uf=None, lab=None, produto=None, principio=None,
     return f or None
 
 
-def _expandir_uf(uf, consultor, mapa, user_ufs=None):
+def _expandir_uf(uf, consultor, mapa, user_ufs=None, so_clientes=False):
     """Expande UF/consultor e aplica filtro de setor do usuário.
 
     FAIL-CLOSED (mudança de 10/08/2026): usuário com setor restrito que
@@ -366,7 +367,14 @@ def _expandir_uf(uf, consultor, mapa, user_ufs=None):
     com `?consultor=ANA` ou `?uf=SP`.
     """
     ufs_set = set()
-    restrito = user_ufs is not None
+    # Fase 5 (09/12/2026): o consultor SÓ DE CLIENTES (so_clientes, UFs `[]`) não
+    # tem recorte por UF — o recorte dele é o dos clientes, aplicado por quem
+    # chama (filtrar_so_clientes). O `?consultor=` é ignorado (vale o token) e o
+    # `?uf=` só estreita. Antes, `[]` caía em "conjunto vazio = sem restrição" e
+    # o `?consultor=LUIZ` / `?uf=PB` DEVOLVIA os dados do LUIZ para a ROBERTA.
+    if so_clientes:
+        consultor = None
+    restrito = user_ufs is not None and not so_clientes
 
     # Se tem setor restrito, começa com as UFs do setor
     if restrito:
@@ -375,7 +383,7 @@ def _expandir_uf(uf, consultor, mapa, user_ufs=None):
     # Se passou consultor explicitamente, intersecta
     if consultor:
         ufs_cons = {u.upper() for u in mapa.get(consultor.upper(), [])}
-        if ufs_set:
+        if restrito or ufs_set:
             ufs_set &= ufs_cons
         else:
             ufs_set = ufs_cons
@@ -387,7 +395,7 @@ def _expandir_uf(uf, consultor, mapa, user_ufs=None):
             ufs_manual = {u.upper() for u in mapa[uf_upper]}
         else:
             ufs_manual = {u for u in uf_upper.split(";") if u.strip()}
-        if ufs_set:
+        if restrito or ufs_set:
             ufs_set &= ufs_manual
         else:
             ufs_set = ufs_manual
@@ -435,8 +443,14 @@ def listar_vendas(
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
-    uf_efetivo = _expandir_uf(uf, consultor, get_mapa_consultores(), user_ufs=get_user_ufs(current_user))
+    proprios = clientes_proprios(current_user)  # None = não é consultor só de clientes
+    uf_efetivo = _expandir_uf(uf, consultor, get_mapa_consultores(), user_ufs=get_user_ufs(current_user),
+                              so_clientes=proprios is not None)
     filtros = _montar_filtros(uf_efetivo, lab, produto, principio, cliente, doc, ano, mes)
+    if proprios is not None:
+        if not proprios:  # sem cliente alocado: nada (lista vazia NÃO é "sem filtro")
+            return {"total": 0, "vendas": []}
+        filtros = {**(filtros or {}), "clientes_equivalentes": proprios}
     # Usa contar_vendas (SQL COUNT) + carregar_vendas com LIMIT/OFFSET — evita carregar tudo
     # Nota: usa backend.db (DatabaseManager) diretamente para suportar limite/offset
     total = backend.db.contar_vendas(filtros)
@@ -471,13 +485,19 @@ def agrupado(
     backend=Depends(get_backend),
 ):
     mapa = get_mapa_consultores()
-    uf_efetivo = _expandir_uf(uf, consultor, mapa, user_ufs=get_user_ufs(current_user))
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes
+    if proprios is not None:
+        consultor = None  # vale o token, nunca o ?consultor=
+    uf_efetivo = _expandir_uf(uf, consultor, mapa, user_ufs=get_user_ufs(current_user),
+                              so_clientes=proprios is not None)
     filtros = _montar_filtros(uf_efetivo, lab, produto, principio, cliente, doc, ano, mes)
     # Carrega completa UMA vez (cacheada) e deriva filtrada em vez de carregar duas vezes
     df_full = backend.carregar_vendas()
     df_filt = backend.carregar_vendas(filtros) if filtros else df_full
 
     # Aplica filtro de consultor com suporte a clientes exclusivos
+    if proprios is not None:
+        df_filt = filtrar_so_clientes(df_filt, proprios, "cliente")
     if consultor:
         df_filt = aplicar_filtro_consultor(df_filt, consultor, col_uf='uf', col_cliente='cliente')
 
@@ -540,12 +560,18 @@ def vendas_por_mes(
     backend=Depends(get_backend),
 ):
     mapa = get_mapa_consultores()
-    uf_efetivo = _expandir_uf(uf, consultor, mapa, user_ufs=get_user_ufs(current_user))
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes
+    if proprios is not None:
+        consultor = None  # vale o token, nunca o ?consultor=
+    uf_efetivo = _expandir_uf(uf, consultor, mapa, user_ufs=get_user_ufs(current_user),
+                              so_clientes=proprios is not None)
     filtros = _montar_filtros(uf_efetivo, lab, produto, principio, cliente, doc, ano, mes)
     # Carrega completa UMA vez (cacheada) e deriva filtrada — mesmo padrão do /agrupado
     df_full = backend.carregar_vendas()
     df_filt = backend.carregar_vendas(filtros) if filtros else df_full
 
+    if proprios is not None:
+        df_filt = filtrar_so_clientes(df_filt, proprios, "cliente")
     if consultor:
         df_filt = aplicar_filtro_consultor(df_filt, consultor, col_uf='uf', col_cliente='cliente')
 
@@ -615,12 +641,18 @@ def previsao_compras(
     current_user: dict = Depends(get_current_user),
     backend=Depends(get_backend),
 ):
-    uf_efetivo = _expandir_uf(uf, consultor, get_mapa_consultores(), user_ufs=get_user_ufs(current_user))
+    proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes
+    uf_efetivo = _expandir_uf(uf, consultor, get_mapa_consultores(), user_ufs=get_user_ufs(current_user),
+                              so_clientes=proprios is not None)
     filtros = _montar_filtros(uf=uf_efetivo, lab=lab, cliente=cliente)
     mapa = get_mapa_consultores()
     # Carrega completa UMA vez (cacheada) em vez de duas chamadas separadas
     df_full = backend.carregar_vendas()
     df_filt = backend.carregar_vendas(filtros) if filtros else df_full
+    if proprios is not None:
+        # o histórico (df_full) do consultor também fica só nos clientes dele
+        df_filt = filtrar_so_clientes(df_filt, proprios, "cliente")
+        df_full = filtrar_so_clientes(df_full, proprios, "cliente")
     if df_filt is None or df_filt.empty:
         return {"dados": [], "total_valor": 0.0, "total_qtd": 0.0, "mes_ano": mes_ano}
     try:
@@ -700,7 +732,20 @@ def buscar_vendas_empenho(
         # ?consultor=/?uf= do front só estreitam (interseção fail-closed).
         from app.mapa import get_mapa_consultores as _get_mapa
         user_ufs = get_user_ufs(current_user)
-        if user_ufs is not None:
+        proprios = clientes_proprios(current_user)  # Fase 5: consultor só de clientes
+        if proprios is not None:
+            if not proprios:
+                return {"total": 0, "vendas": []}
+            # recorte pelos clientes do TOKEN; o ?consultor= é ignorado e o ?uf= só estreita
+            marcas = ",".join("?" for _ in proprios)
+            base_query += f" AND UPPER(TRIM(v.cliente)) IN ({marcas})"
+            params.extend(sorted({str(c).strip().upper() for c in proprios}))
+            if uf:
+                ufs_pedidas = sorted({u.strip().upper() for u in uf.split(";") if u.strip()})
+                if ufs_pedidas:
+                    base_query += f" AND v.uf IN ({','.join('?' for _ in ufs_pedidas)})"
+                    params.extend(ufs_pedidas)
+        elif user_ufs is not None:
             ufs_efetivas = {u.upper() for u in user_ufs}
             if consultor:
                 ufs_cons = {u.upper() for u in _get_mapa().get(consultor.upper(), [])}

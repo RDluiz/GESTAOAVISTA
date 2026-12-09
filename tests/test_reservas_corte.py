@@ -21,7 +21,7 @@ def sete(monkeypatch):
     df = pd.DataFrame({"CONTRATO": [f"C{i}" for i in range(7)], "UF": ["PB"] * 7,
                        "CLIENTE": ["SES PB"] * 7, "VALOR": ["10,00"] * 7,
                        "RESERVA ATUAL": ["SIM"] * 7})
-    monkeypatch.setattr(R, "_carregar_reservas", lambda backend, user_ufs=None: df.copy())
+    monkeypatch.setattr(R, "_carregar_reservas", lambda backend, user_ufs=None, clientes=None: df.copy())
     monkeypatch.setattr(R, "_adicionar_processo", lambda d: d.assign(PROCESSO=""))
     monkeypatch.setattr(R, "get_user_ufs", lambda u: None)
     monkeypatch.setattr(R, "LIMITE_LISTAGEM", 5)
