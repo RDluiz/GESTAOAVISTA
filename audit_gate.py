@@ -261,20 +261,40 @@ def auditar_env():
 # ──────────────────────────────────────────────────────────────────────────
 # 4. Dependências (pip-audit)
 # ──────────────────────────────────────────────────────────────────────────
+def _achar_pip_audit():
+    """Caminho do pip-audit, ou None. Procura no PATH e ao lado do Python em uso
+    (o .venv não precisa estar ativado: .venv/Scripts/pip-audit.exe)."""
+    achado = shutil.which("pip-audit")
+    if achado:
+        return achado
+    pasta = Path(sys.executable).parent
+    for nome in ("pip-audit.exe", "pip-audit"):
+        if (pasta / nome).is_file():
+            return str(pasta / nome)
+    return None
+
+
 def auditar_dependencias():
+    # Atualizado em 09/12/2026: audita o requirements-lock.txt (as versões EXATAS
+    # instaladas), não as faixas de requirements-dev/web, que resolvem para
+    # versões que talvez nem sejam as instaladas. E o aviso de "não instalado"
+    # agora diz o comando que funciona sem mexer no .venv nem no lock.
     print(cor("=== 4. Auditoria de dependências (pip-audit) ===", "36"))
-    if not shutil.which("pip-audit"):
-        warn("pip-audit não instalado — rode 'pip install pip-audit' para ativar")
-        warn("instale e execute: pip-audit -r requirements.txt -r web/backend/requirements.txt")
+    exe = _achar_pip_audit()
+    if not exe:
+        warn("pip-audit NÃO RODOU: não está instalado — esta etapa não auditou nada")
+        warn("rode num ambiente descartável (não toca no .venv nem no lock):")
+        warn('  python -m venv "$env:TEMP\\audit_venv"; & "$env:TEMP\\audit_venv\\Scripts\\python.exe" -m pip install pip-audit')
+        warn('  & "$env:TEMP\\audit_venv\\Scripts\\pip-audit.exe" -r requirements-lock.txt   (PowerShell)')
         return True
-    r = subprocess.run(
-        ["pip-audit", "-r", "requirements-dev.txt", "-r", "web/backend/requirements.txt"],
-        capture_output=True, text=True)
+    r = subprocess.run([exe, "-r", "requirements-lock.txt"], cwd=RAIZ,
+                       capture_output=True, text=True)
     print(r.stdout[-2000:] if r.stdout else "")
     if r.returncode != 0:
-        fail("pip-audit encontrou vulnerabilidades nas dependências")
+        fail("pip-audit encontrou vulnerabilidades (ou não conseguiu consultar a base)")
+        print(r.stderr[-800:] if r.stderr else "")
         return False
-    ok("nenhuma vulnerabilidade conhecida")
+    ok("nenhuma vulnerabilidade conhecida no requirements-lock.txt")
     return True
 
 
