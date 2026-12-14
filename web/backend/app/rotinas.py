@@ -56,7 +56,7 @@ def _hoje() -> str:
 # ── as rotinas (cada uma roda até o fim na thread de quem chama) ─────────
 
 def manutencao(b, diaria: bool = False):
-    """Reagrega as views, VACUUM uma vez por dia, corrige links do PNCP e
+    """Reagrega as views, VACUUM (só com espaço a recuperar) uma vez por dia, corrige links do PNCP e
     recalcula hashes de vendas (este último só uma vez na vida, marcado)."""
     if diaria and b.db.get_meta(META_MANUTENCAO, "") == _hoje():
         return None
@@ -67,7 +67,7 @@ def manutencao(b, diaria: bool = False):
         logger.warning("Views: reagregação falhou (%s)", e)
     try:
         if b.db.get_meta("ultimo_vacuum", "") != _hoje():
-            r = b.db.otimizar_banco()
+            r = b.db.otimizar_banco(forcar=False)
             if r.get("ok"):
                 b.db.set_meta("ultimo_vacuum", _hoje())
                 logger.info("VACUUM: %s", r.get("mensagem", ""))

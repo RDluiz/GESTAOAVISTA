@@ -722,10 +722,18 @@ class DatabaseManager:
         except Exception as e:
             return {"ok": False, "mensagem": str(e)}
 
-    def otimizar_banco(self) -> dict:
+    # Abaixo disto o VACUUM regrava o banco inteiro para quase nada (14/12/2026).
+    FRACAO_LIVRE_PARA_VACUUM = 0.10
+
+    def otimizar_banco(self, forcar: bool = True) -> dict:
         """Executa VACUUM + ANALYZE para reorganizar o banco e otimizar queries.
         VACUUM: recupera espaço não utilizado, recompacta o arquivo.
         ANALYZE: atualiza estatísticas para o planejador de queries do SQLite.
+
+        CORRIGIDO em 14/12/2026: o VACUUM diário regravava o banco inteiro no
+        WAL (dados.db 985 MB, -wal 996 MB), quase sempre para economizar 0%.
+        A rotina chama com forcar=False: só compacta com mais de 10% livre
+        (ou para ligar o auto_vacuum). Nos dois casos o WAL é esvaziado no fim.
         """
         try:
             with self._write_lock:
@@ -737,22 +745,37 @@ class DatabaseManager:
                     # INCREMENTAL, páginas liberadas passam a ir para a
                     # freelist e podem ser devolvidas com
                     # `PRAGMA incremental_vacuum` sem reescrever 100 MB.
-                    try:
-                        conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
-                    except Exception:
-                        pass
-                    conn.execute("VACUUM")
+                    compactar = forcar
+                    if not compactar:
+                        modo = conn.execute("PRAGMA auto_vacuum").fetchone()[0]
+                        livres = conn.execute("PRAGMA freelist_count").fetchone()[0]
+                        total = conn.execute("PRAGMA page_count").fetchone()[0]
+                        compactar = modo != 2 or livres > total * self.FRACAO_LIVRE_PARA_VACUUM
+                    if compactar:
+                        try:
+                            conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
+                        except Exception:
+                            pass
+                        conn.execute("VACUUM")
                     conn.execute("ANALYZE")
+                    conn.commit()
+                    # Sem TRUNCATE o arquivo -wal fica no maior tamanho que já
+                    # teve. Com leitor ativo ele não trunca; fica para amanhã.
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                     depois = self._get_db_size()
                     economia = antes - depois
                     pct = round((economia / antes) * 100, 1) if antes > 0 else 0
                     return {
                         "ok": True,
+                        "compactou": compactar,
                         "antes_mb": round(antes / (1024 * 1024), 1),
                         "depois_mb": round(depois / (1024 * 1024), 1),
                         "economia_mb": round(economia / (1024 * 1024), 1),
                         "economia_pct": pct,
-                        "mensagem": f"Banco otimizado: {antes/(1024*1024):.1f}MB → {depois/(1024*1024):.1f}MB ({pct}% menor).",
+                        "mensagem": (
+                            f"Banco otimizado: {antes/(1024*1024):.1f}MB → {depois/(1024*1024):.1f}MB ({pct}% menor)."
+                            if compactar else
+                            f"Sem espaço a recuperar: banco não regravado ({antes/(1024*1024):.1f}MB)."),
                     }
                 finally:
                     conn.close()
