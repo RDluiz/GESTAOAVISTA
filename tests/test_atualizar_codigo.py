@@ -280,3 +280,65 @@ def test_sem_lock_nao_instala_versao_sem_teste(maquinas, monkeypatch):
     assert ac.atualizar(rec) == "atualizado"
     assert chamadas == []
     assert "requirements-lock.txt" in _status(rec)["aviso"]
+
+
+# ── Verificação com o sistema aberto (10/12/2026): só olha, nunca aplica ─────
+
+def _disponivel(rec):
+    return json.loads((rec / "logs" / ac.DISPONIVEL).read_text(encoding="utf-8"))
+
+
+def test_verificar_avisa_versao_nova_sem_tocar_nos_arquivos(maquinas):
+    pub, rec = maquinas
+    commitar(pub, "app.py", "v2\n")
+    commitar(pub, "outro.py", "x\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.verificar(rec) == "disponivel"
+    d = _disponivel(rec)
+    assert d["disponivel"] is True and d["commits"] == 2
+    assert (rec / "app.py").read_text(encoding="utf-8") == "v1\n"   # nada foi aplicado
+    assert not (rec / "outro.py").exists()
+
+
+def test_verificar_em_dia_zera_o_aviso(maquinas):
+    pub, rec = maquinas
+    assert ac.verificar(rec) == "em_dia"
+    assert _disponivel(rec)["disponivel"] is False
+
+
+def test_verificar_nao_incomoda_a_maquina_de_programacao(maquinas):
+    pub, rec = maquinas
+    git(rec, "checkout", "-q", "-b", "trabalho")
+    assert ac.verificar(rec) == "outra_branch"
+    d = _disponivel(rec)
+    assert d["disponivel"] is False and d["motivo"] == "outra_branch"
+
+
+def test_verificar_sem_rede_nao_vira_em_dia_nem_apaga_o_ultimo_aviso(maquinas):
+    pub, rec = maquinas
+    commitar(pub, "app.py", "v2\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.verificar(rec) == "disponivel"
+    git(rec, "remote", "set-url", "origin", str(rec.parent / "nao_existe.git"))
+    assert ac.verificar(rec) == "sem_rede"
+    assert _disponivel(rec)["disponivel"] is True      # falha de rede ≠ "está em dia"
+
+
+def test_atualizar_zera_o_aviso_depois_de_aplicar(maquinas):
+    pub, rec = maquinas
+    commitar(pub, "app.py", "v2\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.verificar(rec) == "disponivel"
+    assert ac.atualizar(rec, rodar_pip=False) == "atualizado"
+    assert _disponivel(rec)["disponivel"] is False
+    assert (rec / "app.py").read_text(encoding="utf-8") == "v2\n"
+
+
+def test_verificar_historia_divergente_nao_e_pronta_para_aplicar(maquinas):
+    pub, rec = maquinas
+    commitar(rec, "local.py", "so aqui\n")
+    commitar(pub, "app.py", "v2\n")
+    git(pub, "push", "-q", "origin", "main")
+    assert ac.verificar(rec) == "em_dia"
+    assert _disponivel(rec)["disponivel"] is False
+    assert _disponivel(rec)["motivo"] == "divergente"

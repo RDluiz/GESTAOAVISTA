@@ -48,6 +48,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 REQUIREMENTS = "web/backend/requirements.txt"
 LOCK = "requirements-lock.txt"
 STATUS = "atualizacao_codigo.json"  # em logs/; lido pelo /api/health (só admin)
+DISPONIVEL = "atualizacao_disponivel.json"  # em logs/; escrito por verificar(), lido pelo aviso do admin
 MAX_ARQUIVOS = 20
 TIMEOUT_REDE = 60
 
@@ -102,6 +103,62 @@ def _registrar(raiz: Path, resultado: str, aviso: str | None = None, **extra) ->
         pass  # idem: o status é conveniência
 
 
+def _gravar_disponivel(raiz: Path, disponivel: bool, **extra) -> None:
+    """logs/atualizacao_disponivel.json: há versão nova no GitHub esperando para
+    ser aplicada na próxima abertura? (10/12/2026) Sobrescreve a cada verificação;
+    `atualizar()` o zera quando aplica a versão nova ou confirma que está em dia."""
+    dados = {"verificado_em": datetime.now().isoformat(timespec="seconds"),
+             "disponivel": bool(disponivel)}
+    dados.update(extra)
+    try:
+        pasta = raiz / "logs"
+        pasta.mkdir(exist_ok=True)
+        tmp = pasta / (DISPONIVEL + ".tmp")
+        tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, pasta / DISPONIVEL)
+    except OSError:
+        pass  # conveniência: não pode derrubar quem chamou
+
+
+def verificar(raiz: Path = RAIZ, branch: str = "main") -> str:
+    """Só OLHA o GitHub (git fetch) e registra se há versão nova. NÃO altera nenhum
+    arquivo da pasta — quem aplica é `atualizar()`, na próxima abertura do sistema.
+    Chamada de tempos em tempos pelo backend com o sistema aberto (10/12/2026).
+
+    Devolve: "sem_git", "outra_branch" (máquina de programação: nunca avisa),
+    "sem_rede", "em_dia", "disponivel". Mesma regra do silêncio da fonte: falha de
+    rede NÃO vira "em dia" — mantém o que a última verificação boa disse."""
+    if not (raiz / ".git").exists():
+        return "sem_git"
+    try:
+        atual = _git(raiz, "rev-parse", "--abbrev-ref", "HEAD")
+    except (OSError, subprocess.SubprocessError):
+        return "sem_git"
+    if atual.stdout.strip() != branch:
+        _gravar_disponivel(raiz, False, motivo="outra_branch")
+        return "outra_branch"
+    if _git(raiz, "remote", "get-url", "origin").returncode != 0:
+        return "sem_git"
+    try:
+        busca = _git(raiz, "fetch", "--quiet", "origin", branch, timeout=TIMEOUT_REDE)
+    except subprocess.TimeoutExpired:
+        return "sem_rede"
+    if busca.returncode != 0:
+        return "sem_rede"
+    antes = _git(raiz, "rev-parse", "HEAD").stdout.strip()
+    remoto = _git(raiz, "rev-parse", f"origin/{branch}").stdout.strip()
+    if antes == remoto or _git(raiz, "merge-base", "--is-ancestor", remoto, antes).returncode == 0:
+        _gravar_disponivel(raiz, False, versao=antes[:7])
+        return "em_dia"
+    if _git(raiz, "merge-base", "--is-ancestor", antes, remoto).returncode != 0:
+        # Divergente: a abertura vai recusar (ver atualizar). Não é "pronta para aplicar".
+        _gravar_disponivel(raiz, False, motivo="divergente", versao=antes[:7])
+        return "em_dia"
+    n = _git(raiz, "rev-list", "--count", f"{antes}..{remoto}").stdout.strip()
+    _gravar_disponivel(raiz, True, commits=int(n or 0), de=antes[:7], para=remoto[:7])
+    return "disponivel"
+
+
 def _arquivos_alterados(raiz: Path) -> list[str]:
     """Arquivos RASTREADOS alterados — os que travam o avanço. Não rastreado
     (dados.db, .env, config.json, logs/) não conta. quotepath=off: nome com
@@ -154,6 +211,7 @@ def atualizar(raiz: Path = RAIZ, branch: str = "main", rodar_pip: bool = True) -
     if antes == remoto:
         print("[atualizacao] codigo ja esta na versao mais nova.")
         _registrar(raiz, "em_dia", versao=antes[:7])
+        _gravar_disponivel(raiz, False, versao=antes[:7])
         return "em_dia"
     if _git(raiz, "merge-base", "--is-ancestor", antes, remoto).returncode != 0:
         _registrar(raiz, "divergente", "esta pasta tem commits que o GitHub nao tem; "
@@ -186,6 +244,7 @@ def atualizar(raiz: Path = RAIZ, branch: str = "main", rodar_pip: bool = True) -
             if _pip(python, "install", "-q", "-r", str(raiz / LOCK)) != 0:
                 aviso = "pip install falhou; o sistema pode nao abrir. Rode web\\install.bat."
     _registrar(raiz, "atualizado", aviso, de=antes[:7], para=remoto[:7])
+    _gravar_disponivel(raiz, False, versao=remoto[:7])
     return "atualizado"
 
 
@@ -193,8 +252,13 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--branch", default="main")
     p.add_argument("--sem-pip", action="store_true")
+    p.add_argument("--so-verificar", action="store_true",
+                   help="só olha o GitHub e registra se há versão nova; não altera arquivos")
     a = p.parse_args()
     try:
+        if a.so_verificar:
+            print("[atualizacao] " + verificar(branch=a.branch))
+            return 0
         atualizar(branch=a.branch, rodar_pip=not a.sem_pip)
     except Exception as e:  # nada aqui pode impedir o sistema de abrir
         _registrar(RAIZ, "erro", f"erro inesperado na atualizacao ({e}); abrindo a versao atual.")

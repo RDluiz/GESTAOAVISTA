@@ -126,6 +126,15 @@ async def lifespan(app: FastAPI):
 
         _iniciar_aquecimento_selos(b)
 
+    # Aviso de atualização do sistema (10/12/2026): só olha o GitHub de tempos em
+    # tempos e avisa o admin; quem aplica é a abertura (scripts/atualizar_codigo.py).
+    try:
+        from app import verificador_codigo as _vc
+        if _vc.iniciar() is not None:
+            print(f"Verificação de atualização: a cada {_vc.horas_configuradas():g} h (só avisa).")
+    except Exception as e:
+        print(f"Verificação de atualização não iniciou ({e}); o sistema segue normal.")
+
     app.state.backend = b
     yield
 
@@ -324,6 +333,8 @@ async def _saude_completa():
     # mexe no "status": atualização parada não é banco nem backup fora do ar
     # (e a máquina de programação vive "divergente" até publicar).
     info["atualizacao"] = _status_atualizacao()
+    from app.verificador_codigo import ler_disponivel
+    info["atualizacao_disponivel"] = ler_disponivel()
     return info
 
 

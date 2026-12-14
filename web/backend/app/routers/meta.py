@@ -4,7 +4,7 @@ GET /api/meta/importacoes — retorna datas da última importação de cada mód
 """
 from datetime import datetime
 from fastapi import APIRouter, Depends
-from app.deps import get_current_user, get_backend
+from app.deps import get_current_user, get_backend, require_admin
 
 router = APIRouter(prefix="/api/meta", tags=["meta"])
 
@@ -50,3 +50,12 @@ def get_importacoes(
         raw = backend.db.get_meta(chave)
         result[modulo] = fmt_date(raw)
     return result
+
+
+@router.get("/atualizacao")
+def get_atualizacao(current_user: dict = Depends(require_admin)):
+    """Há versão nova do sistema no GitHub esperando a próxima abertura? (10/12/2026)
+    Só o admin (é quem fecha e abre o sistema). Devolve só o número de alterações,
+    nunca nomes de arquivo. Ver app/verificador_codigo.py."""
+    from app.verificador_codigo import ler_disponivel
+    return ler_disponivel()

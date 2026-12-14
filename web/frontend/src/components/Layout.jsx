@@ -8,6 +8,7 @@ import {
 import { useState, useEffect } from 'react'
 import { changePassword } from '../api/auth'
 import { contarNovidades } from '../api/pncp'
+import { getAtualizacao } from '../api/atualizacao'
 import { getBadges, marcarBadgeVisto } from '../api/badges'
 import { registrarAcao, montarTicket, enviarTicket, drenarFila } from '../utils/errorReporter'
 
@@ -236,6 +237,23 @@ export default function Layout() {
     return () => window.removeEventListener('oncoprod:aviso-escopo', aoAvisar)
   }, [])
 
+  // Atualização do sistema pronta no GitHub (10/12/2026): só o admin (é quem fecha
+  // e abre o sistema). O backend olha o GitHub de tempos em tempos e só AVISA; a
+  // versão nova é aplicada na próxima abertura (iniciar_rapido.bat). Lê agora e
+  // a cada 30 min. Falha de rede/403 não mostra nada (aviso é conveniência).
+  const [atualizacaoPronta, setAtualizacaoPronta] = useState(null)
+  const ehAdmin = user?.role === 'admin'
+  useEffect(() => {
+    if (!ehAdmin) return undefined
+    let vivo = true
+    const ler = () => getAtualizacao()
+      .then(r => { if (vivo) setAtualizacaoPronta(r?.disponivel ? r : null) })
+      .catch(() => {})
+    ler()
+    const t = setInterval(ler, 30 * 60 * 1000)
+    return () => { vivo = false; clearInterval(t) }
+  }, [ehAdmin])
+
   // Contador de novidades do PNCP. Recarrega ao trocar de rota (barato: lê do
   // cache no banco) e a cada 5 min, para pegar o fim da varredura automática.
   const [novidadesPncp, setNovidadesPncp] = useState(0)
@@ -453,6 +471,23 @@ export default function Layout() {
               onClick={() => setAvisoEscopo('')}
               aria-label="Fechar aviso"
               className="p-0.5 rounded hover:bg-amber-100 flex-shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {atualizacaoPronta && (
+          <div className="flex items-start gap-2 bg-sky-50 border-b border-sky-300 text-sky-800 text-sm px-4 py-2 flex-shrink-0">
+            <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
+            <span className="flex-1">
+              Há uma atualização do sistema pronta
+              {atualizacaoPronta.commits > 0 ? ` (${atualizacaoPronta.commits} alteraç${atualizacaoPronta.commits === 1 ? 'ão' : 'ões'})` : ''}.
+              Para aplicar, feche esta janela do sistema e abra de novo.
+            </span>
+            <button
+              onClick={() => setAtualizacaoPronta(null)}
+              aria-label="Fechar aviso de atualização"
+              className="p-0.5 rounded hover:bg-sky-100 flex-shrink-0"
             >
               <X size={14} />
             </button>

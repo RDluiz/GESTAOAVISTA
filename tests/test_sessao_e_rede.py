@@ -682,6 +682,36 @@ def test_health_mostra_a_atualizacao_e_o_arquivo_que_travou_so_ao_admin(
     assert admin()["atualizacao"]["resultado"] == "erro"
 
 
+def test_aviso_de_atualizacao_pronta_so_para_admin_e_sem_nome_de_arquivo(
+        cliente, mapa_isolado, monkeypatch, tmp_path):
+    """10/12/2026: a thread de app/verificador_codigo.py registra se há versão nova no
+    GitHub; a tela do admin lê em /api/meta/atualizacao e o health do admin repete.
+    Consultor e anônimo não veem; nome de arquivo nunca sai."""
+    from app import main, verificador_codigo
+    monkeypatch.setattr(main.app.state, "backend", SimpleNamespace(db=mapa_isolado), raising=False)
+    monkeypatch.setattr(main, "_status_backup", lambda: {"status": "ok"})
+    arq = tmp_path / "atualizacao_disponivel.json"
+    monkeypatch.setattr(verificador_codigo, "ARQUIVO", arq)
+
+    def admin(rota="/api/meta/atualizacao"):
+        return cliente.get(rota, headers=_auth(_token("CHEFE")))
+
+    assert admin().json() == {"disponivel": False}            # sem arquivo: sem aviso
+    arq.write_text(json.dumps({"disponivel": True, "commits": 2, "de": "abc1234",
+                               "para": "def5678", "verificado_em": "2026-12-10T08:00:00"}),
+                   encoding="utf-8")
+    r = admin()
+    assert r.status_code == 200
+    assert r.json() == {"disponivel": True, "commits": 2, "verificado_em": "2026-12-10T08:00:00"}
+    assert admin("/api/health").json()["atualizacao_disponivel"]["commits"] == 2
+    # consultor e anônimo
+    assert cliente.get("/api/meta/atualizacao", headers=_auth(_token("ANA"))).status_code == 403
+    assert cliente.get("/api/meta/atualizacao").status_code in (401, 403)
+    assert "atualizacao_disponivel" not in cliente.get("/api/health").json()
+    assert "atualizacao_disponivel" not in cliente.get(
+        "/api/health", headers=_auth(_token("ANA"))).json()
+
+
 # ── 8. token de teste ───────────────────────────────────────────────────────
 
 def test_token_de_teste_vale_ate_15_min_e_nao_se_renova(cliente):
