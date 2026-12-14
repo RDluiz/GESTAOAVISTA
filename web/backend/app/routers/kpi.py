@@ -48,6 +48,7 @@ from starlette.concurrency import run_in_threadpool
 from app.deps import (get_backend, get_current_user, get_user_ufs, require_admin,
                       require_admin_ou_supervisor)
 from app.erro_seguro import erro_interno
+from app.upload_seguro import salvar_upload
 from pydantic import BaseModel
 
 from services import kpi_ligacao as L
@@ -109,10 +110,7 @@ async def kpi_importar(file: UploadFile = File(...), forcar: bool = Query(False)
     nome = os.path.basename(file.filename or "")
     if not nome.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Envie o arquivo .xlsx da planilha KPI.")
-    conteudo = await file.read()
-    with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
-        tmp.write(conteudo)
-        caminho = tmp.name
+    caminho = salvar_upload(file, ".xlsx")
     try:
         r = await run_in_threadpool(K.importar_arquivo, backend.db, caminho, "upload", nome, None, forcar)
     finally:

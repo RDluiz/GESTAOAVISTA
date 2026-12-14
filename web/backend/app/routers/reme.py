@@ -1,8 +1,6 @@
 """Endpoints da REME — responsabilidade de aquisição e vigilância de moléculas."""
 import logging
 import os
-import shutil
-import tempfile
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
@@ -10,6 +8,7 @@ from pydantic import BaseModel
 from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
                       require_admin, require_admin_ou_supervisor)
 from app.erro_seguro import erro_interno, mensagem_erro_segura
+from app.upload_seguro import salvar_upload
 from app.mapa import get_consultor_clientes
 
 
@@ -132,9 +131,7 @@ async def importar_reme(
         raise HTTPException(status_code=400, detail="Envie o PDF da REME.")
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as fh:
-            shutil.copyfileobj(file.file, fh)
-            tmp = fh.name
+        tmp = salvar_upload(file, ".pdf")
         resultado = _svc().importar(backend.db, tmp, fonte=fonte)
         if not resultado.get("ok"):
             raise HTTPException(status_code=422, detail=resultado.get("erro", "Falha ao ler o PDF."))

@@ -5,8 +5,6 @@ altera o cruzamento nem o olho da aba Contratos.
 """
 import logging
 import os
-import shutil
-import tempfile
 import threading
 from datetime import datetime
 
@@ -16,6 +14,7 @@ from pydantic import BaseModel
 from app.deps import (get_backend, get_current_user, get_user_setor, get_user_ufs,
                       require_admin_ou_supervisor)
 from app.erro_seguro import erro_interno, mensagem_erro_segura
+from app.upload_seguro import salvar_upload
 from app.mapa import get_consultor_clientes
 from services.esfera_orgao import ler_parametro as _ler_esferas
 
@@ -451,9 +450,7 @@ async def importar_produtos(
         raise HTTPException(status_code=400, detail="Envie a planilha em .xlsx.")
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as fh:
-            shutil.copyfileobj(file.file, fh)
-            tmp = fh.name
+        tmp = salvar_upload(file, ".xlsx")
         r = _prod().importar(backend.db, tmp, apenas_ativos=apenas_ativos,
                              monitorar_inativos=monitorar_inativos)
         if not r.get("ok"):

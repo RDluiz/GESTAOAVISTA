@@ -2,7 +2,6 @@
 Endpoints de Reservas — leitura, importação e exclusão do cache_reservas.
 """
 import os
-import tempfile
 import logging
 import threading
 import queue as queue_module
@@ -14,6 +13,7 @@ import pandas as pd
 
 from app.deps import get_current_user, require_admin, get_backend, get_user_ufs
 from app.erro_seguro import erro_interno, mensagem_erro_segura
+from app.upload_seguro import salvar_upload
 from app.mapa import get_mapa_consultores
 from app.filtros import aplicar_filtro_consultor
 from app.chips import calcular_chips_consultores
@@ -529,11 +529,7 @@ async def importar_reservas(
     if ext not in (".xlsx", ".xls", ".csv"):
         raise HTTPException(status_code=400, detail="Apenas .xlsx, .xls ou .csv são aceitos.")
 
-    conteudo = await file.read()
-
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        tmp.write(conteudo)
-        tmp_path = tmp.name
+    tmp_path = salvar_upload(file, ext)
 
     try:
         if ext == ".csv":

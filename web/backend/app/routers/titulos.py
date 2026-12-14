@@ -2,7 +2,6 @@
 import os
 import io
 import re
-import tempfile
 import logging
 import threading
 import queue as q_module
@@ -18,6 +17,7 @@ from app.deps import (get_current_user, get_backend, get_user_ufs, get_user_seto
                       aplicar_filtro_setor, aplicar_filtro_consultor,
                       require_admin_ou_supervisor, escopo_usuario)
 from app.erro_seguro import erro_interno, mensagem_erro_segura
+from app.upload_seguro import salvar_upload
 from app.mapa import get_mapa_consultores, get_consultor_clientes
 from app.filtros import aplicar_filtro_consultor as aplicar_filtro_consultor_uf
 from app.routers.meta import set_import_date
@@ -227,10 +227,7 @@ async def importar_titulos(
     if not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Apenas arquivos .csv são aceitos.")
 
-    conteudo = await file.read()
-    with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
-        tmp.write(conteudo)
-        tmp_path = tmp.name
+    tmp_path = salvar_upload(file, ".csv")
 
     try:
         res = backend.importar_titulos_csv(tmp_path, forcar=forcar)
@@ -436,10 +433,7 @@ async def importar_inadimplencia(
     if not file.filename.lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Apenas arquivos .xlsx ou .xls são aceitos.")
 
-    conteudo = await file.read()
-    with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
-        tmp.write(conteudo)
-        tmp_path = tmp.name
+    tmp_path = salvar_upload(file, ".xlsx")
 
     try:
         res = backend.importar_inadimplencia(tmp_path)

@@ -3,7 +3,6 @@ Endpoints de importação via upload de arquivo.
 Recebem um arquivo Excel/CSV, processam e inserem no banco.
 """
 import os
-import tempfile
 import hashlib
 import logging
 from contextlib import nullcontext
@@ -13,6 +12,7 @@ import pandas as pd
 
 from app.deps import get_current_user, require_admin, get_backend
 from app.erro_seguro import mensagem_erro_segura
+from app.upload_seguro import salvar_upload
 from app.routers.meta import set_import_date
 from app.routers.vendas import pos_importacao_vendas
 from services import utils as svc_utils
@@ -71,13 +71,9 @@ async def importar_contratos(
     if not file.filename.lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Apenas arquivos .xlsx ou .xls são aceitos.")
 
-    conteudo = await file.read()
-
     # Salva em temp para o pandas ler
     suffix = ".xlsx" if file.filename.lower().endswith(".xlsx") else ".xls"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(conteudo)
-        tmp_path = tmp.name
+    tmp_path = salvar_upload(file, suffix)
 
     try:
         try:
@@ -290,11 +286,7 @@ async def importar_vendas(
     if ext not in (".xlsx", ".xls", ".csv"):
         raise HTTPException(status_code=400, detail="Apenas .xlsx, .xls ou .csv são aceitos.")
 
-    conteudo = await file.read()
-
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        tmp.write(conteudo)
-        tmp_path = tmp.name
+    tmp_path = salvar_upload(file, ext)
 
     try:
         result = _processar_arquivo_vendas(tmp_path, file.filename, backend)
