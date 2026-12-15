@@ -44,6 +44,7 @@ MARCA, que é o que separa referência de biossimilar.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import math
@@ -51,6 +52,7 @@ import statistics
 from functools import lru_cache
 from datetime import date, datetime
 
+from . import identidade_compra as _I
 from . import molecula_norm as M
 from .apresentacao import analisar, extrair_volume_ml
 
@@ -744,6 +746,90 @@ def _e_irma(texto: str, marcas_irmas: set, palavras_irmas: set) -> bool:
     return any(tk.startswith(p) or (len(tk) >= 6 and p.startswith(tk)) for tk in toks for p in palavras_irmas)
 
 
+def _fracoes_do_rateio(rateio_json) -> dict:
+    """{molécula: fração} gravada em dp_compras.rateio_json; {} se não houver/ilegível."""
+    try:
+        f = json.loads(rateio_json or "{}").get("fracoes") or {}
+        return {str(k): float(v) for k, v in f.items()}
+    except (TypeError, ValueError, AttributeError):
+        return {}
+
+
+def _parte_da_molecula(mols: list, rateio_json, casa: _Casador) -> tuple[float, bool]:
+    """(fração do empenho que é DESTA molécula, se o empenho foi dividido).
+
+    CORRIGIDO em 15/12/2026: a ficha somava o `valor` inteiro do empenho em CADA
+    molécula citada — o empenho 16092 da SES-PB (Calquence + Tagrisso, R$ 784.221,60)
+    entrava inteiro no acalabrutinibe e no osimertinibe. A fração vem do rateio já
+    gravado (valor por item, preço de referência ou divisão igual — mesma regra de
+    `dados_publicos/consultas.py`); sem rateio legível, divisão igual."""
+    fr = _fracoes_do_rateio(rateio_json)
+    n = len(mols) or 1
+    parte = sum(fr.get(m, 1.0 / n) for m in mols if casa.chave_pronta(chave_molecula(m)))
+    return min(parte, 1.0), n > 1
+
+
+def selo_do_grupo(estimado: bool, nao_atribuido: float, valor: float | None = None) -> str:
+    """Selo de confiança do grupo de empenhos (15/12/2026): "confirmado" (o texto cita a molécula),
+    "estimado" (parte do empenho veio de rateio por divisão igual) ou "nao_atribuido" (nada do que o
+    fornecedor recebeu neste processo pôde ser ligado a esta molécula: valor líquido 0 e há empenho do mesmo
+    processo sem molécula). `valor=None` = há valor atribuído. O NÚMERO nunca muda: o selo só diz de onde ele vem."""
+    if nao_atribuido and nao_atribuido > 0 and valor is not None and valor <= 0.005:
+        return "nao_atribuido"
+    return "estimado" if estimado else "confirmado"
+
+
+def totais_contratados(linhas: list) -> dict:
+    """Valor total CONTRATADO do item, por UF, de TODOS os fornecedores (a Oncoprod entra, separada).
+
+    PEDIDO do Luiz em 15/12/2026: saber o tamanho do item no estado, não só o preço e quem
+    ganhou. Valor da linha = quantidade × preço unitário homologado. Não soma linha sem preço
+    ou sem quantidade (conta em `sem_valor`). `registro_preco` separa o TETO de uma ata (o
+    estado pode não comprar tudo) da contratação direta/compra firme. Não é o gasto: o gasto
+    é o empenhado (seção "Empenhos dos estados")."""
+    por_uf: dict = {}
+    sem_valor = 0
+    mesma_qtd: dict = {}          # (uf, fornecedor, quantidade) -> [(numero, valor)]
+    for r in linhas:
+        q, p = _num(r.get("quantidade")), r.get("preco")
+        if not p or q <= 0:
+            sem_valor += 1
+            continue
+        v = q * p
+        g = por_uf.setdefault(r["uf"], {"uf": r["uf"], "valor": 0.0, "valor_nosso": 0.0, "valor_outros": 0.0,
+                                        "valor_ata": 0.0, "valor_licitacao": 0.0, "valor_direta": 0.0,
+                                        "valor_contrato": 0.0, "itens_direta": 0, "itens": 0,
+                                        "fornecedores": set()})
+        tipo = r.get("tipo_contratacao") or "licitacao"
+        g["valor_" + tipo] += v
+        if tipo == "direta":
+            g["itens_direta"] += 1
+        g["valor"] += v
+        g["itens"] += 1
+        g["valor_nosso" if r["nosso"] else "valor_outros"] += v
+        if r.get("registro_preco"):
+            g["valor_ata"] += v
+        g["fornecedores"].add(r["fornecedor_raiz"] or M.norm(r["fornecedor"]))
+        mesma_qtd.setdefault((r["uf"], r["fornecedor_raiz"] or M.norm(r["fornecedor"]), q), []).append(
+            (str(r.get("numero") or r.get("origem") or ""), v))
+    # POSSÍVEL REPETIÇÃO: mesmo fornecedor, mesma quantidade, em licitações de números diferentes
+    # (acalabrutinibe/PB: 14.400 comp. no pregão 103/2026 da Compras PB e no 79/2026 do Compras.gov).
+    # NÃO é prova de duplicidade (são pregões distintos no PNCP): o valor em dúvida é só informado.
+    for (uf, _forn, _q), itens in mesma_qtd.items():
+        if len({n for n, _v in itens}) > 1:
+            g = por_uf[uf]
+            g["valor_possivel_repeticao"] = g.get("valor_possivel_repeticao", 0.0) + sum(v for _n, v in itens) - max(v for _n, v in itens)
+            g["licitacoes_mesma_qtd"] = g.get("licitacoes_mesma_qtd", 0) + len(itens)
+    ufs = sorted(({**g, "fornecedores": len(g["fornecedores"]),
+                   **{k: round(g[k], 2) for k in ("valor", "valor_nosso", "valor_outros", "valor_ata",
+                                                  "valor_licitacao", "valor_direta", "valor_contrato")},
+                   "valor_possivel_repeticao": round(g.get("valor_possivel_repeticao", 0.0), 2),
+                   "licitacoes_mesma_qtd": g.get("licitacoes_mesma_qtd", 0)}
+                  for g in por_uf.values()), key=lambda g: -g["valor"])
+    return {"ufs": ufs, "valor": round(sum(g["valor"] for g in ufs), 2), "itens": sum(g["itens"] for g in ufs),
+            "sem_valor": sem_valor}
+
+
 def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set, labs: set) -> dict:
     f = _f(ufs)
     f.esf = f.esf or _Esferas(conn)
@@ -754,22 +840,24 @@ def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set
     excluidas_irmas = 0
     linhas: list[dict] = []
     ctrl_vistos: set = set()
+    repetidas = {"itens": 0, "valor": 0.0}
     # 4a. licitações homologadas (portais estaduais + Compras.gov.br)
     if _tabela_existe(conn, "dp_licitacao_itens"):
         try:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(dp_licitacao_itens)")}
             marca_col = "marca" if "marca" in cols else "''"
             esf_col = "COALESCE(esfera,'E')" if "esfera" in cols else "'E'"
+            rp_col = "COALESCE(registro_preco,0)" if "registro_preco" in cols else "0"
             w, a = _filtro_uf(ufs, "uf")
             rows = conn.execute(
                 f"SELECT uf, fonte, orgao, data, descricao, unidade_medida, quantidade, valor_unit_homologado, "
                 f"fornecedor_cnpj, fornecedor_raiz, fornecedor_nome, molecula_chave, {marca_col}, "
-                f"numero_controle_pncp, modalidade, numero_licitacao, {esf_col} FROM dp_licitacao_itens "
+                f"numero_controle_pncp, modalidade, numero_licitacao, {esf_col}, {rp_col}, chave FROM dp_licitacao_itens "
                 f"WHERE data >= ? AND COALESCE(fornecedor_raiz,'') <> '' AND molecula_chave LIKE ?" + w,
                 [desde, casa.like()] + a).fetchall()
             n = 0
             for (uf, fonte, orgao, data, desc, um, qtd, preco, fcnpj, fraiz, fnome, mk, marca, ctrl, mod, numlic,
-                 esf) in rows:
+                 esf, rp, chave_linha) in rows:
                 tipo = casa.chave_pronta(mk)
                 if not tipo or not f.permite(uf, orgao, esf):
                     continue
@@ -788,8 +876,16 @@ def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set
                     "marca": marca_lida, "laboratorio": lab_lido,
                     "descricao": (desc or "")[:220], "unidade": um or "", "quantidade": _num(qtd),
                     "preco": p if p >= PRECO_MINIMO else None, "mg": mg_total(desc, marca or ""),
-                    "modalidade": mod or "", "numero": numlic or "", "associacao": tipo == "associacao"})
-            fontes["licitacoes"] = {"ok": True, "linhas": n}
+                    "modalidade": mod or "", "numero": numlic or "", "associacao": tipo == "associacao",
+                    "registro_preco": bool(rp), "fonte_bruta": fonte or "",
+                    "tipo_contratacao": _I.tipo_contratacao(mod, fonte or ""),
+                    "id_item": _I.id_do_item(fonte or "", chave_linha, fraiz or "")})
+            # MESMA compra em duas fontes (Compras.gov × PNCP): provada por idCompra + item + fornecedor,
+            # conta uma vez só (pedido do Luiz, 15/12/2026). Ver services/identidade_compra.py.
+            linhas[:], removidas = _I.deduplicar(linhas)
+            repetidas = {"itens": len(removidas), "valor": round(sum(
+                _num(r.get("quantidade")) * (r.get("preco") or 0) for r in removidas), 2)}
+            fontes["licitacoes"] = {"ok": True, "linhas": n - len(removidas), "repetidas_removidas": len(removidas)}
         except Exception as e:  # noqa: BLE001
             logger.warning("ficha: dp_licitacao_itens: %s", e)
             fontes["licitacoes"] = {"ok": False, "erro": "licitações estaduais indisponíveis"}
@@ -835,6 +931,8 @@ def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set
     else:
         fontes["pncp"] = {"ok": False, "erro": "PNCP ainda não varrido"}
     linhas.sort(key=lambda r: r["data"], reverse=True)
+    contratado = totais_contratados(linhas)
+    contratado["repetidas_removidas"] = repetidas
 
     # resumo por fornecedor concorrente
     forn: dict[str, dict] = {}
@@ -859,31 +957,100 @@ def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set
         key=lambda g: (-g["vitorias"], g["fornecedor"]))
 
     # 4c. empenhos estaduais (quem RECEBEU do estado; não há preço unitário)
+    # CORRIGIDO em 15/12/2026 (acalabrutinibe/PB: a tela mostrava R$ 4.470.213,00):
+    #   · a anulação herda a molécula do empenho original e entrava SOMANDO — agora
+    #     entra negativa (empenhado líquido = empenhos − anulações), como em consultas.py;
+    #   · o empenho de 2+ moléculas entrava inteiro em cada uma — agora só a fração dela;
+    #   · mostra o PAGO (pago_calc), que é o que o estado de fato desembolsou.
+    # Grupo só de anulação (o empenho original ficou fora da janela) não vira linha.
+    # · "NÃO ATRIBUÍDO" (15/12/2026): empenho do MESMO fornecedor e processo que nenhum texto liga
+    #   a molécula nenhuma (a SES-PB não publica o item: a dispensa 388/2025 tem UM item genérico
+    #   no PNCP). Pode ou não ser desta molécula — por isso NÃO entra na soma; aparece à parte.
     empenhos: list[dict] = []
     if _tabela_existe(conn, "dp_compras"):
         try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(dp_compras)")}
+            sel_tipo = "tipo" if "tipo" in cols else "'empenho'"
+            sel_pago = "valor_pago" if "valor_pago" in cols else "0"
+            sel_calc = "pago_calc" if "pago_calc" in cols else "NULL"
+            sel_rj = "rateio_json" if "rateio_json" in cols else "''"
+            sel_est = "rateio_estimado" if "rateio_estimado" in cols else "1"
             w, a = _filtro_uf(ufs, "uf")
             rows = conn.execute(
-                "SELECT uf, fornecedor_nome, fornecedor_raiz, moleculas, marca, data, valor, orgao FROM dp_compras "
-                "NOT INDEXED WHERE moleculas LIKE ? AND data >= ?" + w, [casa.like(), desde] + a).fetchall()
+                "SELECT uf, fornecedor_nome, fornecedor_raiz, moleculas, marca, data, valor, orgao, "
+                + f"{sel_tipo}, {sel_pago}, {sel_calc}, {sel_rj}, {sel_est}, processo "
+                + "FROM dp_compras NOT INDEXED WHERE moleculas LIKE ? AND data >= ?" + w,
+                [casa.like(), desde] + a).fetchall()
             agg: dict = {}
-            for (uf, fnome, fraiz, mols, marca, data, valor, orgao) in rows:
-                if not any(casa.chave_pronta(chave_molecula(m)) for m in str(mols or "").split("|")):
+            from .dados_publicos.repositorio import _proc as _proc_norm
+            for (uf, fnome, fraiz, mols, marca, data, valor, orgao, tipo, vpago, pcalc, rj, est, proc) in rows:
+                lista = [m for m in str(mols or "").split("|") if m]
+                if not any(casa.chave_pronta(chave_molecula(m)) for m in lista):
                     continue
                 # empenho do portal do ESTADO: esfera estadual
                 if not f.permite(uf, orgao, "E"):
                     continue
+                parte, dividido = _parte_da_molecula(lista, rj, casa)
+                anula = tipo == "anulacao"
                 k = (uf, fraiz or M.norm(fnome))
                 g = agg.setdefault(k, {"uf": uf, "fornecedor": fnome or "", "nosso": fraiz == raiz, "empenhos": 0,
-                                       "valor": 0.0, "ultima": "", "marcas": set()})
-                g["empenhos"] += 1
-                g["valor"] += _num(valor)
-                g["ultima"] = max(g["ultima"], _data_iso(data))
-                if marca:
+                                       "anulacoes": 0, "valor": 0.0, "pago": 0.0, "ultima": "", "marcas": set(),
+                                       "rateado": False, "rateio_estimado": False, "_raiz": fraiz or "",
+                                       "_procs": set()})
+                if proc and not anula:
+                    g["_procs"].add(_proc_norm(proc))
+                v = _num(valor) * parte
+                if anula:
+                    g["anulacoes"] += 1
+                    g["valor"] -= v
+                else:
+                    g["empenhos"] += 1
+                    g["valor"] += v
+                    g["pago"] += _num(pcalc if pcalc is not None else vpago) * parte
+                    g["ultima"] = max(g["ultima"], _data_iso(data))
+                if dividido:
+                    g["rateado"] = True
+                    g["rateio_estimado"] = g["rateio_estimado"] or bool(int(est if est is not None else 1))
+                if marca and not anula:
                     g["marcas"].add(str(marca)[:40])
-            empenhos = sorted(({**g, "valor": round(g["valor"], 2), "marcas": sorted(g["marcas"])}
-                               for g in agg.values()), key=lambda g: (-g["valor"]))
-            fontes["empenhos_estaduais"] = {"ok": True, "linhas": sum(g["empenhos"] for g in empenhos)}
+            # empenhos SEM molécula nos mesmos processos (valor líquido de anulações)
+            soltos: dict = {}
+            raizes = sorted({g["_raiz"] for g in agg.values() if g["_raiz"] and g["_procs"]})
+            if raizes:
+                w2, a2 = _filtro_uf(ufs, "uf")
+                for (uf2, raiz2, proc2, tipo2, val2, d2) in conn.execute(
+                        f"SELECT uf, fornecedor_raiz, processo, {sel_tipo}, valor, data FROM dp_compras "
+                        f"WHERE fornecedor_raiz IN ({','.join('?' * len(raizes))}) AND data >= ? "
+                        "AND COALESCE(moleculas,'')='' AND COALESCE(medicamento,0) IN (0,1)" + w2,
+                        raizes + [desde] + a2):
+                    k2 = (uf2, raiz2, _proc_norm(proc2 or ""))
+                    t = soltos.setdefault(k2, {"valor": 0.0, "n": 0})
+                    if tipo2 == "anulacao":
+                        t["valor"] -= _num(val2)
+                    else:
+                        t["valor"] += _num(val2)
+                        t["n"] += 1
+            for g in agg.values():
+                tot, n = 0.0, 0
+                for pr in g["_procs"]:
+                    t = soltos.get((g["uf"], g["_raiz"], pr))
+                    if t and t["valor"] > 0.005:
+                        tot += t["valor"]
+                        n += t["n"]
+                g["nao_atribuido"] = round(tot, 2)
+                g["nao_atribuido_empenhos"] = n
+                g.pop("_raiz", None)
+                g.pop("_procs", None)
+            # ADICIONADO em 15/12/2026 ("valor errado não pode haver"): pago acima do empenhado líquido é dado
+            # da FONTE (RJ: agregado mensal no dia 01; PB: número de empenho reaproveitado — ver
+            # docs/historico/fidelidade_empenhos_2026-12.md). O número NÃO é alterado: só ganha o aviso.
+            # Tolerância de R$ 0,01 e comparação em centavos (evita o ruído de ponto flutuante).
+            empenhos = sorted(({**g, "valor": round(max(g["valor"], 0.0), 2), "pago": round(g["pago"], 2),
+                                "pago_acima": g["pago"] > 0 and round(g["pago"] - max(g["valor"], 0.0), 2) > 0.01,
+                                "selo": selo_do_grupo(g["rateio_estimado"], g["nao_atribuido"], max(g["valor"], 0.0)),
+                                "marcas": sorted(g["marcas"])} for g in agg.values() if g["empenhos"]),
+                              key=lambda g: (-g["valor"]))
+            fontes["empenhos_estaduais"] = {"ok": True, "linhas": sum(g["empenhos"] + g["anulacoes"] for g in empenhos)}
         except Exception as e:  # noqa: BLE001
             logger.warning("ficha: dp_compras: %s", e)
             fontes["empenhos_estaduais"] = {"ok": False, "erro": "empenhos estaduais indisponíveis"}
@@ -892,7 +1059,8 @@ def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set
 
     return {"vencedores": linhas[:LIMITE_VENCEDORES], "total_vencedores": len(linhas),
             "excluidas_outra_molecula": excluidas_irmas,
-            "fornecedores": fornecedores, "empenhos_estaduais": empenhos, "_todas": linhas}
+            "fornecedores": fornecedores, "empenhos_estaduais": empenhos, "contratado_total": contratado,
+            "_todas": linhas}
 
 
 # ── 5. preço ────────────────────────────────────────────────────────────────

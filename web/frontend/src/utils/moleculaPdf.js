@@ -140,13 +140,27 @@ export function montarHtmlFichaPdf(d) {
     { t: 'Apres.', v: r => (r.mg ? `<span class="nw">${esc(r.mg)} mg</span>` : '<span class="soft">?</span>'), w: '7%' },
     { t: 'Origem', v: r => `<span class="soft">${esc(origemCurta(r.origem))}</span>`, w: '11%' },
   ], 40)
+  const ct = d.contratadoTotal
+  const contratado = ct && (ct.ufs || []).length ? `<h3>Valor total contratado do item (todos os fornecedores)</h3>${tabela(ct.ufs, [
+    { t: 'UF', v: u => esc(u.uf), w: '8%' },
+    { t: 'Total contratado', v: u => brl(u.valor) + (u.valor_possivel_repeticao > 0 ? ' ⚠' : ''), num: true, w: '16%' },
+    { t: 'Pregão / licitação', v: u => brl(u.valor_licitacao) + (u.valor_ata > 0 ? `<br><span class="soft">${brl(u.valor_ata)} em ata (teto)</span>` : ''), num: true, w: '18%' },
+    { t: 'Dispensa / inexigibilidade', v: u => brl(u.valor_direta) + (u.itens_direta > 0 ? `<br><span class="soft">${u.itens_direta} item(ns)</span>` : ''), num: true, w: '18%' },
+    { t: 'Contratos', v: u => brl(u.valor_contrato), num: true, w: '12%' },
+    { t: 'Oncoprod', v: u => brl(u.valor_nosso), num: true, w: '14%' },
+    { t: 'Outros fornecedores', v: u => brl(u.valor_outros), num: true, w: '14%' },
+  ], 20)}<p class="soft">Quantidade × preço homologado. Dispensa e inexigibilidade ficam separadas do pregão. Ata de registro de preço é o teto, não o gasto. A mesma compra em duas fontes (provada por idCompra + item + fornecedor) conta uma vez${ct.repetidas_removidas && ct.repetidas_removidas.itens > 0 ? `: ${ct.repetidas_removidas.itens} item(ns) repetido(s), ${brl(ct.repetidas_removidas.valor)}, ficaram de fora` : ''}. ⚠ = mesma quantidade em compras diferentes, não provada como repetição: conferir.</p>` : ''
   const empenhos = (d.empenhos || []).length ? `<h3>Empenhos dos estados (quem recebeu; sem preço unitário)</h3>${tabela(d.empenhos, [
-    { t: 'UF', v: g => esc(g.uf), w: '6%' },
-    { t: 'Fornecedor', v: g => (g.nosso ? '<b>Oncoprod</b>' : esc(g.fornecedor)), w: '40%' },
-    { t: 'Empenhos', v: g => String(g.empenhos), num: true, w: '10%' },
-    { t: 'Valor', v: g => brl(g.valor), num: true, w: '16%' },
-    { t: 'Último', v: g => dataBR(g.ultima), w: '10%' },
-    { t: 'Marca', v: g => esc((g.marcas || []).join(', ')) || '<span class="soft">—</span>', w: '18%' },
+    { t: 'UF', v: g => esc(g.uf), w: '5%' },
+    { t: 'Fornecedor', v: g => (g.nosso ? '<b>Oncoprod</b>' : esc(g.fornecedor))
+        + (g.selo ? ` <span class="soft">[${g.selo === 'confirmado' ? 'confirmado' : g.selo === 'estimado' ? 'estimado' : 'não atribuído'}]</span>` : '')
+        + (g.nao_atribuido > 0 ? `<br><span class="soft">+ ${brl(g.nao_atribuido)} em ${g.nao_atribuido_empenhos} empenho(s) do mesmo processo sem molécula no texto (não somado)</span>` : ''), w: '29%' },
+    { t: 'Empenhos', v: g => String(g.empenhos), num: true, w: '8%' },
+    { t: 'Anuladas', v: g => (g.anulacoes ? String(g.anulacoes) : '—'), num: true, w: '8%' },
+    { t: 'Valor líquido', v: g => brl(g.valor) + (g.rateado ? ' ≈' : ''), num: true, w: '14%' },
+    { t: 'Pago', v: g => brl(g.pago) + (g.pago_acima ? '<br><span class="soft">⚠ pago acima do empenhado</span>' : ''), num: true, w: '13%' },
+    { t: 'Último', v: g => dataBR(g.ultima), w: '9%' },
+    { t: 'Marca', v: g => esc((g.marcas || []).join(', ')) || '<span class="soft">—</span>', w: '14%' },
   ], 20)}` : ''
 
   // 5/6. marcas e laboratórios
@@ -243,7 +257,7 @@ ${secao('2', 'Por órgão', 'Cada órgão com a marca do seu evento mais recente
 ${secao('3', 'Preço: nosso x concorrente', 'Mediana (mínimo – máximo · nº de preços) por apresentação, por marca e por UF.', precos +
   `<p class="como">Fora da comparação: ${esc(pr.incertos ?? 0)} preços sem apresentação identificável e ${esc(pr.fora_da_curva ?? 0)} fora da curva (mais de 10x acima ou abaixo da mediana).</p>`)}
 ${secao('4', 'Concorrência', 'Quem vence as compras públicas e por quanto. Marca só quando a fonte informa.',
-  `<h3>Quem vence (por fornecedor)</h3>${forn}<h3>Compras, da mais nova para a mais antiga</h3>${compras}${empenhos}${d.excluidasIrmas ? `<p class="como">${esc(d.excluidasIrmas)} compras de molécula irmã (ex.: conjugados) ficaram de fora.</p>` : ''}`)}
+  `${contratado}<h3>Quem vence (por fornecedor)</h3>${forn}<h3>Compras, da mais nova para a mais antiga</h3>${compras}${empenhos}${d.excluidasIrmas ? `<p class="como">${esc(d.excluidasIrmas)} compras de molécula irmã (ex.: conjugados) ficaram de fora.</p>` : ''}`)}
 ${secao('5', 'Marcas', '', marcas)}
 ${secao('6', 'Laboratórios', 'Com quem trabalhamos a molécula, no período e escopo da consulta.', labs)}
 ${secao('7', 'Próximas compras', '', `<h3>Editais abertos (publicado mais novo primeiro)</h3>${editais}<h3>Plano anual de compras</h3>${plano}`)}

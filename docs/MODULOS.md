@@ -20,6 +20,7 @@
 | ajustes | ajustes | — (núcleo) | sempre |
 | config | config, meta | — (núcleo) | sempre |
 | badges | badges | — (núcleo) | sempre |
+| auditoria_valores | rotina `auditoria_valores` (15/12/2026; só leitura: conta inconsistências dos valores, compara com `docs/historico/auditoria_valores_linha_de_base.json`, grava `logs/auditoria_valores_AAAAMMDD.txt` e mostra o alerta no `/api/health` do admin) | — (núcleo) | sempre |
 | **pncp** | pncp | `MODULO_PNCP` | 1 |
 | **oportunidades** | oportunidades, produtos | `MODULO_OPORTUNIDADES` | 1 |
 | **prospeccao** | prospeccao | `MODULO_PROSPECCAO` | 1 |

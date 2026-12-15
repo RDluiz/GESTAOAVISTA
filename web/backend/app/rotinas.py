@@ -273,6 +273,18 @@ def esferas_pncp(b):
     return not r["interrompido"]
 
 
+def auditoria_valores(b):
+    """Auditoria diária dos valores (15/12/2026, "valor errado não pode haver"): conta as inconsistências
+    conhecidas, compara com a linha de base e grava logs/auditoria_valores_AAAAMMDD.txt; o admin vê o alerta
+    no /api/health. SÓ LEITURA no banco. Alerta NÃO é falha da rotina; erro de checagem é (entra na espera de 1 h)."""
+    from services import auditoria_valores as A
+    r = A.rodar(b.db.get_read_connection())
+    if r["erros"]:
+        logger.error("auditoria_valores: checagem com erro: %s", ", ".join(r["erros"]))
+        return False
+    return True
+
+
 #: (nome da trava, função, prazo da trava em s, módulo exigido ou None)
 #: O prazo cobre a rotina mais lenta com folga; se o processo morrer, a trava
 #: expira e a próxima rodada assume.
@@ -285,6 +297,7 @@ ROTINAS = [
     ("oportunidades", varredura_oportunidades, 6 * 3600, "oportunidades"),
     ("capag", capag, 1 * 3600, "prospeccao"),
     ("kpi_processos", kpi_processos, 1 * 3600, "kpi"),
+    ("auditoria_valores", auditoria_valores, 1 * 3600, None),
     ("dados_publicos", dados_publicos, 2 * 3600, "mercado"),
     ("licitacoes_nacional", licitacoes_nacional, 6 * 3600, "mercado"),
     ("prospeccao_nacional", prospeccao_nacional, 6 * 3600, "prospeccao"),

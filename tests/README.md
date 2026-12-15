@@ -66,6 +66,7 @@ codifica o seu palpite, não o sistema.
 | KPI de processos | `test_kpi_*.py` (5) |
 | Segurança e escopo | `test_rbac_rotas.py`, `test_isolamento.py`, `test_escopo_usuarios.py`, `test_escopo_antes_da_copia.py`, `test_sessao_e_rede.py` (sessão, Sair, health, token de teste), `test_rg_cpf_so_admin.py`, `test_padroes_neutros.py` |
 | Infraestrutura e robustez | `test_agendador.py`, `test_versao_dados.py`, `test_pasta_do_sistema.py`, `test_backup_codigo.py`, `test_log_nao_cego.py`, `test_modo_rapido_telas.py`, `test_robustez_pacote3.py`, `test_varredura_30_10.py`, `test_kwargs_das_chamadas.py`, `test_atualizar_codigo.py`, `test_config_fora_do_git.py`, `test_dependencias_lock.py`, `test_python_do_sistema.py` (.venv, .bat e lock) |
+| Fidelidade dos valores (15/12/2026) | `test_auditoria_valores.py` (auditor, rotina diária e alerta no health), `test_identidade_compra.py` (mesma compra em duas fontes, na ficha), `test_identidade_sql.py` (filtro SQL, paridade com a ficha), `test_leitores_sem_repetidas.py` (Mercado, Vencedores e Preços e PNCP contam uma vez), `test_rotulos_ficha.py` (pago acima do empenhado e selo de confiança), `test_contratado_total_item.py` |
 | Telas (código do front) | `test_frontend_*.py` (5, inclui `test_frontend_status_sem_vencedor.py`), `test_chips_reservas_autocorrecao.py`, `test_ordenacao_e_filtros.py`, `test_ficha_lab.py` |
 
 A maioria dos arquivos abre com uma docstring que conta o bug ou o pedido que o

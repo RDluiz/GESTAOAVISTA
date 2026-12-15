@@ -94,6 +94,18 @@ def raiz(s) -> str:
 # ── classificação de descrições ─────────────────────────────────────────
 
 _ANUL = re.compile(r"^\W*(ANUL|AQNUL|ANULC)")
+#: ATUALIZADO em 15/12/2026: a PB escreve a anulação de muitos jeitos além de
+#: começar por "ANUL" — "CANCELAMENTO DO VALOR TOTAL...", "EMPENHO DE ANULACAO...",
+#: "EMPENHO CANCELADO TOTALMENTE", "O EMPENHO N X FOI TOTALMENTE ANULADO",
+#: "ESTORNO...", "ANUALACAO" (erro de digitação) e "AQUISICAO DE ANULACAO PARCIAL".
+#: Medido no dados.db: 453 linhas (R$ 13 mi, 405 só na PB) entraram como EMPENHO e
+#: inflavam o mercado. A palavra tem de estar inteira (CANULA não é ANULA) e nos
+#: primeiros 70 caracteres; "SUBSTITUI"/"HAVIA" antes dela é compra de verdade
+#: ("EMPENHO SUBSTITUI O EMPENHO N X ANULADO", "HAVIA SIDO CANCELADO").
+_ANUL_PALAVRA = re.compile(
+    r"\b(ANULACAO|ANUALACAO|ANULAC\w*|ANULADO|ANULADA|CANCELAMENTO|CANCELADO|CANCELADA|ESTORNO)\b")
+_ANUL_EXCECAO = re.compile(r"\b(SUBSTITUI|SUBSTITUIR|SUBSTITUICAO|HAVIA)\b")
+_ANUL_JANELA = 70
 _SUPL = re.compile(r"^\W*SUPLEMENTACAO")
 _MED = re.compile(
     r"MEDICAMENT|\bMG\b|MG/|\d\s?MG\b|\bML\b|\bUI\b|COMPRIMID|\bCOMP\b|CAPSULA|\bCAPS\b|INJETAVEL|"
@@ -106,7 +118,13 @@ _MARCA = re.compile(
 def eh_anulacao(desc: str) -> bool:
     """A PB registra a anulação como OUTRA nota de empenho, com descrição
     'ANULACAO TOTAL/PARCIAL...' e valor positivo (medido em 27/10/2026)."""
-    return bool(_ANUL.match(norm(desc)))
+    n = norm(desc)
+    if _ANUL.match(n):
+        return True
+    m = _ANUL_PALAVRA.search(n[:_ANUL_JANELA])
+    if not m:
+        return False
+    return not _ANUL_EXCECAO.search(n[:m.start() + 40])
 
 
 def eh_suplementacao(desc: str) -> bool:
@@ -167,6 +185,7 @@ class Catalogo:
     laboratorio: dict = field(default_factory=dict)   # MOLECULA -> {LAB,...}
     _re: re.Pattern | None = None
     _sem_e: dict = field(default_factory=dict)
+    _variantes: dict = field(default_factory=dict)    # GRAFIA ERRADA -> termo do catálogo
 
     def compilar(self):
         """Uma regex só, com as grafias sem o final aportuguesado, comuns nas
@@ -180,9 +199,18 @@ class Catalogo:
             if len(t) >= 7 and t.endswith("E"):
                 self._sem_e.setdefault(t[:-1], t)
         if self.termos:
-            todas = set(self.termos) | set(self._sem_e)
+            # 15/12/2026: grafias erradas CURADAS (variantes_grafia.py). Só vale se o alvo é termo
+            # do catálogo e a grafia errada não é, ela mesma, um termo (a do catálogo manda).
+            from .variantes_grafia import VARIANTES
+            self._variantes = {v: a for v, a in VARIANTES.items()
+                               if a in self.termos and v not in self.termos and v not in self._sem_e}
+            todas = set(self.termos) | set(self._sem_e) | set(self._variantes)
             alt = "|".join(re.escape(t) for t in sorted(todas, key=len, reverse=True))
-            self._re = re.compile(r"\b(" + alt + r")\b")
+            # ATUALIZADO em 15/12/2026: o fim era `\b`, e a SES-PB escreve a dose COLADA
+            # na molécula ("ACALABRUTINIBE100 MG", "DAPAGLIFLOZINA10MG"): entre o E e o 1
+            # não há fronteira de palavra, e o empenho ficava sem molécula (59 empenhos,
+            # R$ 4,4 mi em PB/ES/SC/PE/BA). Agora o termo só não pode ser seguido de LETRA.
+            self._re = re.compile(r"\b(" + alt + r")(?![A-Z])")
         return self
 
     def achados_em(self, desc: str) -> list:
@@ -197,7 +225,8 @@ class Catalogo:
         out = []
         for m in self._re.finditer(n):
             t = m.group(1)
-            mol = self.termos.get(t) or self.termos.get(self._sem_e.get(t, ""))
+            mol = (self.termos.get(t) or self.termos.get(self._sem_e.get(t, ""))
+                   or self.termos.get(self._variantes.get(t, "")))
             if mol:
                 out.append((t, mol, m.start(), m.end()))
         return out

@@ -36,6 +36,7 @@ from datetime import date, datetime, timedelta
 from . import pb
 from .comum import CNPJ_ONCOPROD_RAIZ, ErroFonte, cnpj14, norm, so_digitos
 from .. import apresentacao as A
+from ..identidade_compra import sem_repetidas
 
 logger = logging.getLogger("oncoprod.dados_publicos.licitacoes")
 
@@ -784,7 +785,9 @@ RELACOES = {
 # ── consultas ───────────────────────────────────────────────────────────
 
 def _where(f: dict) -> tuple[str, list]:
-    cond, args = ["1=1"], []
+    # 15/12/2026 (fidelidade dos valores): a mesma compra vinda do Compras.gov e da pesquisa de preço entra
+    # uma vez só. A contagem total, o resumo e a página saem deste mesmo WHERE, então não divergem.
+    cond, args = [sem_repetidas()], []
     ufs = [u.strip().upper() for u in str(f.get("uf") or "").split(",") if u.strip()]
     if ufs:
         cond.append(f"uf IN ({','.join('?' * len(ufs))})")
@@ -894,7 +897,7 @@ def vencedores_por_chave(db, pares) -> dict:
                     f"SELECT molecula_chave, fornecedor_nome, fornecedor_raiz, valor_unit_homologado, "
                     f"unidade_medida, data, orgao, descricao, marca FROM dp_licitacao_itens "
                     f"WHERE uf=? AND molecula_chave IN ({','.join('?' * len(lote))}) AND fornecedor_raiz<>'' "
-                    f"ORDER BY data DESC", [uf, *lote]).fetchall()
+                    f"AND {sem_repetidas()} ORDER BY data DESC", [uf, *lote]).fetchall()
                 for k, nome, raiz_, unit, um, data, orgao, desc, marca in rows:
                     d = out.setdefault((uf, k), {"vezes": 0, "fornecedores": set()})
                     d["vezes"] += 1

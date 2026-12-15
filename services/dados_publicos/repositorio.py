@@ -572,6 +572,7 @@ def gravar(db, compras, pagamentos, relatorios, cat: Catalogo) -> dict:
                                 detalhe=excluded.detalhe, coletado_em=excluded.coletado_em""",
                              (r.uf, r.ano_mes, r.fonte, int(r.completo), r.registros, r.total_fonte,
                               "; ".join(r.detalhe)[:2000], agora))
+            _herdar_por_itens(conn, {c.uf for c in compras})
             herdadas = _herdar_anulacoes(conn, {c.uf for c in compras})
     finally:
         conn.close()
@@ -607,6 +608,83 @@ def _herdar_anulacoes(conn, ufs) -> int:
                 n += 1
     return n
 
+
+# ── mesma contratação, mesmos ITENS → mesmas moléculas (15/12/2026) ─────────
+# MEDIDO no PB (dispensa 388/2025, contrato 1027/2025 da SES com a AstraZeneca, R$ 9,75 mi):
+# o empenho 10413 diz "ITENS 1 E 2 ... CALQUENCE ... TAGRISSO"; o 10420 (reemissão do
+# mesmo PF 349/2026) e o 18080 dizem só "ITENS 1 E 2 DO PF ... DISPENSA 388/2025", SEM
+# nome de remédio, e ficavam fora de qualquer molécula (R$ 1,3 mi). O PNCP não ajuda: a
+# contratação 08778268000160-1-000996/2025 tem UM item genérico ("Planilha não contêm
+# itens", R$ 9.753.066,24) — a SES-PB não publica o item. Então a única prova é o texto.
+# REGRA (só o que o texto prova): empenho SEM molécula que cita o MESMO CONJUNTO DE ITENS,
+# do mesmo fornecedor e processo, de um empenho que nomeia as moléculas — e nesse empenho há
+# uma molécula por item. Conjunto diferente (ex.: "ITENS 1, 2 E 3" quando só 1 e 2 são
+# conhecidos) NÃO herda: o item 3 é desconhecido. O rateio entre as moléculas fica ESTIMADO.
+# a SES-PB cola palavras ("NOSITENS 1 E 2 DO PF"): o ITEM pode vir colado em NOS/DOS
+_ITENS_CITADOS = re.compile(r"(?:(?<![A-Z])|(?<=NOS)|(?<=DOS))ITE(?:NS|M)\s+(\d[\d.,E\s]*?)\s+D[OA]\b")
+
+
+def _itens_citados(desc: str) -> frozenset:
+    """{1, 2} de '…NOS ITENS 1 E 2 DO PF…'; '2.0 E 25.0' vale {2, 25}. Vazio se não há ou
+    se algum número não é um item inteiro."""
+    m = _ITENS_CITADOS.search(norm(desc))
+    if not m:
+        return frozenset()
+    out = set()
+    for t in re.findall(r"\d+(?:[.,]\d+)?", m.group(1)):
+        if re.fullmatch(r"\d+[.,]0+", t):
+            t = re.split(r"[.,]", t)[0]
+        if not t.isdigit():
+            return frozenset()
+        out.add(int(t))
+    return frozenset(out)
+
+
+def _decidir_por_itens(rows) -> list:
+    """PURA (o script de reclassificação simula com ela, sem gravar). `rows`: empenhos de UMA
+    UF como (id, fornecedor_raiz, processo, descricao, data, moleculas). Devolve
+    [(id, [moléculas], descricao, data)] dos que ganham molécula."""
+    from .comum import eh_anulacao
+    conhecidos, alvos = {}, []
+    for id_, raiz, proc, desc, data, mols in rows:
+        itens = _itens_citados(desc or "")
+        if not itens or not raiz or not (proc or "").strip():
+            continue
+        chave = (raiz, _proc(proc), itens)
+        lista = [m for m in (mols or "").split("|") if m]
+        if lista:
+            if len(lista) == len(itens):              # uma molécula por item citado
+                conhecidos.setdefault(chave, set()).add(tuple(sorted(lista)))
+        elif not eh_anulacao(desc or ""):
+            alvos.append((id_, chave, desc, data))
+    out = []
+    for id_, chave, desc, data in alvos:
+        opcoes = conhecidos.get(chave)
+        if opcoes and len(opcoes) == 1:               # fontes que discordam: não herda
+            out.append((id_, list(next(iter(opcoes))), desc, data))
+    return out
+
+
+def _herdar_por_itens(conn, ufs, precos=None) -> int:
+    """Veja o bloco acima. Devolve quantos empenhos ganharam molécula."""
+    n = 0
+    for uf in ufs:
+        rows = conn.execute(
+            """SELECT id, fornecedor_raiz, processo, descricao, data, moleculas FROM dp_compras
+               WHERE uf=? AND tipo='empenho' AND COALESCE(descricao,'')<>''""", (uf,)).fetchall()
+        decididos = _decidir_por_itens(rows)
+        if not decididos:
+            continue
+        if precos is None:
+            precos = _carregar_precos(conn)
+        for id_, mols, desc, data in decididos:
+            r = _rateio.calcular(desc, mols, precos, _data_iso(data), uf)
+            conn.execute(
+                """UPDATE dp_compras SET medicamento=1, moleculas=?, rateio_json=?, rateio_base=?,
+                          rateio_estimado=? WHERE id=?""",
+                ("|".join(mols), _rateio.json_rateio(r), r["base"], int(r["estimado"]), id_))
+            n += 1
+    return n
 
 _SQL_PCA_ITEM = """
 INSERT INTO dp_pca_itens (cnpj, ano, sequencial, numero_item, uf, orgao, unidade, descricao,
@@ -863,7 +941,9 @@ def recalcular_classificacao(db, cat: Catalogo) -> int:
                 med, mols, marca = classificar(desc, el, tipo, cat)
                 conn.execute("UPDATE dp_compras SET medicamento=?, moleculas=?, marca=? WHERE id=?",
                              (med, mols, marca, id_))
-            _herdar_anulacoes(conn, {r[0] for r in conn.execute("SELECT DISTINCT uf FROM dp_compras")})
+            _ufs_todas = {r[0] for r in conn.execute("SELECT DISTINCT uf FROM dp_compras")}
+            _herdar_por_itens(conn, _ufs_todas)
+            _herdar_anulacoes(conn, _ufs_todas)
             _marcar_sem_descricao(conn)
     finally:
         conn.close()

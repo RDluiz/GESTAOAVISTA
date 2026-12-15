@@ -32,6 +32,8 @@ import logging
 import re
 from datetime import date
 
+from ..identidade_compra import sem_repetidas
+
 logger = logging.getLogger("oncoprod.dados_publicos.contratos_mercado")
 
 LIMIAR_NOME = 0.5
@@ -187,7 +189,9 @@ class Identificador:
 
 def _linhas(conn, ufs) -> dict:
     """{(uf, molecula_chave): [compras com vencedor, 2025+, mais nova primeiro]}."""
-    where = ["fornecedor_raiz<>''", "COALESCE(molecula_chave,'')<>''"]
+    # 15/12/2026 (fidelidade dos valores): a mesma compra vinda do Compras.gov (PNCP) e da pesquisa de preço
+    # conta UMA vez — sem isto o Mercado e as flags do PNCP somavam em dobro (CE 72 itens, RN 19, MA 3).
+    where = ["fornecedor_raiz<>''", "COALESCE(molecula_chave,'')<>''", sem_repetidas()]
     args: list = []
     if ufs:
         where.append(f"uf IN ({','.join('?' * len(ufs))})")

@@ -307,6 +307,10 @@ async def _saude_completa():
     disparar falso alarme), o status vira `degraded`.
     """
     info = {"status": "ok", "version": APP_VERSION}
+    # 15/12/2026: último resultado da auditoria diária dos valores (só o admin chega aqui). Não muda o
+    # "status": inconsistência de dado de fonte não é banco nem backup fora do ar.
+    from services.auditoria_valores import ler_ultimo as _ultima_auditoria
+    info["auditoria_valores"] = _ultima_auditoria()
     b = getattr(app.state, "backend", None)
     if b is None:
         info["status"] = "degraded"

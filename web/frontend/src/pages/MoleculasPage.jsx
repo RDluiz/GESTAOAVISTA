@@ -390,6 +390,26 @@ function Concorrencia({ merc, carregando, linhas, todas, empenhos, f }) {
         ['Descrição', r => r.descricao]], linhas)} />}>
       {!conc && <Vazio>Carregando compras públicas…</Vazio>}
       {conc && <>
+        {conc.contratado_total?.ufs?.length > 0 && <>
+          <p className="text-xs font-semibold text-gray-500 uppercase mb-1">Valor total contratado do item (todos os fornecedores)</p>
+          <table className="w-full text-sm mb-1">
+            <thead><tr><th className={th}>UF</th><th className={thr}>Total contratado</th><th className={thr}>Pregão / licitação</th><th className={thr}>Dispensa / inexigibilidade</th><th className={thr}>Contratos</th><th className={thr}>Oncoprod</th><th className={thr}>Outros fornecedores</th></tr></thead>
+            <tbody>
+              {conc.contratado_total.ufs.map((u, i) => (
+                <tr key={i} className="border-t border-gray-50">
+                  <td className={td}>{u.uf}</td>
+                  <td className={tdr + ' font-semibold'}>{fmtBRL(u.valor)}{u.valor_possivel_repeticao > 0 && <span className="text-amber-700" title={`${u.licitacoes_mesma_qtd} licitações do mesmo fornecedor com a MESMA quantidade: pode ser a mesma demanda registrada duas vezes (até ${fmtBRL(u.valor_possivel_repeticao)}). Pregões distintos no PNCP — conferir.`}> ⚠</span>}</td>
+                  <td className={tdr}>{fmtBRL(u.valor_licitacao)}{u.valor_ata > 0 && <span className="block text-xs text-gray-400">{fmtBRL(u.valor_ata)} em ata (teto)</span>}</td>
+                  <td className={tdr}>{fmtBRL(u.valor_direta)}{u.itens_direta > 0 && <span className="block text-xs text-gray-400">{u.itens_direta} item(ns)</span>}</td>
+                  <td className={tdr}>{fmtBRL(u.valor_contrato)}</td>
+                  <td className={tdr}>{fmtBRL(u.valor_nosso)}</td>
+                  <td className={tdr}>{fmtBRL(u.valor_outros)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-xs text-gray-500 mb-5">Quantidade × preço unitário homologado, de todas as licitações e contratações coletadas (portais estaduais, Compras.gov.br e PNCP). Dispensa e inexigibilidade ficam separadas do pregão. Ata de registro de preço é o TETO: o estado pode comprar menos. O que o estado de fato empenhou está em "Empenhos dos estados", abaixo. A mesma compra vista em duas fontes (Compras.gov × PNCP, provada por idCompra + item + fornecedor) conta uma vez só{conc.contratado_total.repetidas_removidas?.itens > 0 && <>: {conc.contratado_total.repetidas_removidas.itens} item(ns) repetido(s), {fmtBRL(conc.contratado_total.repetidas_removidas.valor)}, ficaram de fora</>}. ⚠ = mesma quantidade em compras DIFERENTES (números distintos), não provada como repetição: conferir.</p>
+        </>}
         <p className="text-xs font-semibold text-gray-500 uppercase mb-1">Quem vence (por fornecedor)</p>
         {!fornecedores.length && <Vazio>Nenhum concorrente com os filtros escolhidos.</Vazio>}
         {!!fornecedores.length && (
@@ -434,20 +454,28 @@ function Concorrencia({ merc, carregando, linhas, todas, empenhos, f }) {
         {!!empenhos.length && <>
           <p className="text-xs font-semibold text-gray-500 uppercase mt-5 mb-1">Empenhos dos estados (quem recebeu; sem preço unitário)</p>
           <table className="w-full text-sm">
-            <thead><tr><th className={th}>UF</th><th className={th}>Fornecedor</th><th className={thr}>Empenhos</th><th className={thr}>Valor</th><th className={th}>Último</th><th className={th}>Marca</th></tr></thead>
+            <thead><tr><th className={th}>UF</th><th className={th}>Fornecedor</th><th className={thr}>Empenhos</th><th className={thr}>Anuladas</th><th className={thr}>Valor líquido</th><th className={thr}>Pago</th><th className={th}>Último</th><th className={th}>Marca</th></tr></thead>
             <tbody>
               {empenhos.map((g, i) => (
                 <tr key={i} className={`border-t border-gray-50 ${g.nosso ? 'bg-brand-50' : ''}`}>
                   <td className={td}>{g.uf}</td>
-                  <td className={td}>{g.nosso ? <Etiqueta tom="nosso">Oncoprod</Etiqueta> : g.fornecedor}</td>
+                  <td className={td}>{g.nosso ? <Etiqueta tom="nosso">Oncoprod</Etiqueta> : g.fornecedor}
+                    {g.selo && <span className={`ml-1 text-[10px] px-1.5 py-0.5 rounded ${g.selo === 'confirmado' ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}
+                      title={g.selo === 'confirmado' ? 'O texto do empenho cita esta molécula.' : g.selo === 'estimado' ? 'Empenho com mais de um medicamento: a parte desta molécula é rateio estimado.' : 'Nada deste fornecedor neste processo pôde ser ligado a esta molécula.'}>
+                      {g.selo === 'confirmado' ? 'confirmado' : g.selo === 'estimado' ? 'estimado' : 'não atribuído'}</span>}
+                    {g.nao_atribuido > 0 && <div className="text-xs text-amber-700" title="Empenhos do mesmo fornecedor e processo cujo texto não diz qual medicamento é (o estado não publica o item). Podem ou não ser desta molécula: NÃO estão somados ao valor líquido.">
+                      + {fmtBRL(g.nao_atribuido)} em {g.nao_atribuido_empenhos} empenho(s) do mesmo processo sem molécula no texto — não somado</div>}</td>
                   <td className={tdr}>{g.empenhos}</td>
-                  <td className={tdr}>{fmtBRL(g.valor)}</td>
+                  <td className={tdr}>{g.anulacoes || '—'}</td>
+                  <td className={tdr}>{fmtBRL(g.valor)}{g.rateado && <span className="text-gray-400" title="Empenho dividido entre medicamentos: entra só a parte desta molécula (rateio estimado)"> ≈</span>}</td>
+                  <td className={tdr}>{fmtBRL(g.pago)}{g.pago_acima && <div className="text-xs text-amber-700" title="O valor pago que a fonte informa é maior que o empenhado líquido (dado da fonte: agregado mensal ou número de empenho reaproveitado). O número é o da fonte, sem correção: conferir antes de usar.">⚠ pago acima do empenhado</div>}</td>
                   <td className={td}>{dataBR(g.ultima)}</td>
                   <td className={td + ' text-gray-600'}>{g.marcas.join(', ') || '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          <p className="text-xs text-gray-500 mt-2">Valor líquido = empenhos menos anulações. Empenho com mais de um medicamento entra só com a parte desta molécula (≈ = rateio estimado). "Pago" é o que o estado já desembolsou: empenho recente costuma estar com pago zero. Em âmbar: valor de empenhos do mesmo processo que o texto não liga a nenhum medicamento — o teto possível, fora da soma.</p>
           {(f.mg || f.orgao) && <p className="text-xs text-gray-500 mt-2">Os empenhos dos estados não têm apresentação nem órgão por linha: para eles valem só estado, fornecedor e marca.</p>}
         </>}
       </>}
@@ -851,6 +879,7 @@ export default function MoleculasPage() {
       fornecedores: resumoFornecedores(todasConc),
       compras: linhasConc,
       empenhos: empenhosEst,
+      contratadoTotal: mercOk?.concorrencia?.contratado_total || null,
       precos: { ...calcPreco, incertos: mercOk?.precos?.incertos ?? 0 },
       editais: (mercOk?.proximas?.editais || []).filter(e => contem(e.orgao, f.orgao)),
       plano: (mercOk?.proximas?.plano || []).filter(x => contem(x.orgao, f.orgao) && (!f.mg || x.rotulo === rotuloMg(Number(f.mg)))),
