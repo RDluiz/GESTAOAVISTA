@@ -1057,6 +1057,27 @@ def concorrencia(conn, casa: _Casador, ufs, fontes: dict, marcas_conhecidas: set
     else:
         fontes["empenhos_estaduais"] = {"ok": False, "erro": "empenhos estaduais ainda não coletados"}
 
+    # 15/12/2026 (noite, "valor contratado aparece como 0"): o total contratado só somava ITENS de licitação,
+    # então a dispensa feita por empenho (PB: R$ 3 mi da AstraZeneca) saía como zero. O empenhado líquido de cada
+    # UF entra como coluna INFORMATIVA e fica FORA de `valor`: o item do portal e o empenho podem ser a mesma
+    # compra e não há como provar (duplicaria). UF que só tem empenho ganha linha própria.
+    emp_uf: dict = {}
+    for g in empenhos:
+        emp_uf[g["uf"]] = emp_uf.get(g["uf"], 0.0) + g["valor"]
+    linhas_uf = {u["uf"]: u for u in contratado["ufs"]}
+    for uf_, v in emp_uf.items():
+        u = linhas_uf.get(uf_)
+        if u is None:
+            u = {"uf": uf_, "valor": 0.0, "valor_nosso": 0.0, "valor_outros": 0.0, "valor_ata": 0.0,
+                 "valor_licitacao": 0.0, "valor_direta": 0.0, "valor_contrato": 0.0, "itens_direta": 0, "itens": 0,
+                 "fornecedores": 0, "valor_possivel_repeticao": 0.0, "licitacoes_mesma_qtd": 0}
+            contratado["ufs"].append(u)
+        u["empenhado"] = round(v, 2)
+    for u in contratado["ufs"]:
+        u.setdefault("empenhado", 0.0)
+    contratado["ufs"].sort(key=lambda u: (-u["valor"], -u["empenhado"]))
+    contratado["empenhado"] = round(sum(emp_uf.values()), 2)
+
     return {"vencedores": linhas[:LIMITE_VENCEDORES], "total_vencedores": len(linhas),
             "excluidas_outra_molecula": excluidas_irmas,
             "fornecedores": fornecedores, "empenhos_estaduais": empenhos, "contratado_total": contratado,

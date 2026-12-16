@@ -142,14 +142,15 @@ export function montarHtmlFichaPdf(d) {
   ], 40)
   const ct = d.contratadoTotal
   const contratado = ct && (ct.ufs || []).length ? `<h3>Valor total contratado do item (todos os fornecedores)</h3>${tabela(ct.ufs, [
-    { t: 'UF', v: u => esc(u.uf), w: '8%' },
-    { t: 'Total contratado', v: u => brl(u.valor) + (u.valor_possivel_repeticao > 0 ? ' ⚠' : ''), num: true, w: '16%' },
-    { t: 'Pregão / licitação', v: u => brl(u.valor_licitacao) + (u.valor_ata > 0 ? `<br><span class="soft">${brl(u.valor_ata)} em ata (teto)</span>` : ''), num: true, w: '18%' },
-    { t: 'Dispensa / inexigibilidade', v: u => brl(u.valor_direta) + (u.itens_direta > 0 ? `<br><span class="soft">${u.itens_direta} item(ns)</span>` : ''), num: true, w: '18%' },
-    { t: 'Contratos', v: u => brl(u.valor_contrato), num: true, w: '12%' },
-    { t: 'Oncoprod', v: u => brl(u.valor_nosso), num: true, w: '14%' },
-    { t: 'Outros fornecedores', v: u => brl(u.valor_outros), num: true, w: '14%' },
-  ], 20)}<p class="soft">Quantidade × preço homologado. Dispensa e inexigibilidade ficam separadas do pregão. Ata de registro de preço é o teto, não o gasto. A mesma compra em duas fontes (provada por idCompra + item + fornecedor) conta uma vez${ct.repetidas_removidas && ct.repetidas_removidas.itens > 0 ? `: ${ct.repetidas_removidas.itens} item(ns) repetido(s), ${brl(ct.repetidas_removidas.valor)}, ficaram de fora` : ''}. ⚠ = mesma quantidade em compras diferentes, não provada como repetição: conferir.</p>` : ''
+    { t: 'UF', v: u => esc(u.uf), w: '6%' },
+    { t: 'Total contratado', v: u => brl(u.valor) + (u.valor_possivel_repeticao > 0 ? ' ⚠' : ''), num: true, w: '14%' },
+    { t: 'Pregão / licitação', v: u => brl(u.valor_licitacao) + (u.valor_ata > 0 ? `<br><span class="soft">${brl(u.valor_ata)} em ata (teto)</span>` : ''), num: true, w: '15%' },
+    { t: 'Dispensa / inexigibilidade', v: u => brl(u.valor_direta) + (u.itens_direta > 0 ? `<br><span class="soft">${u.itens_direta} item(ns)</span>` : ''), num: true, w: '15%' },
+    { t: 'Contratos', v: u => brl(u.valor_contrato), num: true, w: '10%' },
+    { t: 'Oncoprod', v: u => brl(u.valor_nosso) + (((d.contratoNosso || {})[u.uf] || 0) > 0 ? `<br><span class="soft">contrato nosso ${brl(d.contratoNosso[u.uf])}</span>` : ''), num: true, w: '14%' },
+    { t: 'Empenhado (estado)', v: u => brl(u.empenhado), num: true, w: '14%' },
+    { t: 'Outros fornecedores', v: u => brl(u.valor_outros), num: true, w: '12%' },
+  ], 20)}<p class="soft">Quantidade × preço homologado. Dispensa e inexigibilidade ficam separadas do pregão. O empenhado do estado e o contrato nosso são informativos e ficam fora do total (podem ser a mesma compra de um item já somado). Ata de registro de preço é o teto, não o gasto. A mesma compra em duas fontes (provada por idCompra + item + fornecedor) conta uma vez${ct.repetidas_removidas && ct.repetidas_removidas.itens > 0 ? `: ${ct.repetidas_removidas.itens} item(ns) repetido(s), ${brl(ct.repetidas_removidas.valor)}, ficaram de fora` : ''}. ⚠ = mesma quantidade em compras diferentes, não provada como repetição: conferir.</p>` : ''
   const empenhos = (d.empenhos || []).length ? `<h3>Empenhos dos estados (quem recebeu; sem preço unitário)</h3>${tabela(d.empenhos, [
     { t: 'UF', v: g => esc(g.uf), w: '5%' },
     { t: 'Fornecedor', v: g => (g.nosso ? '<b>Oncoprod</b>' : esc(g.fornecedor))

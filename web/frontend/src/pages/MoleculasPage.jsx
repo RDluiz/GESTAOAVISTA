@@ -376,7 +376,7 @@ function resumoFornecedores(linhas) {
     .sort((a, b) => b.vitorias - a.vitorias || a.fornecedor.localeCompare(b.fornecedor))
 }
 
-function Concorrencia({ merc, carregando, linhas, todas, empenhos, f }) {
+function Concorrencia({ merc, carregando, linhas, todas, empenhos, contratoNosso = {}, f }) {
   const conc = merc?.concorrencia
   const fornecedores = useMemo(() => resumoFornecedores(todas), [todas])
   return (
@@ -393,7 +393,7 @@ function Concorrencia({ merc, carregando, linhas, todas, empenhos, f }) {
         {conc.contratado_total?.ufs?.length > 0 && <>
           <p className="text-xs font-semibold text-gray-500 uppercase mb-1">Valor total contratado do item (todos os fornecedores)</p>
           <table className="w-full text-sm mb-1">
-            <thead><tr><th className={th}>UF</th><th className={thr}>Total contratado</th><th className={thr}>Pregão / licitação</th><th className={thr}>Dispensa / inexigibilidade</th><th className={thr}>Contratos</th><th className={thr}>Oncoprod</th><th className={thr}>Outros fornecedores</th></tr></thead>
+            <thead><tr><th className={th}>UF</th><th className={thr}>Total contratado</th><th className={thr}>Pregão / licitação</th><th className={thr}>Dispensa / inexigibilidade</th><th className={thr}>Contratos</th><th className={thr}>Oncoprod</th><th className={thr}>Empenhado (estado)</th><th className={thr}>Outros fornecedores</th></tr></thead>
             <tbody>
               {conc.contratado_total.ufs.map((u, i) => (
                 <tr key={i} className="border-t border-gray-50">
@@ -402,7 +402,8 @@ function Concorrencia({ merc, carregando, linhas, todas, empenhos, f }) {
                   <td className={tdr}>{fmtBRL(u.valor_licitacao)}{u.valor_ata > 0 && <span className="block text-xs text-gray-400">{fmtBRL(u.valor_ata)} em ata (teto)</span>}</td>
                   <td className={tdr}>{fmtBRL(u.valor_direta)}{u.itens_direta > 0 && <span className="block text-xs text-gray-400">{u.itens_direta} item(ns)</span>}</td>
                   <td className={tdr}>{fmtBRL(u.valor_contrato)}</td>
-                  <td className={tdr}>{fmtBRL(u.valor_nosso)}</td>
+                  <td className={tdr}>{fmtBRL(u.valor_nosso)}{contratoNosso[u.uf] > 0 && <span className="block text-xs text-gray-400" title="Contrato da Oncoprod com o estado (aba Onde vendemos); fora da soma do total">contrato nosso {fmtBRL(contratoNosso[u.uf])}</span>}</td>
+                  <td className={tdr} title="Empenhado líquido de anulações, de todos os fornecedores (Empenhos dos estados). Fora do total: pode ser a mesma compra que um item já somado.">{fmtBRL(u.empenhado)}</td>
                   <td className={tdr}>{fmtBRL(u.valor_outros)}</td>
                 </tr>
               ))}
@@ -880,6 +881,7 @@ export default function MoleculasPage() {
       compras: linhasConc,
       empenhos: empenhosEst,
       contratadoTotal: mercOk?.concorrencia?.contratado_total || null,
+      contratoNosso: Object.fromEntries(ufsVis.map(u => [u.uf, u.vl_contratado])),
       precos: { ...calcPreco, incertos: mercOk?.precos?.incertos ?? 0 },
       editais: (mercOk?.proximas?.editais || []).filter(e => contem(e.orgao, f.orgao)),
       plano: (mercOk?.proximas?.plano || []).filter(x => contem(x.orgao, f.orgao) && (!f.mg || x.rotulo === rotuloMg(Number(f.mg)))),
@@ -983,7 +985,7 @@ export default function MoleculasPage() {
         {merc?.falhou && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-2 text-sm">Não foi possível carregar concorrência e preços agora — os nossos dados acima estão completos.</div>}
 
         <OndeVendemos ficha={ficha} ufs={ufsVis} f={f} />
-        <Concorrencia merc={mercOk} carregando={carregandoB} linhas={linhasConc} todas={todasConc} empenhos={empenhosEst} f={f} />
+        <Concorrencia merc={mercOk} carregando={carregandoB} linhas={linhasConc} todas={todasConc} empenhos={empenhosEst} contratoNosso={Object.fromEntries(ufsVis.map(u => [u.uf, u.vl_contratado]))} f={f} />
         <Precos merc={mercOk} carregando={carregandoB} calc={calcPreco} />
         <EstoqueRS principioAtivo={ficha.molecula} />
         <Marcas ficha={ficha} f={f} />

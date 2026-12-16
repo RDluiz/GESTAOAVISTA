@@ -92,3 +92,20 @@ def test_tela_e_pdf_mostram_o_selo():
         assert "selo" in src
         for rotulo in ("confirmado", "estimado", "não atribuído"):
             assert rotulo in src
+
+
+# ── 15/12/2026 (noite): "valor contratado aparece como 0" — empenhos e contrato nosso na linha da UF ──
+def test_contratado_total_traz_o_empenhado_por_uf_fora_da_soma(db):
+    _um_empenho(db, 1000.00, 0.0)
+    r = F.ficha(db, "acalabrutinibe", filtro=F.Filtro(ufs={"PB"}, hoje=HOJE))
+    ct = r["concorrencia"]["contratado_total"]
+    pb = [u for u in ct["ufs"] if u["uf"] == "PB"]
+    assert len(pb) == 1
+    assert pb[0]["empenhado"] == 1000.0          # a dispensa por empenho deixa de aparecer como zero
+    assert pb[0]["valor"] == 0.0                 # mas NÃO entra no total contratado (pode ser a mesma compra do item)
+    assert ct["valor"] == 0.0 and ct["empenhado"] == 1000.0
+
+
+def test_tela_e_pdf_mostram_empenhado_e_contrato_nosso():
+    for src in (TELA, PDF):
+        assert "empenhado" in src and "contratoNosso" in src
